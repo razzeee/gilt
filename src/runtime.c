@@ -351,7 +351,14 @@ typedef struct Task {
     U result;
     TaskState state;
     Channel *channel;
+#ifdef GILT_STREAM_HTTP
+    struct HostGet *host;
+#endif
 } Task;
+#ifdef GILT_STREAM_HTTP
+static void cancel_get(Task *task);
+static void finish_get(Task *task);
+#endif
 typedef struct TaskScope {
     struct TaskScope *parent;
     size_t base, depth;
@@ -363,6 +370,9 @@ static _Thread_local Task tasks[64];
 static _Thread_local size_t task_count;
 static _Thread_local Task *active_task;
 static void release_input(Task *task) {
+#ifdef GILT_STREAM_HTTP
+    if(task->host) return;
+#endif
     while(task->count) {
         TaskInput *input=&task->inputs[--task->count];
         if(input->budget) {
@@ -521,7 +531,11 @@ static const char *admission_error(const Task *candidate,int queued) {
     U remaining=GILT_TASK_BYTES;
     for(size_t i=0;i<task_count;i++) {
         Task *task=&tasks[i];
-        if(task->state==PENDING || task->state==RUNNING) {
+        if(task->state==PENDING || task->state==RUNNING
+#ifdef GILT_STREAM_HTTP
+           || task->host
+#endif
+        ) {
             live++;
             if(task->state==PENDING || task->channel) waiting++;
         }
@@ -625,6 +639,12 @@ static U receive_buffer(Channel *channel,uint8_t **data,U *len,U *cap) {
 }
 static void cancel_task(size_t slot) {
     Task *task=&tasks[slot];
+#ifdef GILT_STREAM_HTTP
+    if(task->host) {
+        cancel_get(task);
+        return;
+    }
+#endif
     if(task->channel) {
         if(task->state==RUNNING) decide_send(task,SEND_CANCELLED);
         return;
@@ -669,6 +689,12 @@ static void drain_tasks(void) {
     for(size_t i=task_scope->base;i<task_count;i++) {
         Task *task=&tasks[i];
         if(task->channel && task->state==RUNNING) decide_send(task,CHANNEL_CLOSED);
+#ifdef GILT_STREAM_HTTP
+        if(task->host) {
+            finish_get(task);
+            check_deadline();
+        }
+#endif
         release_input(task);
     }
     task_count=task_scope->base;
@@ -706,6 +732,13 @@ static _Noreturn void fail(const char *msg) {
         cancel_task(i);
         if(tasks[i].channel) release_input(&tasks[i]);
     }
+#ifdef GILT_STREAM_HTTP
+    for(size_t i=0;i<task_count;i++) {
+        if(!tasks[i].host) continue;
+        finish_get(&tasks[i]);
+        release_input(&tasks[i]);
+    }
+#endif
 #ifdef GILT_TASK_TRACE
     char failure[sizeof events[0]];
     if(snprintf(failure,sizeof failure,"failure %s",msg)>=(int)sizeof failure)

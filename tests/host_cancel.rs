@@ -1,0 +1,106 @@
+use std::{
+    fs,
+    io::{BufRead, BufReader, ErrorKind, Write},
+    net::TcpListener,
+    process::Command,
+    time::{Duration, Instant},
+};
+
+const PROGRAM: &str = "program {
+    import std.v1.clock;
+    import std.v1.http;
+    budget(2);
+    buffer data[1,1] { buffer out[1,1] {
+        out[0]=42;
+        let end=clock.deadline_ns(3000000000);
+        scope(end) {
+            http.get h(1,move(data),1,256,500,end);
+            cancel(h);
+            let pending=poll(h);
+            assert(pending==3);
+            let result=join(h,out);
+            assert(result==3);
+        }
+        print(out[0]);
+    } else { assert(0); } } else { assert(0); }
+}";
+
+#[test]
+fn scoped_get_moves_storage_and_never_publishes_after_cancel() {
+    let program = gilt::runtime::compile(PROGRAM, false, None).unwrap();
+    assert!(program.required_services.contains(&"http"));
+    let dir = tempfile::tempdir().unwrap();
+    let c = dir.path().join("app.c");
+    let app = dir.path().join("app");
+    fs::write(&c, program.code).unwrap();
+    gilt::native::compile_runtime(&c, &app, &dir.path().join("log")).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let result = Command::new(app)
+        .arg(format!("http://{}/", listener.local_addr().unwrap()))
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    assert_eq!(result.stdout, b"42\n");
+    let bad = PROGRAM.replace("cancel(h);", "data[0]=1;");
+    let error = gilt::runtime::emit(&bad).unwrap_err();
+    assert_eq!(&bad[error.start..error.end], "data");
+    assert!(error.message.contains("moved"));
+}
+
+#[test]
+fn cancelled_get_keeps_its_buffer_and_slot_until_host_acknowledgement() {
+    let source = format!(
+        "#define GILT_TASKS\n#define GILT_MONOTONIC_CLOCK\n#define GILT_STREAM_HTTP\n\
+         #define GILT_IO_TRANSFERS 1\n#define GILT_IO_ALLOCATIONS 2\n\
+         {}\n{}\n{}",
+        include_str!("fixtures/host_cancel.c"),
+        include_str!("../src/runtime.c").replace(
+            "int main(",
+            &format!("{}\nint main(", include_str!("../src/runtime/http.c"))
+        ),
+        include_str!("fixtures/host_cancel_body.c")
+    );
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("app.c"), source).unwrap();
+    assert!(
+        Command::new("gcc")
+            .current_dir(dir.path())
+            .args(["app.c", "-pthread", "-lcurl"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    for args in [&[][..], &["complete"], &["cancel", "drain"]] {
+        exercise(dir.path(), args);
+    }
+}
+
+fn exercise(dir: &std::path::Path, args: &[&str]) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let mut child = Command::new(dir.join("a.out"))
+        .arg(format!("http://{}/", listener.local_addr().unwrap()))
+        .args(args)
+        .spawn()
+        .unwrap();
+    let start = Instant::now();
+    let mut socket = loop {
+        match listener.accept() {
+            Ok((socket, _)) => break socket,
+            Err(e) if e.kind() == ErrorKind::WouldBlock => {
+                assert!(start.elapsed() < Duration::from_secs(5));
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            Err(e) => panic!("{e}"),
+        }
+    };
+    socket
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .unwrap();
+    let mut lines = BufReader::new(&socket).lines();
+    assert_eq!(lines.next().unwrap().unwrap(), "GET / HTTP/1.1");
+    while !lines.next().unwrap().unwrap().is_empty() {}
+    write!(socket, "HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\nX").unwrap();
+    assert!(child.wait().unwrap().success());
+    assert_eq!(listener.accept().unwrap_err().kind(), ErrorKind::WouldBlock);
+}

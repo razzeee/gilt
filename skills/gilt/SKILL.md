@@ -723,6 +723,17 @@ on `r.status_error`. Other failures include `transport_error`, `invalid_data`,
 `size_limit` and `timeout`. The native C backend needs libcurl with gzip
 support. The call runs serially without proxies, redirects or retries.
 
+Directly in a native task scope, use
+`http.get h(1,move(data),64,4096,250,end);` with a byte buffer.
+`let s = poll(h);` reports pending `0`, ready for join `2`, cancellation
+pending cleanup `3`, limit `4`, failure `5` or timeout `6`.
+`cancel(h);` blocks publication even if the response is ready. It cannot
+undo a GET the server received. `let r = join(h,out);` waits for cleanup
+and replaces the byte buffer `out` only on success `1`. Other results
+are `3` through `6`. Scope exit waits for unjoined requests. Each request
+holds a `GILT_IO_TRANSFERS` slot until cleanup. The default is one.
+Use a thread-safe libcurl with asynchronous DNS.
+
 Declare up to 64 parameterless helpers after the imports and before the
 first statement: `fn ready() { output.print("ready"); } ready();`.
 Helpers can use `if`, `assert`, versioned output and earlier helpers.
