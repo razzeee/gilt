@@ -1,7 +1,275 @@
 use std::{fs, process::Command};
 
 #[test]
-fn file_reads_require_an_explicit_native_effect_and_a_byte_destination() {
+fn create_never_overwrites_and_replace_publishes_only_the_requested_bytes() {
+    let source = "program {
+        import std.v1.file;
+        bytes b[4]; b[0]=0; b[1]=255; b[2]=65; b[3]=66;
+        if arg(1)==0 {
+            let first=file.create(2,b,4);
+            assert(first.ok && first.count==4);
+            let duplicate=file.create(2,b,1);
+            assert(duplicate.commit && duplicate.exists && duplicate.ok==0);
+            let invalid=file.replace(2,b,5);
+            assert(invalid.size_limit && invalid.count==0);
+            let missing=file.replace(3,b,1);
+            assert(missing.open && missing.missing);
+            return;
+        }
+        let report=file.replace(2,b,3);
+        assert(report.ok && report.offset==3 && report.uncertain==0);
+    }";
+    let program = gilt::runtime::compile(source, false, None).unwrap();
+    assert_eq!(program.required_services, ["file_create", "file_replace"]);
+    for target in ["direct", "web", "wasm"] {
+        let error = gilt::runtime::unsupported_output(source, target).unwrap();
+        assert!(error.message.contains("std.v1.file"));
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let reports = dir.path().join("reports");
+    fs::create_dir(&reports).unwrap();
+    fs::write(dir.path().join("app.c"), program.code).unwrap();
+    assert!(
+        Command::new("gcc")
+            .current_dir(dir.path())
+            .arg("app.c")
+            .status()
+            .unwrap()
+            .success()
+    );
+    for (mode, expected) in [("0", b"\0\xffAB".as_slice()), ("1", b"\0\xffA")] {
+        let result = Command::new(dir.path().join("a.out"))
+            .current_dir(dir.path())
+            .args([mode, "reports/latest report"])
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+        assert_eq!(fs::read(reports.join("latest report")).unwrap(), expected);
+        assert_eq!(fs::read_dir(&reports).unwrap().count(), 1);
+    }
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn file_output_distinguishes_failed_staging_unknown_publication_and_uncertain_durability() {
+    for mode in ["create", "replace"] {
+        check_file_output(mode);
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn check_file_output(mode: &str) {
+    let source = "program {
+            import std.v1.file;
+            bytes b[4]; b[0]=65; b[1]=0; b[2]=66; b[3]=255;
+            let r=file.MODE(1,b,4);
+            assert(r.count==r.offset);
+            emit(r.count); emit(r.ok); emit(r.uncertain); emit(r.published);
+            emit(r.write); emit(r.flush); emit(r.close); emit(r.commit);
+            emit(r.zero_progress); emit(r.interrupted); emit(r.host_error);
+        }";
+    let c = gilt::runtime::emit(&source.replace("MODE", mode)).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let reports = dir.path().join("reports");
+    fs::create_dir(&reports).unwrap();
+    let path = reports.join("latest");
+    fs::write(dir.path().join("app.c"), c).unwrap();
+    fs::write(
+        dir.path().join("host.c"),
+        r#"
+#include <dirent.h>
+#include <errno.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+static int initial, writes, flushed, closed;
+static int handles(void) {
+    DIR *dir=opendir("/proc/self/fd");
+    if(!dir) _exit(10);
+    int count=0;
+    while(readdir(dir)) count++;
+    if(closedir(dir)) _exit(11);
+    return count;
+}
+static int fault(const char *name) { return !strcmp(getenv("FAULT"),name); }
+static int fail(void) { errno=EIO; return -1; }
+int __real_main(int, char **);
+int __wrap_main(int argc, char **argv) {
+    initial=handles();
+    int code=__real_main(argc,argv);
+    if(handles()!=initial || writes!=2) return 12;
+    return code;
+}
+ssize_t __real_write(int, const void *, size_t);
+ssize_t __wrap_write(int fd, const void *p, size_t n) {
+    if(getenv("GILT_TASK_RECORD") || getenv("GILT_TASK_REPLAY")) _exit(13);
+    if(writes++) {
+        if(fault("stall")) return 0;
+        if(fault("interrupt")) { errno=EINTR; return -1; }
+    }
+    return __real_write(fd,p,n>2?2:n);
+}
+static int directory(int fd) {
+    struct stat s;
+    if(fstat(fd,&s)) _exit(14);
+    return S_ISDIR(s.st_mode);
+}
+int __real_fsync(int);
+int __wrap_fsync(int fd) {
+    if(directory(fd)) {
+        if(fault("directory")) return fail();
+    } else {
+        if(fault("flush")) return fail();
+        flushed=1;
+    }
+    return __real_fsync(fd);
+}
+int __real_close(int);
+int __wrap_close(int fd) {
+    int dir=directory(fd);
+    int code=__real_close(fd);
+    if(dir && fault("directory_close")) return fail();
+    if(!dir) {
+        if(fault("close")) return fail();
+        closed=1;
+    }
+    return code;
+}
+int __real_link(const char *, const char *);
+int __wrap_link(const char *src, const char *dst) {
+    if(!flushed || !closed || strncmp(src,"reports/",8)) _exit(15);
+    if(fault("link")) return fail();
+    return __real_link(src,dst);
+}
+int __real_unlink(const char *);
+int __wrap_unlink(const char *path) {
+    if(fault("unlink")) return fail();
+    return __real_unlink(path);
+}
+int __real_rename(const char *, const char *);
+int __wrap_rename(const char *src, const char *dst) {
+    if(!flushed || !closed || strncmp(src,"reports/",8)) _exit(15);
+    if(fault("rename")) { errno=ENOSPC; return -1; }
+    if(fault("before_rename")) return fail();
+    int code=__real_rename(src,dst);
+    if(!code && fault("after_rename")) return fail();
+    return code;
+}
+"#,
+    )
+    .unwrap();
+    assert!(
+        Command::new("gcc")
+            .current_dir(dir.path())
+            .args([
+                "-DGILT_TASK_TRACE=64",
+                "app.c",
+                "host.c",
+                "-Wl,--wrap=main,--wrap=write,--wrap=fsync,--wrap=close,--wrap=rename",
+                "-Wl,--wrap=link,--wrap=unlink",
+            ])
+            .status()
+            .unwrap()
+            .success()
+    );
+    let mut command = Command::new(dir.path().join("a.out"));
+    command.current_dir(dir.path()).arg("reports/latest");
+    let old = (mode == "replace").then_some(b"previous".as_slice());
+    let new = Some(b"A\0B\xff".as_slice());
+    let fields = [
+        "ok",
+        "uncertain",
+        "published",
+        "write",
+        "flush",
+        "close",
+        "commit",
+        "zero_progress",
+        "interrupted",
+        "host_error",
+    ];
+    let mut cases = vec![
+        ("stall", 2, "write zero_progress", old),
+        ("interrupt", 2, "write interrupted", old),
+        ("flush", 4, "flush host_error", old),
+        ("close", 4, "close host_error", old),
+        ("directory", 4, "uncertain published commit host_error", new),
+        (
+            "directory_close",
+            4,
+            "uncertain published close host_error",
+            new,
+        ),
+        ("none", 4, "ok published write", new),
+    ];
+    if mode == "replace" {
+        cases.extend([
+            ("rename", 4, "commit host_error", old),
+            ("after_rename", 4, "uncertain commit host_error", new),
+            ("before_rename", 4, "uncertain commit host_error", old),
+        ]);
+    } else {
+        cases.extend([
+            ("link", 4, "commit host_error", old),
+            ("unlink", 4, "uncertain published commit host_error", new),
+        ]);
+    }
+    for (fault, count, expected, bytes) in cases {
+        if let Some(previous) = old {
+            fs::write(&path, previous).unwrap();
+        }
+        let result = command.env("FAULT", fault).output().unwrap();
+        assert!(result.status.success(), "{fault}: {result:?}");
+        assert!(result.stderr.is_empty());
+        assert_eq!(result.stdout.len(), fields.len() + 1);
+        assert_eq!(result.stdout[0], count, "{fault}");
+        for (field, flag) in fields.into_iter().zip(&result.stdout[1..]) {
+            assert_eq!(
+                *flag,
+                u8::from(expected.split_whitespace().any(|f| f == field)),
+                "{mode} {fault}: {field}"
+            );
+        }
+        if let Some(bytes) = bytes {
+            assert_eq!(fs::read(&path).unwrap(), bytes, "{mode} {fault}");
+            fs::remove_file(&path).unwrap();
+        }
+        let mut remaining = fs::read_dir(&reports).unwrap();
+        if fault == "unlink" {
+            let stage = remaining.next().unwrap().unwrap().path();
+            assert_eq!(fs::read(&stage).unwrap(), b"A\0B\xff");
+            fs::remove_file(stage).unwrap();
+        }
+        assert!(remaining.next().is_none(), "{mode} {fault}");
+    }
+    let Some(old) = old else { return };
+    for mode in ["GILT_TASK_RECORD", "GILT_TASK_REPLAY"] {
+        fs::write(&path, old).unwrap();
+        let result = command.env(mode, "events").output().unwrap();
+        command.env_remove(mode);
+        assert_eq!(result.status.code(), Some(3), "{result:?}");
+        assert_eq!(
+            result.stderr,
+            b"gilt: task tracing does not support file output\n"
+        );
+        assert!(!dir.path().join("events").exists());
+        assert_eq!(fs::read(&path).unwrap(), old);
+    }
+}
+
+#[test]
+fn file_operations_require_an_explicit_native_effect_and_a_byte_array() {
+    for mode in ["create", "replace"] {
+        let output =
+            format!("program {{ import std.v1.file; bytes b[1]; let r=file.{mode}(1,b,1); }}");
+        assert!(
+            gilt::runtime::verify(&output)
+                .unwrap_err()
+                .message
+                .contains("file output")
+        );
+    }
     let source = "program { import std.v1.file; bytes b[1]; let r=file.read(1,b,1); }";
     assert!(
         gilt::runtime::verify(source)
