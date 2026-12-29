@@ -1072,7 +1072,9 @@ Runtime checks remain.
   lasts for that command. The stage replays concrete failures before reporting
   inputs. Tagged inputs use the native tag and payload, such as `1 255` for
   `Some(255)`. For `contract-insufficient`, check which guarantee the caller needs.
-  An incomplete proof gives no confirmed input and blocks callers.
+  An incomplete proof gives no confirmed input and blocks callers. Check the
+  message for `unknown`, a timeout, a missing or failed solver, a malformed
+  reply or a replay failure.
 - `gilt test FILE --json` enumerates at most 65,536 inputs per function
   and runs examples. Use `gilt prove` for larger domains. `gilt samples`
   runs examples alone. A passing safety check can still lack a functional

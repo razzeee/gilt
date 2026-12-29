@@ -806,7 +806,8 @@ Read the diagnostic `code` to decide what to do next:
 - `contract-insufficient`: the bodies are safe, but the caller needs a
   stronger guarantee. Review the callee contracts.
 - `incomplete`: the stage could not confirm a violation or finish the proof.
-  Check the solver and its time limit. No input is confirmed.
+  The message distinguishes `unknown`, a timeout, a missing or failed solver,
+  an unexpected reply and a failed replay. No input is confirmed.
 
 Add `--recheck edited.gilt` to check a second revision against the same
 reviewed baseline. The stage reuses identical solver queries only within
