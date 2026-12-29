@@ -83,6 +83,10 @@ esac
             runtime=dict(glibc_min=minimum), entries=entries,
             archive_sha256=hashlib.sha256(self.archive.read_bytes()).hexdigest(),
         )))
+        self.sign(manifest)
+
+    def sign(self, manifest):
+        Path(f"{manifest}.sig").unlink(missing_ok=True)
         subprocess.run(["ssh-keygen", "-q", "-Y", "sign", "-f", self.key,
                         "-n", "gilt-release", manifest], check=True, env=self.env)
 
@@ -114,6 +118,147 @@ esac
     def succeed(self, *options):
         result = self.verify(*options)
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def hosts(self, *options, script=Path(__file__).with_name("release_hosts.py")):
+        return subprocess.run([
+            sys.executable, script, self.archive,
+            "--allowed-signers", self.signers, "--revision", "a" * 40,
+            "--host", self.host, *options,
+        ], env=self.env, capture_output=True, text=True)
+
+    def test_only_clean_native_evidence_for_this_archive_qualifies(self):
+        self.package()
+        manifest = self.archive.with_suffix(".gz.json")
+        candidate = dict(host=self.host, revision="a" * 40,
+                         manifest_sha256=hashlib.sha256(manifest.read_bytes()).hexdigest(),
+                         archive_sha256=hashlib.sha256(self.archive.read_bytes()).hexdigest())
+        passed = dict(candidate, date="2026-01-21", mode="native", clean=True,
+                      install="passed", offline="passed", bootstrap="passed")
+        records = [dict(passed, **change) for change in (
+            dict(revision="b" * 40), dict(archive_sha256="0" * 64),
+            dict(host="aarch64-unknown-linux-gnu"), dict(mode="translated"),
+            dict(mode="emulated"), dict(clean=False),
+            dict(install="failed", offline="skipped", bootstrap="skipped"),
+            dict(offline="failed", bootstrap="skipped"), dict(bootstrap="failed"),
+        )]
+        records.extend(dict(host=self.host, date="2025-01-21", mode=mode)
+                       for mode in ("cross-built", "unavailable"))
+        evidence = self.root / "runs.json"
+        evidence.write_text(json.dumps(records))
+        result = self.hosts(evidence)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["qualified_hosts"], [])
+        self.assertEqual(report["evidence"], records)
+        evidence.write_text(json.dumps(records + [passed]))
+        result = self.hosts(evidence)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["candidate"], candidate)
+        self.assertEqual(report["qualified_hosts"], [self.host])
+        self.assertEqual(report["evidence"], records + [passed])
+        self.archive.write_bytes(b"replacement")
+        result = self.hosts(evidence)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("archive_sha256 mismatch", result.stderr)
+        self.assertEqual(result.stdout, "")
+
+    def test_malformed_host_evidence_invalidates_the_matrix(self):
+        self.package()
+        evidence = self.root / "runs.json"
+        manifest = self.archive.with_suffix(".gz.json")
+        passed = dict(host=self.host, date="2026-01-21", mode="native", clean=True,
+                      revision="a" * 40, install="passed", offline="passed", bootstrap="passed",
+                      archive_sha256=hashlib.sha256(self.archive.read_bytes()).hexdigest(),
+                      manifest_sha256=hashlib.sha256(manifest.read_bytes()).hexdigest())
+        for field, change in (
+            ("host", dict(mode="unavailable", host=None)), ("host", dict(host=" ")),
+            ("host", dict(host="unknown")),
+            ("mode", dict(mode="virtual")), ("mode", dict(mode=None)),
+            ("date", dict(date="20260121")), ("date", dict(date="2026-02-29")),
+            ("revision", dict(mode="translated", revision="abc")),
+            ("archive_sha256", dict(mode="emulated", archive_sha256=None)),
+            ("manifest_sha256", dict(manifest_sha256=None)), ("clean", dict(clean="true")),
+            ("install", dict(install="unknown")), ("offline", dict(offline=None)),
+            ("bootstrap", dict(offline="failed")), ("install", dict(mode="cross-built")),
+        ):
+            with self.subTest(change=change):
+                invalid = {k: v for k, v in dict(passed, **change).items() if v is not None}
+                evidence.write_text(json.dumps([passed, invalid]))
+                result = self.hosts(evidence)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn(f"evidence[1].{field}", result.stderr)
+                self.assertEqual(result.stdout, "")
+
+    def host_script(self):
+        for name in ("release_hosts.py", "verify_linux.py", "linux_manifest.py"):
+            (self.root / name).write_bytes(Path(__file__).with_name(name).read_bytes())
+        return self.root / "release_hosts.py"
+
+    def test_record_host_stops_after_first_failure(self):
+        script = self.host_script()
+        (self.root / "check_linux_offline.py").write_text(
+            "from pathlib import Path\nPath(__file__).with_name('offline').touch()\nexit(1)\n"
+        )
+        (self.root / "check-linux-archive.sh").write_text('touch "$(dirname "$0")/bootstrap"\n')
+        for minimum, expected in (
+            ("999.0", ("failed", "skipped", "skipped")),
+            ("2.17", ("passed", "failed", "skipped")),
+        ):
+            with self.subTest(minimum=minimum):
+                self.package(minimum=minimum)
+                result = self.hosts("--run", "native", "--clean", script=script)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                run, = json.loads(result.stdout)
+                self.assertEqual((run["install"], run["offline"], run["bootstrap"]), expected)
+                self.assertEqual((self.root / "offline").exists(), minimum == "2.17")
+                self.assertFalse((self.root / "bootstrap").exists())
+                evidence = self.root / "runs.json"
+                evidence.write_text(result.stdout)
+                matrix = self.hosts(evidence)
+                self.assertEqual(matrix.returncode, 1, matrix.stderr)
+                self.assertEqual(json.loads(matrix.stdout)["qualified_hosts"], [])
+
+    def test_record_host_checks_in_a_fresh_prefix(self):
+        self.package()
+        script = self.host_script()
+        (self.root / "check_linux_offline.py").write_text(r"""
+import subprocess, sys
+from pathlib import Path
+assert subprocess.check_output([Path(sys.argv[1]) / 'gilt', '--version']) == b'gilt 1.0.0\n'
+""")
+        bootstrap = self.root / "check-linux-archive.sh"
+        bootstrap.write_text("exit 1\n")
+        result = self.hosts("--run", "native", "--clean", script=script)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        run, = json.loads(result.stdout)
+        self.assertEqual(run["install"], "passed")
+        self.assertEqual(run["offline"], "passed")
+        self.assertEqual(run["bootstrap"], "failed")
+        bootstrap.write_text('test "$1" = --bootstrap-only && test -f "$2"\n')
+        result = self.hosts("--run", "native", script=script)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        run, = json.loads(result.stdout)
+        self.assertIs(run["clean"], False)
+        self.assertEqual(run["bootstrap"], "passed")
+        result = self.hosts("--run", "native", "--clean", script=script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        evidence = self.root / "runs.json"
+        evidence.write_text(result.stdout)
+        matrix = self.hosts(evidence)
+        self.assertEqual(matrix.returncode, 0, matrix.stderr)
+        self.assertEqual(json.loads(matrix.stdout)["qualified_hosts"], [self.host])
+        manifest = self.archive.with_suffix(".gz.json")
+        metadata = json.loads(manifest.read_bytes())
+        metadata["runtime"]["glibc_min"] = "999.0"
+        manifest.write_text(json.dumps(metadata))
+        self.sign(manifest)
+        matrix = self.hosts(evidence)
+        self.assertEqual(matrix.returncode, 1, matrix.stderr)
+        report = json.loads(matrix.stdout)
+        self.assertEqual(report["qualified_hosts"], [])
+        self.assertEqual(report["candidate"]["manifest_sha256"],
+                         hashlib.sha256(manifest.read_bytes()).hexdigest())
 
     def prepare_upgrade(self):
         baseline = self.prefix / "contracts.json"

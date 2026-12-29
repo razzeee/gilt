@@ -47,10 +47,23 @@ To exercise the emitted modules, use Node with `playwright-core` 1.45 or
 later and its Chromium binary already installed. No server is needed:
 
 ```sh
-node examples/browser-search/offline/check.cjs target/stations > target/browser.json
+node examples/browser-search/offline/check.cjs target/stations target/screenshots > target/browser.json
 ```
 
 The check runs Chromium offline, serves local files through request
-interception and advances a virtual clock. It exits unsuccessfully on a
-status or list mismatch. The browser report covers those examples only.
+interception and advances a virtual clock. At 960 pixels it clicks the
+buttons. At 320 pixels it uses only the keyboard. In both runs, tabbing
+to Cancel and letting the response arrive should return focus to Station
+name. If Search has focus, it should keep it.
+
+The check fails on an incorrect control name, focus, result list, status
+message or horizontal overflow. It checks the text and polite live region
+in Chromium's accessibility tree. It cannot verify what a screen reader
+speaks.
+
+Each PNG filename gives the viewport width and the step number in the
+report, starting at 1. For example, `320-5.png` shows the invalid Kyoto
+response and `320-7.png` shows the successful retry. Omit the screenshot
+directory to run the same checks without saving images.
+
 The solver does not check decoding, event delivery, the DOM or timing.
