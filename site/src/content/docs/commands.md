@@ -1143,10 +1143,29 @@ printf '0 0\n0 2\n' | invert-app/program
 
 The runner prints `0` and `127` on separate lines. Only the selected branch
 runs, so the first input skips the division. The source proof covers the
-contract for every byte. LLVM builds accept `u8`, `u64` and `bool`
-parameters and results without `requires` or `decreases`. Bodies can
-use calls, `if`, comparisons, `!`, short-circuit `&&` and `||`, and
-checked `+`, `-`, `*`, `/` and `%`.
+contract for every byte. LLVM executables accept `bool`, `u8`, `u16`,
+`u32`, `u64`, `i8`, `i16`, `i32` and `i64` parameters and results
+without `requires` or `decreases`. Bodies can use calls, `if`,
+comparisons, `!`, short-circuit `&&` and `||`, checked arithmetic,
+signed negation and `convert<T>`. Tagged values are unsupported.
+
+```sh
+echo 'fn adjust(x: i8, delta: i8) -> i16 ensures result == x + delta; { convert<i16>(x) + convert<i16>(delta) }' > adjust.gilt
+gilt baseline adjust.gilt --out adjust.json
+gilt build adjust.gilt --baseline adjust.json --backend llvm --out adjust-app
+printf '0 -128 -1\n0 127 1\n' | adjust-app/program
+```
+
+The runner prints `-129` and `128`. Both operands widen before addition.
+The public interface uses whitespace-separated decimal tokens. Each call
+starts with a zero-based function number. Only signed arguments accept
+`-`. The runner checks each argument against its declared range before
+passing it to the internal function. Internal arguments and results use
+64 bits with sign extension for signed values and zero extension for
+unsigned values and Booleans. Each result occupies one decimal line.
+End of input between calls succeeds. An incomplete call, malformed
+token or out-of-range argument exits with status 4. An evaluated
+arithmetic or conversion failure exits with status 3.
 
 To compare both backends from the repository root, use the same reviewed
 contracts and select each function by its zero-based position in the file:

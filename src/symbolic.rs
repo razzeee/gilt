@@ -820,6 +820,7 @@ pub fn prove(source: &str, protected: Option<&str>, solver: &str) -> ProofRun {
 pub struct BuildOptions<'a> {
     pub cache_key: &'a str,
     pub native_c: bool,
+    pub native_llvm: bool,
 }
 
 pub fn prove_build(
@@ -935,6 +936,19 @@ fn prove_cached(
     if let Some(options) = &build {
         let support = if options.native_c {
             crate::native::check_integers(&program, "code generation")
+        } else if options.native_llvm {
+            program.check_integer_support(
+                "LLVM code generation",
+                &[
+                    Type::U16,
+                    Type::U32,
+                    Type::I8,
+                    Type::I16,
+                    Type::I32,
+                    Type::I64,
+                ],
+                true,
+            )
         } else {
             program.reject_uncompiled_integers("code generation")
         };

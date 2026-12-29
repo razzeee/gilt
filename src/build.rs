@@ -611,6 +611,7 @@ pub(crate) fn execute(
         &solver,
         symbolic::BuildOptions {
             native_c: targets == ["native"] && backend == "c",
+            native_llvm: targets == ["native"] && backend == "llvm" && library.is_none(),
             cache_key: &format!(
                 "{selection}:{backend}:{library:?}:{validation:?}:{}",
                 baseline::hash(&protected)

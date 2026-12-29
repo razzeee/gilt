@@ -1166,9 +1166,13 @@ Runtime checks remain.
   put `program.dll` beside the client. Check `gilt_abi_version() == 1`
   and read the output only when the call returns `GILT_V1_OK`.
 - The production compiler defaults to `--backend c` for native builds.
-  Use `--backend llvm` with Clang 15 or newer for `u8`, `u64` and `bool`
-  functions without `requires` or `decreases`. Bodies support calls, `if`,
-  comparisons, `!`, short-circuit `&&` and `||`, and checked arithmetic.
+  Use `--backend llvm` with Clang 15 or newer for scalar `bool` and
+  signed or unsigned 8, 16, 32 and 64-bit integer functions without
+  `requires` or `decreases`. Bodies support calls, `if`, comparisons,
+  `!`, short-circuit `&&` and `||`, checked arithmetic and `convert<T>`.
+  The executable accepts decimal arguments in the declared range and
+  prints signed results with a minus sign when negative. It exits with
+  status 4 for invalid input and 3 for a failed runtime check.
   The build stops if Clang is missing. Compare both builds against the
   same baseline and independent expected outputs before timing them.
 - On Linux x86-64, the production compiler accepts `--backend direct` for
