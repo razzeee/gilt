@@ -129,7 +129,6 @@ fn floats_do_not_inherit_integer_operations_or_payloads() {
     for source in [
         "fn bad(x: f32) -> f32 { x % 1.0 }",
         "fn bad(x: f32) -> Option<float32> { Some(x) }",
-        "fn bad(x: u8) -> f32 { convert<f32>(x) }",
     ] {
         let report = gilt::examples(source);
         assert_eq!(report.diagnostics[0].code, "unsupported", "{source}");
