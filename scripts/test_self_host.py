@@ -1950,6 +1950,56 @@ process.on('beforeExit', () => {
                                      f"{expected}\n")
                 self.assertEqual(run(program, "256", "bad").returncode, 2)
 
+    def test_verified_loop_guards_after_emitter_faults(self):
+        reviewed = """program {
+            let x = 10001;
+            let remaining = 10005;
+            let done = 0;
+            while done == 0
+                invariant x <= 10003 && (done != 0 || remaining == 10005);
+                decreases remaining;
+            {
+                x = 10002;
+                remaining = 10004;
+                done = 1;
+            }
+            print(x);
+        }"""
+        self.trusted.write_text(reviewed)
+        self.source.write_text(reviewed)
+        stage = shutil.copytree(self.tool.parent, self.work / "stage", symlinks=True)
+        command = (stage / "gilt-driver", "runtime", self.source, "--verify",
+                   "--baseline", self.trusted)
+        proof = json.loads(run(*command, check=True).stdout)
+        self.assertEqual(proof["status"], "passed")
+        self.assertEqual(proof["baseline_sha256"], hashlib.sha256(reviewed.encode()).hexdigest())
+        for backend, emitter, source, args in [
+            ("c", "compiler", '"$1"', '"$fault" "$2"'),
+            ("direct", "elf", '"$2"', '"$1" "$fault"'),
+        ]:
+            tool = stage / emitter
+            tool.rename(stage / f"{emitter}.real")
+            for guard, before, after in [
+                ("control", 10002, 10003),
+                ("entry", 10001, 10006),
+                ("preservation", 10002, 10006),
+                ("strict decrease", 10004, 10005),
+            ]:
+                with self.subTest(backend=backend, guard=guard):
+                    tool.write_text('#!/bin/sh\nset -eu\nfault="$0.input"\n'
+                                    f'sed "s/{before}/{after}/" {source} > "$fault"\n'
+                                    f'exec "$0.real" {args}\n')
+                    tool.chmod(0o755)
+                    out = self.work / f"{backend}-{before}-{after}"
+                    run(*command, "--backend", backend, "--out", out, check=True)
+                    report = json.loads((out / "build.json").read_text())
+                    self.assertEqual(report["source_proof"], proof)
+                    result = run(out / "program")
+                    expected = (0, "10003\n") if guard == "control" else (2, "")
+                    self.assertEqual((result.returncode, result.stdout), expected, result)
+        self.assertEqual(self.trusted.read_text(), reviewed)
+        self.assertEqual(self.source.read_text(), reviewed)
+
     def test_loop_failures_and_repair(self):
         reviewed = """program {
             let n = arg(1) % 5;
