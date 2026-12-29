@@ -7152,6 +7152,7 @@ test uint64 {boolean(byte(2)<3)}"""
         flags = ("--backend", "direct", "--require-translation-validation")
         human = self.build(flags, env=env)
         self.assertEqual(human.returncode, 2, human)
+        self.assertEqual(len(human.stderr.splitlines()), 2, human)
         reason, details = human.stderr.splitlines()
         self.assertIn("invalid [unsupported-proof]", reason)
         self.assertIn("u8", reason)
@@ -7167,9 +7168,29 @@ test uint64 {boolean(byte(2)<3)}"""
         self.assertFalse(self.out.exists())
         for text, expected in [
             (json.dumps(dict(reversed(evidence.items())), indent=2), "unsupported"),
+            (json.dumps(evidence | {"reason": "first\nsecond\tline"}), "unsupported"),
+            (json.dumps(evidence | {"reason": "café 📦"}, ensure_ascii=False), "unsupported"),
+            (json.dumps(evidence | {"reason": "café 📦"}), "unsupported"),
             ('{"translation_validation" : "unsupported", "details": [null, {"x": 1}]}', "unsupported"),
             ('{bad,"translation_validation":"unsupported"}', "failed"),
             ('{"translation_validation":"failed","translation_validation":"unsupported"}', "failed"),
+            ('{"inputs_checked":1,"translation_validation":"unsupported","inputs_checked":0}', "failed"),
+            (r'{"translation_validation":"unsupported","inputs_checked":0,"inputs\u005fchecked":0}', "failed"),
+            (r'{"translation_validation":"unsupported","📦":0,"\ud83d\udce6":1}', "failed"),
+            (r'{"translation_validation":"unsupported","\n":0,"\t":1," ":2,"\r":3,"\b":4,"\f":5}', "unsupported"),
+            (r'{"translation_validation":"unsupported","a\u0000b":0,"a":1,"a b":2}', "unsupported"),
+            (r'{"translation_validation":"unsupported","a\u0000b":0,"a\u0000b":1}', "failed"),
+            (r'{"translation_validation":"unsupported","nested":{"\n":0,"\u000a":1}}', "failed"),
+            (r'{"translation_validation":"unsupported","\ud83d\udce6":0,"\ud83d\udce7":1}', "unsupported"),
+            (r'{"translation_validation":"unsupported","\udc00":0}', "failed"),
+            (r'{"translation_validation":"unsupported","\ud800\u0041":0}', "failed"),
+            (json.dumps(evidence | dict.fromkeys(range(128 - len(evidence)))), "unsupported"),
+            (json.dumps(evidence | dict.fromkeys(range(129 - len(evidence)))), "failed"),
+            (json.dumps(evidence | {"inputs_checked": 1}), "failed"),
+            (json.dumps(evidence | {"inputs_checked": "0"}), "failed"),
+            (json.dumps(evidence | {"inputs_checked": 0.1}), "failed"),
+            (r'{"translation\u005fvalidation":"unsupp\u006frted","inputs_checked" : 0}', "unsupported"),
+            (r'{"translation_validation":"unsupported","reason":"\ud800"}', "failed"),
             ('{"nested":{"translation_validation":"unsupported"}}', "failed"),
             ('{"translation_validation":"unsupported"} garbage', "failed"),
         ]:
@@ -7180,6 +7201,9 @@ test uint64 {boolean(byte(2)<3)}"""
                 report = json.loads(result.stdout)
                 self.assertEqual(report["translation_validation"], expected)
                 self.assertEqual(report["status"], "invalid" if expected == "unsupported" else "failed")
+                if expected == "unsupported":
+                    self.assertEqual(json.loads(report["checker_output"]), json.loads(text))
+                self.assertFalse(report["executables_validated"])
                 self.assertFalse(self.out.exists())
 
     def test_content_proof_does_not_fall_back_to_length(self):

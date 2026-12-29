@@ -10,13 +10,27 @@ program {
     let references = arg_is(2,"references");
     let manifest = arg_is(2,"manifest") || references || mappings || failed || policy || workspace;
     let decode = arg_is(2,"decode");
-    let map = arg_is(2,"map");
-    let map_text = decode && arg_is(3,"map");
+    let refusal = arg_is(2,"refusal");
+    let map = arg_is(2,"map") || refusal;
+    let refusal_text = decode && arg_is(3,"refusal");
+    let map_text = decode && (arg_is(3,"map") || refusal_text);
     let certificate = arg_is(2,"certificate");
     let evidence = decode && arg_is(3,"certificate");
     let ascii = decode && (arg_is(3,"contracts") || arg_is(3,"changes"));
     let target[4096];
     let n = 0;
+    let refusal_field[3];
+    if refusal {
+        let index = 0;
+        lines(3) {
+            refusal_field[index] = n;
+            let i = 0;
+            while i < length { target[n] = byte(i); n = n+1; i = i+1; }
+            n = n+1;
+            index = index+1;
+        }
+        assert(index == 3);
+    }
     if lookup {
         lines(3) {
             while n < length { target[n] = byte(n); n = n+1; }
@@ -52,28 +66,46 @@ program {
                                     i = i+1;
                                 }
                                 if map_text {
-                                    assert(high == (c >= 56320 && c < 57344));
-                                    high = c >= 55296 && c < 56320;
-                                    c = 32;
+                                    assert((high != 0) == (c >= 56320 && c < 57344));
+                                    if high {
+                                        c = 65536+(high-55296)*1024+(c-56320);
+                                        high = 0;
+                                    } else {
+                                        if c >= 55296 && c < 56320 { high = c; c = 32; }
+                                    }
+                                    if refusal_text == 0 { c = 32; }
                                 }
                                 if c >= 128 {
                                     assert(ascii == 0 && (c < 55296 || c >= 57344));
                                     if c < 2048 { emit(192+c/64); }
-                                    else { emit(224+c/4096); emit(128+(c/64)%64); }
+                                    else {
+                                        if c < 65536 { emit(224+c/4096); }
+                                        else { emit(240+c/262144); emit(128+(c/4096)%64); }
+                                        emit(128+(c/64)%64);
+                                    }
                                     c = 128+c%64;
                                 }
                             } else {
-                                if map_text && (c == 98 || c == 102 || c == 110 || c == 114 || c == 116) { c = 32; }
+                                if map_text && (c == 98 || c == 102 || c == 110 || c == 114 || c == 116) {
+                                    if refusal_text {
+                                        if c == 98 { c = 8; }
+                                        if c == 102 { c = 12; }
+                                        if c == 110 { c = 10; }
+                                        if c == 114 { c = 13; }
+                                        if c == 116 { c = 9; }
+                                    } else { c = 32; }
+                                }
                                 else {
                                     if evidence && c == 110 { c = 10; }
                                     else { assert(c == 47 || c == 92 || c == 34); }
                                 }
                             }
                             if evidence && c == 10 { emit(92); c = 110; }
+                            if refusal_text && c < 32 { emit(1); c = c+32; }
                         }
                         if evidence { assert(c != 34 && c != 92); }
                         assert(c >= 32 && (ascii == 0 || c < 127));
-                        emit(c);
+                        if refusal_text == 0 || high == 0 { emit(c); }
                     }
                     assert(high == 0 && i < length);
                     i = i+1;
@@ -180,7 +212,8 @@ program {
                                     pending = 0;
                                     let prev = 0;
                                     let next = child[parent];
-                                    if depth > 0 && kind == object && map == 0 {
+                                    if depth > 0 && kind == object && (map == 0 || refusal) {
+                                        if refusal { tail[depth] = tail[depth]+1; assert(tail[depth] <= 128); }
                                         let searching = 1;
                                         while next != 0 && searching {
                                             let a = key[nodes];
@@ -220,6 +253,34 @@ program {
             let node = child[0];
             if map {
                 assert(node && byte(value[node]) == object);
+                if refusal {
+                    let item = child[node];
+                    let unsupported = 0;
+                    while item {
+                        let which = 0;
+                        while which < 2 {
+                            let p = key[item];
+                            let j = refusal_field[which];
+                            while byte(p) && byte(p) == target[j] { p = p+1; j = j+1; }
+                            if byte(p) == 0 && target[j] == 0 {
+                                p = value[item];
+                                if which == 0 {
+                                    assert(byte(p) == quote);
+                                    p = p+1;
+                                    j = refusal_field[2];
+                                    while byte(p) && byte(p) == target[j] { p = p+1; j = j+1; }
+                                    assert(byte(p) == 0 && target[j] == 0);
+                                    unsupported = 1;
+                                } else {
+                                    assert(byte(p) == 48 && byte(p+1) != 46 && byte(p+1) != 69 && byte(p+1) != 101);
+                                }
+                            }
+                            which = which+1;
+                        }
+                        item = sibling[item];
+                    }
+                    assert(unsupported);
+                }
                 node = 0;
             }
             if certificate {
