@@ -18,7 +18,8 @@ program {
     let targets[];
     let targets_count = 0;
     let boolean[];
-    let exhaustive = arg_is(3,"exhaustive");
+    let file_tests = arg_is(3,"file-tests");
+    let exhaustive = arg_is(3,"exhaustive") || file_tests;
     let tests[];
     let start[];
     let stop[];
@@ -121,7 +122,11 @@ program {
             while i < length { data[size] = byte(i); size = size+1; i = i+1; }
             data[size] = 10; size = size+1;
         }
-        count = targets_count;
+        if file_tests {
+            let j = 0;
+            while j < count { targets[targets_count+j] = tests[j]; j = j+1; }
+            count = targets_count+count;
+        } else { count = targets_count; }
         stack[0] = nodes;
         child[nodes] = nodes+1;
     }
@@ -195,6 +200,7 @@ program {
     let admitted[];
     let issues[];
     let location[];
+    let failed_call[];
     let input[];
     let guard[];
     let condition[];
@@ -203,12 +209,15 @@ program {
     let rhs[];
     let iteration = 0;
     let failures = 0;
+    let tests_passed = 0;
     let frame = confirm || exhaustive;
     while passed < count {
         let test = tests[passed];
         let selected = 1;
-        if exhaustive {
-            test = targets[passed];
+        let enumerate = exhaustive && passed < targets_count;
+        let named = file_tests && passed >= targets_count;
+        if exhaustive { test = targets[passed]; }
+        if enumerate {
             degree[nodes] = degree[test];
             let p = operand[test];
             let remaining = iteration;
@@ -276,7 +285,7 @@ program {
                 if k == 0 { clause[n] = n+1; mark[n] = used; } else {
                     let r = clause[n];
                     if confirm && n == test && k <= body[n] && stepped[n] == 0 { assert(value[r]); }
-                    if exhaustive && n == test && k <= body[n] && stepped[n] == 0 && value[r] == 0 {
+                    if enumerate && n == test && k <= body[n] && stepped[n] == 0 && value[r] == 0 {
                         excluded = 1;
                     }
                     if k == body[n]+1 {
@@ -287,6 +296,10 @@ program {
                         if exhaustive && ok == 0 {
                             issues[test] = 3+(k <= body[n]);
                             location[test] = r;
+                            if named && k <= body[n] && stepped[n] == 0 {
+                                location[test] = stack[depth-2];
+                                failed_call[test] = n+1;
+                            }
                             if k > body[n]+1 && op[body_root[n]] == 26982 {
                                 guard[test] = child[body_root[n]];
                                 condition[test] = value[guard[test]];
@@ -297,7 +310,7 @@ program {
                     used = mark[n];
                     clause[n] = next[r];
                 }
-                if exhaustive && n == test && k == body[n] && stepped[n] == 0 && ok && excluded == 0 {
+                if enumerate && n == test && k == body[n] && stepped[n] == 0 && ok && excluded == 0 {
                     admitted[test] = admitted[test]+1;
                 }
                 if k < end[n] { push = clause[n]+1; } else {
@@ -605,9 +618,13 @@ program {
             assert(0);
         }
         iteration = iteration+1;
-        if exhaustive == 0 || issues[test] || iteration == totals[test] {
+        if named && ok {
+            if value[test] { tests_passed = tests_passed+1; }
+            else { issues[test] = 6; location[test] = test; }
+        }
+        if enumerate == 0 || issues[test] || iteration == totals[test] {
             if exhaustive {
-                if issues[test] == 0 && admitted[test] == 0 { issues[test] = 2; }
+                if enumerate && issues[test] == 0 && admitted[test] == 0 { issues[test] = 2; }
                 if issues[test] {
                     failures = failures+1;
                     if issues[test] <= 2 {
@@ -632,7 +649,7 @@ program {
             write(","); emit(34); write("functions"); emit(34); write(":[");
         }
         let j = 0;
-        while j < count {
+        while j < targets_count {
             let id = targets[j];
             if json {
                 if j { write(","); }
@@ -673,9 +690,19 @@ program {
                 if issue == 3 { write("postcondition"); }
                 if issue == 4 { write("precondition"); }
                 if issue == 5 { write("arithmetic"); }
+                if issue == 6 { write("test-failed"); }
                 if json { emit(34); write(","); emit(34); write("message"); emit(34); write(":"); emit(34); } else { write("]: "); }
+                if j >= targets_count {
+                    write("test `");
+                    let i = start[id];
+                    while i < stop[id] { emit(data[i]); i = i+1; }
+                    if issue == 6 { write("` failed"); } else { write("`: "); }
+                }
                 if issue == 3 { write("postcondition of "); }
-                if issue == 4 { write("precondition of "); }
+                let call = failed_call[id];
+                if issue == 4 {
+                    if call { write("call to "); } else { write("precondition of "); }
+                }
                 if issue == 5 {
                     if op[r] == 47 || op[r] == 37 {
                         write("the divisor in `"); write(lhs[id]); write(" "); emit(op[r]);
@@ -689,10 +716,12 @@ program {
                             write(", but `u8` can only hold values from 0 to 255");
                         } else { write("arithmetic error"); }
                     }
-                } else {
+                }
+                if issue < 5 {
                     emit(96);
                     let name_id = id;
                     if issue > 2 { name_id = owner[r]; }
+                    if call { name_id = call-1; }
                     let i = start[name_id];
                     while i < stop[name_id] { emit(data[i]); i = i+1; }
                     emit(96);
@@ -701,10 +730,11 @@ program {
                         else { write(" exceeds the 65536-input exhaustive verification limit; use `gilt prove` for symbolic verification"); }
                     }
                     if issue == 2 { write(" admits no inputs; refusing vacuous verification"); }
-                    if issue > 2 { write(" does not hold"); }
+                    if call { write(" violates its precondition"); }
+                    else { if issue > 2 { write(" does not hold"); } }
                 }
                 if json { emit(34); } else { write(" at bytes "); write(lo[r]); write(".."); write(hi[r]); }
-                if issue > 2 {
+                if issue > 2 && j < targets_count {
                     if json { write(","); emit(34); write("counterexample"); emit(34); write(":{"); } else { write(" for {"); }
                     let p = operand[id];
                     while p < operand[id]+degree[id] {
@@ -743,10 +773,10 @@ program {
             j = j+1;
         }
         if json {
-            write("],"); emit(34); write("tests_passed"); emit(34); write(":0,");
+            write("],"); emit(34); write("tests_passed"); emit(34); write(":"); write(tests_passed); write(",");
             emit(34); write("status"); emit(34); write(":"); emit(34);
         }
         if failures { write("failed"); } else { write("passed"); }
-        if json { emit(34); print("}"); } else { print("; 0 tests passed"); }
+        if json { emit(34); print("}"); } else { write("; "); write(tests_passed); print(" tests passed"); }
     }
 }

@@ -1944,11 +1944,15 @@ process.on('beforeExit', () => {
         passed = run(*command, env=env, check=True)
         self.assertIn("examples passed: 7", passed.stdout)
         self.assertNotIn("solver checks", passed.stdout)
-        for args in [("test", self.source), ("check", self.source),
-                     ("samples", self.source, "--exhaustive")]:
-            rejected = run(self.tool, *args, env=env)
-            self.assertNotEqual(rejected.returncode, 0)
-            self.assertNotIn("examples passed", rejected.stdout)
+        for cmd, count in [("test", 7), ("check", 0)]:
+            incomplete = run(self.tool, cmd, self.source, "--json", env=env)
+            self.assertEqual(incomplete.returncode, 1, incomplete.stderr)
+            report = json.loads(incomplete.stdout)
+            self.assertEqual((report["status"], report["tests_passed"]), ("failed", count))
+            self.assertIn("inconclusive", [row["status"] for row in report["functions"]])
+        rejected = run(*command, "--exhaustive", env=env)
+        self.assertNotEqual(rejected.returncode, 0)
+        self.assertNotIn("examples passed", rejected.stdout)
         broken = source.replace("== 20))", "== 21))", 1)
         self.source.write_text(broken)
         failed = run(*command, env=env)
@@ -2078,6 +2082,101 @@ process.on('beforeExit', () => {
             repaired = run(tool, "check", self.source, cwd=self.work, check=True)
             self.assertEqual(repaired.stdout, "identity: verified (256 admitted inputs / 256 total)\n"
                              "passed; 0 tests passed\n")
+
+    def test_exhaustive_file_tests(self):
+        source = ("fn identity(x:u8)->u8 ensures result == x; { BODY }\n"
+                  "test typical { identity(7) == 7 }\n")
+        for tool, env in [(self.tool, None), (self.tool.with_name("gilt-driver"), {"PATH": ""})]:
+            for suffix in [".gilt", ".proof"]:
+                path = self.source.with_suffix(suffix)
+                path.write_text(source.replace("BODY", "if x == 255 { 0 } else { x }"))
+                failed = run(tool, "test", path, "--json", cwd=self.work, env=env)
+                self.assertEqual((failed.returncode, failed.stderr), (1, ""))
+                report = json.loads(failed.stdout)
+                self.assertEqual(report["evidence_kind"], "exhaustive-verification")
+                self.assertEqual((report["status"], report["tests_passed"]), ("failed", 1))
+                self.assertEqual(report["functions"], [{"name": "identity", "status": "failed",
+                                                        "total_inputs": 256, "admitted_inputs": 256}])
+                diagnostic, = report["diagnostics"]
+                start = source.index("result")
+                self.assertEqual((diagnostic["start"], diagnostic["end"], diagnostic["counterexample"]),
+                                 (start, start + len("result == x"), {"x": 255}))
+                text = run(tool, "test", path, cwd=self.work, env=env)
+                self.assertEqual(text.returncode, 1)
+                self.assertIn(f'at bytes {start}..{start + 11} for {{"x":255}}', text.stdout)
+                self.assertTrue(text.stdout.endswith("failed; 1 tests passed\n"))
+                path.write_text(source.replace("BODY", "x"))
+                repaired = run(tool, "test", path, cwd=self.work, env=env, check=True)
+                self.assertEqual(repaired.stdout, "identity: verified (256 admitted inputs / 256 total)\n"
+                                 "passed; 1 tests passed\n")
+
+    def test_exhaustive_named_failures(self):
+        source = ("fn positive(x:u8)->bool requires x>0; {true}\n"
+                  "test excluded { positive(0) }\n"
+                  "test wrong { false }\n"
+                  "test overflow { 255 + 1 == 0 }\n"
+                  "test valid { positive(1) }\n")
+        self.source.write_text(source)
+        for tool, env in [(self.tool, None), (self.tool.with_name("gilt-driver"), {"PATH": ""})]:
+            failed = run(tool, "test", self.source, "--json", cwd=self.work, env=env)
+            self.assertEqual((failed.returncode, failed.stderr), (1, ""))
+            report = json.loads(failed.stdout)
+            self.assertEqual(report["functions"], [{"name": "positive", "status": "verified",
+                                                    "admitted_inputs": 255, "total_inputs": 256}])
+            self.assertEqual(report["tests_passed"], 1)
+            self.assertEqual(report["diagnostics"], [
+                {"code": code, "message": message, "start": source.index(expr),
+                 "end": source.index(expr) + len(expr)}
+                for expr, code, message in [
+                    ("positive(0)", "precondition", "test `excluded`: call to `positive` violates its precondition"),
+                    ("false", "test-failed", "test `wrong` failed"),
+                    ("255 + 1", "arithmetic", "test `overflow`: this expression evaluates to 256, but `u8` can only hold values from 0 to 255"),
+                ]])
+
+    def test_exhaustive_file_selection(self):
+        source = ("fn wide(x:u64)->u64 {x}\n"
+                  "test typical { wide(7) == 7 }\n"
+                  "test wrong { false }\n")
+        for tool, env in [(self.tool, None), (self.tool.with_name("gilt-driver"), {"PATH": ""})]:
+            for suffix in [".gilt", ".proof"]:
+                path = self.source.with_suffix(suffix)
+                path.write_text(source)
+                command = (tool, "test", path.name)
+                whole = run(*command, "--json", cwd=self.work, env=env)
+                self.assertEqual((whole.returncode, whole.stderr), (1, ""))
+                report = json.loads(whole.stdout)
+                self.assertEqual(report["functions"], [{"name": "wide", "status": "inconclusive",
+                                                        "admitted_inputs": 0, "total_inputs": MAX}])
+                self.assertEqual([d["code"] for d in report["diagnostics"]],
+                                 ["verification-limit", "test-failed"])
+                selected = run(*command, "--filter", "typical", "--json", cwd=self.work, env=env, check=True)
+                self.assertEqual(json.loads(selected.stdout)["results"], [
+                    {"phase": "test", "id": f"{path.name}::typical", "status": "passed"},
+                    {"phase": "selection", "id": "test", "status": "counted", "selected": 1,
+                     "filtered": 1, "detail": "1 selected, 1 filtered out"}])
+                args = ("--exact", f"{path.name}::wrong")
+                text = run(*command, *args, cwd=self.work, env=env)
+                self.assertEqual(text.returncode, 1)
+                self.assertIn(f" --> {path.name}:3:14", text.stdout)
+                self.assertIn("1 selected, 1 filtered out", text.stdout)
+                stream = run(*command, *args, "--jsonl", cwd=self.work, env=env)
+                self.assertEqual((stream.returncode, stream.stderr), (1, ""))
+                diagnostic, result, selection, summary = map(json.loads, stream.stdout.splitlines())
+                self.assertEqual(diagnostic["event"], "diagnostic")
+                error = diagnostic["result"]["diagnostic"]
+                start = source.index("false")
+                self.assertEqual((error["code"], error["start"], error["end"]),
+                                 ("test-failed", start, start + 5))
+                self.assertEqual(result["result"]["id"], args[1])
+                self.assertEqual(selection["result"]["detail"], "1 selected, 1 filtered out")
+                self.assertEqual(summary, {"event": "summary", "command": "test", "exit": 1,
+                                           "rerun": ["gilt", "test", path.name, *args, "--jsonl"],
+                                           "schema_version": 2, "status": "failed"})
+                path.write_text(source.replace("false", "true"))
+                incomplete = run(*command, cwd=self.work, env=env)
+                self.assertEqual(incomplete.returncode, 1)
+                self.assertIn("wide: inconclusive", incomplete.stdout)
+                self.assertTrue(incomplete.stdout.endswith("failed; 2 tests passed\n"))
 
     def test_exhaustive_byte_witnesses(self):
         driver = self.tool.with_name("gilt-driver")
@@ -2287,6 +2386,9 @@ process.on('beforeExit', () => {
             self.assertEqual(exhaustive.returncode, 0, exhaustive.stderr)
             self.assertEqual(json.loads(exhaustive.stdout)["functions"], [
                 {"name": "matches_byte", "status": "verified", "admitted_inputs": 256, "total_inputs": 256}])
+            tested = run(driver, "test", "../main.gilt", cwd=nested, env=env, check=True)
+            self.assertEqual(tested.stdout, "matches_byte: verified (256 admitted inputs / 256 total)\n"
+                             "passed; 1 tests passed\n")
             selected = check("../main.gilt", "--edition", "1")
             self.assertEqual(selected.stdout, "passed  types  src/main.gilt\ncheck: passed\n")
             legacy.write_text("fn f(x:u8)->bool {\n    x\n}\n")

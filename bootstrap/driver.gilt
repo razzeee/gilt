@@ -168,11 +168,11 @@ program {
                 else { problem = 8; }
             }
             let file_check = arg(13) && selected == 2 && edition == 0 && mode != 2;
-            exhaustive = file_check && test == 0;
+            exhaustive = file_check && selector == 0 && listing == 0 && show == 0;
             if arg_is(1,"cleared") { print("copy copied"); }
             if arg_is(1,"opened") {
-                if file_check && selector == 0 && listing == 0 && show == 0 {
-                    if exhaustive { print("store cleared 0"); } else { problem = 7; }
+                if exhaustive {
+                    print("store cleared 0");
                 } else {
                     if ok { print("run decoded 1 0 baseline $0 decode manifest"); }
                     else {
@@ -550,7 +550,6 @@ program {
                     if problem == 4 { print("no gilt.json found; supply a file or run `gilt init`"); }
                     if problem == 5 { print("invalid gilt.json: expected edition 1, nonempty sources and required proof"); }
                     if problem == 6 { print("expected safe relative project paths"); }
-                    if problem == 7 { print("exhaustive test unavailable; use --edition 1 for examples only"); }
                     if problem == 8 { print("cannot check project"); }
                     if problem == 9 { print("no matching scalar source files"); }
                     if problem == 10 { print("token storage exhausted"); }
@@ -628,7 +627,7 @@ program {
         if ok {
             if format { write("run translated 3 0 pure $2 $1 fmt 0 "); }
             else {
-                if test { write("run checked 3 0 pure $2 $1 tests 0 "); }
+                if test && exhaustive == 0 { write("run checked 3 0 pure $2 $1 tests 0 "); }
                 if exhaustive { write("run translated 3 0 pure $2 $1 exhaustive 0 "); }
                 if project && test == 0 && exhaustive == 0 { write("run checked 3 0 pure $2 $1 check 0 "); }
                 if project == 0 { write("run translated 3 0 pure $2 $1 samples 0 "); }
@@ -640,7 +639,9 @@ program {
         if ok {
             if format { print("compare compared"); }
             if exhaustive {
-                write("run enumerated 4 10 samples $0 $3 exhaustive "); write(budgets[1]); write(" "); print(mode);
+                write("run enumerated 4 10 samples $0 $3 ");
+                if test { write("file-tests "); } else { write("exhaustive "); }
+                write(budgets[1]); write(" "); print(mode);
             }
             if format == 0 && exhaustive == 0 { write("run tested 4 10 samples $0 $3 samples "); print(budgets[1]); }
         } else {
