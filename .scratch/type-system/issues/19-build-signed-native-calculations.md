@@ -6,7 +6,7 @@
 
 **Blocked by:** 14: Convert across integer signs and widths; 18: Build the packet example with C
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Executable and library calls agree on negative arguments, sign extension and safe conversions.
-- [ ] Check division and remainder at the signed minimum without undefined host arithmetic. Reject invalid decimal inputs before narrowing.
+- [x] Executable and library calls agree on negative arguments, sign extension and safe conversions.
+- [x] Check division and remainder at the signed minimum without undefined host arithmetic. Reject invalid decimal inputs before narrowing.
