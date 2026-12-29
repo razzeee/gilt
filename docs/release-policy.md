@@ -8,8 +8,52 @@ python3 -m unittest discover -s scripts -p test_release_policy.py
 
 The cases exercise [the release decisions](../scripts/release_policy.py)
 with synthetic evidence. They confer no rights to share or sign files.
-The [existing Linux archive and manifest review](../scripts/linux_notices.py)
-still applies before transfer.
+The [Linux reference archive review](../scripts/linux_notices.py) still
+applies to the Rust package. The C trial requires separate approval.
+
+## Check redistribution of a C trial
+
+Human approval is pending. Keep the trial private, including CI artifacts.
+The [inventory](trial-inventory.json) describes one version of gilt. The
+seed, runtime, examples and rebuild files share its declared grant. The
+host supplies glibc and the listed tools. The archives contain no separate
+dependency packages. `flattened` files lose their directory prefix in the
+binary archive. The build appends `native_io_suffix` and the contents of
+`native_strings.h` and `native_strings.c` to `native_io.c`.
+
+Before any public transfer, including an expiring upload:
+
+1. Have the designated reviewer check the grant, notices, build inputs,
+   linked code and source obligations. Resolve all questions first.
+   The approval is a detached OpenSSH signature over the exact inventory
+   bytes in namespace `gilt-redistribution-approved-v1`. Administrators
+   must supply an independent allowed signers file with an exact principal
+   and public key for each authorized human. Remove revoked keys.
+2. Verify the [offline rebuild](rebuild-trial.md) against the intended
+   revision. Check the diff for embedded third-party code, static libraries,
+   new notices and changes to terms. ELF dependency names cannot establish
+   those facts. Require a new inventory and approval for any change of
+   scope. Obtain the authenticated `matching_source` result for these exact
+   bytes only after checking all source obligations.
+3. In the trusted workflow call
+   [`require_transfer`](../scripts/trial_review.py) with the policy, binary
+   and source paths, that result, reviewer principal, allowed signers path
+   and signature path. It checks both archives, the manifest, the project
+   grant and every executable's dynamic dependencies. Stop on any error.
+   Transfer only the immutable files identified by the returned inventory
+   result. Offer the source and manifest with the binary at no extra charge.
+   Repeat for each transfer. Release signing still requires qualification.
+
+Exercise the gate privately with `ssh-keygen` and `readelf` on `PATH`.
+Set `trial` and `source` to the archive paths and `revision` to the
+expected full Git commit. The tests use a disposable key and simulated
+workflow evidence. They grant no distribution rights.
+
+```sh
+GILT_TRIAL_ARCHIVE="$trial" GILT_TRIAL_SOURCE="$source" \
+  GILT_TRIAL_REVISION="$revision" \
+  python3 -m unittest discover -s scripts -p test_trial_review.py
+```
 
 ## What the caller must verify
 
