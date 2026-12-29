@@ -51,7 +51,9 @@ python3 scripts/check_reference_version.py
 
 It builds `gilt` twice in separate temporary directories with
 `SOURCE_DATE_EPOCH` set to dates in different years. Both executables must
-print the committed version for `--version`.
+print the committed version for `--version`. Each must report edition 1
+and legacy file schema 1, accept `--cli-version 2 check` with JSON schema 2,
+and emit modules with ABIs `gilt-js-v2` and `gilt-wasm-v1`.
 
 ### Parallel worktrees
 
