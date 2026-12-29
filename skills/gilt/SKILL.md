@@ -805,7 +805,9 @@ child. Completed results survive cancellation. Joining a cancelled
 child raises `task cancelled`.
 Fallthrough and `return;` drain pending children in creation order.
 The first runtime error cancels pending and suspended children. The
-program reports the error and each outcome in spawn order on stderr,
+program reports the error and each outcome in spawn order on stderr.
+Child assertion failures include the expression and any `arg` values
+read directly in it. The program
 then exits with status 2. Active scopes share a limit of 64 children.
 Keep scopes and input readers separate. Task scopes reject `--verify`.
 The direct backend and both standalone runtime backends reject task

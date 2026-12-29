@@ -355,6 +355,8 @@ typedef struct Task {
     size_t count;
     U result;
     TaskState state;
+    const char *assertion;
+    struct RangeInputs *arguments;
     Channel *channel;
 #ifdef GILT_STREAM_HTTP
     struct HostGet *host;
@@ -887,6 +889,14 @@ static _Noreturn void report_failure(const RangeInputs *first,const RangeInputs 
     if(first) vfprintf(stderr,format,values);
     else fputs(format,stderr);
     va_end(values);
+#ifdef GILT_TASKS
+    for(size_t i=0;i<task_count;i++) {
+        if(tasks[i].state!=FAILED || !tasks[i].assertion) continue;
+        fprintf(stderr,": %s",tasks[i].assertion);
+        first=tasks[i].arguments;
+        break;
+    }
+#endif
     const RangeInputs *ranges[]={first,second};
     for(U last=0;;) {
         U next=nargs;

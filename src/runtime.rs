@@ -901,14 +901,17 @@ impl Parser<'_> {
     fn peek(&self) -> &str {
         self.tokens[self.i].text
     }
+    fn is_fresh_name(&self) -> bool {
+        let name = self.peek();
+        name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+            && !self.vars.contains_key(name)
+            && !self.tasks.handles.contains_key(name)
+            && !self.tasks.channels.contains_key(name)
+            && !reserved_variable(name)
+    }
     fn fresh_name(&mut self) -> Parsed<String> {
         let name = self.peek().to_owned();
-        if !name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
-            || self.vars.contains_key(&name)
-            || self.tasks.handles.contains_key(&name)
-            || self.tasks.channels.contains_key(&name)
-            || reserved_variable(&name)
-        {
+        if !self.is_fresh_name() {
             return Err(self.error("expected a fresh variable name"));
         }
         self.i += 1;

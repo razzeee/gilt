@@ -1,6 +1,4 @@
-use super::{
-    Access, BTreeMap, BTreeSet, Diagnostic, OwnerAccess, Parsed, Parser, Step, reserved_variable,
-};
+use super::{Access, BTreeMap, BTreeSet, Diagnostic, OwnerAccess, Parsed, Parser, Step, c_string};
 
 #[derive(Clone)]
 struct SharedInput {
@@ -66,6 +64,14 @@ impl Pattern<usize> {
             }
             (Self::Variant(name, inner), Pattern::Variant(other, p)) if *name == other => {
                 inner.bindings(*p, params)?
+            }
+            (
+                Self::Variant(value, _) | Self::Record(value, _),
+                Pattern::Variant(pattern, _) | Pattern::Record(pattern, _),
+            ) => {
+                return Err(format!(
+                    "task capture constructor `{pattern}` does not match `{value}`"
+                ));
             }
             _ => return Err("task capture constructor does not match the value".to_owned()),
         }
@@ -192,12 +198,7 @@ impl Parser<'_> {
 
     fn task_name(&self) -> Parsed<String> {
         let name = self.peek();
-        if !name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
-            || reserved_variable(name)
-            || self.vars.contains_key(name)
-            || self.tasks.handles.contains_key(name)
-            || self.tasks.channels.contains_key(name)
-        {
+        if !self.is_fresh_name() {
             return Err(self.error("expected a fresh task name"));
         }
         Ok(name.to_owned())
@@ -677,10 +678,12 @@ impl Parser<'_> {
         let id = self.i;
         let (handle, slot) = self.new_task()?;
         let mut names = BTreeSet::new();
+        let start = self.tokens[self.i].start;
         let pattern = self.task_pattern(&mut names)?;
+        let last = &self.tokens[self.i - 1];
+        let end = last.start + last.text.len();
         self.expect("=")?;
         let mut inputs = Inputs::default();
-        let start = self.i;
         let (_, shape) = self.task_input(None, Some(&pattern), &mut inputs)?;
         let Inputs {
             values,
@@ -689,8 +692,7 @@ impl Parser<'_> {
         } = inputs;
         let mut params = vec![String::new(); values.len()];
         if let Err(message) = shape.bindings(pattern, &mut params) {
-            self.i = start;
-            return Err(self.error(&message));
+            return Err(Diagnostic::new("runtime", message, start, end));
         }
         let mut bind = String::new();
         let mut buffers = BTreeSet::new();
@@ -721,6 +723,7 @@ impl Parser<'_> {
         let outer_buffers = self.buffers.len();
         self.buffers.extend(buffers.iter().cloned());
         let mut body = String::new();
+        let mut positions = 0;
         let mut statements = 0;
         while matches!(self.peek(), "print" | "write" | "assert" | "yield")
             || (buffers.contains(self.peek()) && self.tokens[self.i + 1].text == "[")
@@ -752,7 +755,20 @@ impl Parser<'_> {
                 if statements > 0 {
                     body += &format!("if ({statements}%(GILT_TASK_BATCH)==0) yield_task();");
                 }
-                body.push_str(&self.statement()?.0);
+                let at = self.i;
+                let (code, step) = self.statement()?;
+                if let Step::Assert(expr) = step {
+                    let tokens = &self.tokens[at..self.i - 1];
+                    let site = c_string(&tokens.iter().map(|t| t.text).collect::<String>());
+                    positions = positions.max(tokens.iter().filter(|t| t.text == "arg").count());
+                    body += &format!(
+                        "{{ RangeInputs *range_recording=task->arguments;
+                        if(range_recording) range_recording->count=0;
+                        if(!({expr})) {{ task->assertion={site}; fail(\"assertion failed\"); }} }}"
+                    );
+                } else {
+                    body.push_str(&code);
+                }
                 statements += 1;
             }
         }
@@ -766,11 +782,16 @@ impl Parser<'_> {
             "static U child_{id}(Task *task) {{ FILE *sink=stdout; {bind} {body} return {result}; }}\n"
         ));
         self.tasks.handles.insert(handle, (slot, false));
-        let input = format!(
+        let mut input = format!(
             ".inputs=(TaskInput[]){{{}}},.count={}",
             values.join(","),
             values.len()
         );
+        if positions > 0 {
+            input += &format!(
+                ",.arguments=&(RangeInputs){{.positions=(U[{positions}]){{0}},.capacity={positions}}}"
+            );
+        }
         Ok((
             format!("spawn_task((Task){{.run=child_{id},{input},.state=PENDING}}); {clear}"),
             Step::Task,

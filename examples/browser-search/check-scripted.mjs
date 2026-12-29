@@ -46,7 +46,7 @@ for (const order of ['forward', 'reverse']) {
   const failed = run(order, 41, 0);
   assert.equal(failed.status, 2);
   const left = order === 'forward' ? 'succeeded' : 'cancelled';
-  assert.equal(failed.stderr, `gilt: assertion failed\ntask 0: ${left}\ntask 1: failed\n`);
+  assert.equal(failed.stderr, `gilt: assertion failed: assert(x)\ntask 0: ${left}\ntask 1: failed\n`);
   assert.equal(failed.stdout, order === 'forward' ? '1\n41\n' : '');
   if (failed.stdout) {
     assert.equal(search.reply(request, ...failed.stdout.trim().split('\n').map(BigInt)), true);

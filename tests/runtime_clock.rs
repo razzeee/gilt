@@ -341,7 +341,10 @@ fn replay_reports_logical_ids_and_distinguishes_child_failures() {
     for mode in ["GILT_TASK_RECORD", "GILT_TASK_REPLAY"] {
         let result = traced(&dir, mode, "ticks").output().unwrap();
         assert_eq!(result.status.code(), Some(2));
-        assert_eq!(result.stderr, b"gilt: assertion failed\ntask 1: failed\n");
+        assert_eq!(
+            result.stderr,
+            b"gilt: assertion failed: assert(x)\ntask 1: failed\n"
+        );
     }
     let changed = program("assert(1 / x);");
     fs::copy(dir.path().join("events"), changed.path().join("events")).unwrap();
@@ -366,7 +369,7 @@ fn replay_preserves_expiry_child_failure_and_invalid_readings() {
             100,
             "ticks",
             "failed 0\ncancelled 1",
-            "assertion failed\ntask 0: failed\ntask 1: cancelled",
+            "assertion failed: assert(x)\ntask 0: failed\ntask 1: cancelled",
         ),
         (100, "invalid", "tick-error 1", "invalid clock reading"),
     ] {
@@ -388,7 +391,7 @@ fn replay_preserves_expiry_child_failure_and_invalid_readings() {
             assert!(
                 events.ends_with(&format!(
                     "{terminal}\nfailure {}\ncomplete\n",
-                    message.lines().next().unwrap()
+                    message.lines().next().unwrap().split(':').next().unwrap()
                 )),
                 "{events}"
             );
