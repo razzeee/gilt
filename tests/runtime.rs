@@ -1368,6 +1368,53 @@ fn selected_slice_rejects_overlap_when_branches_choose_different_live_readers() 
 }
 
 #[test]
+fn selected_slice_rejects_overlap_on_every_loop_exit() {
+    let body = "bytes a[2]; slice shared x=a[0,1] { slice shared y=a[1,1] {
+        let i=arg(1);
+        while i { x=a[1,1]; y=a[0,1]; i=i-1; }
+        slice u=a[0,1] { print(x[0]); print(y[0]); }
+    } }";
+    let source = format!("program {{ {body} }}");
+    let error = gilt::runtime::emit(&source).unwrap_err();
+    assert_eq!(error.start, source.rfind("a[0,1]").unwrap());
+    assert_eq!(&source[error.start..error.end], "a[0,1]");
+    assert!(error.message.contains("overlaps active slice"), "{error:?}");
+
+    let disjoint = source
+        .replace("bytes a[2]", "bytes a[3]")
+        .replace("slice u=a[0,1]", "slice u=a[2,1]");
+    gilt::runtime::emit(&disjoint).unwrap();
+
+    let successive = source.replace(
+        "x=a[1,1]; y=a[0,1];",
+        "if i==2 { x=a[1,1]; y=a[0,1]; } else { y=a[1,1]; }",
+    );
+    gilt::runtime::emit(&successive).unwrap();
+
+    let tmp = compile(&body.replace("y=a[0,1];", "y=a[arg(2),1];"));
+    for (iterations, byte, conflict) in [
+        ("0", "1", Some("x")),
+        ("1", "1", None),
+        ("2", "0", Some("y")),
+    ] {
+        let output = Command::new(tmp.path().join("out/program"))
+            .args([iterations, byte])
+            .output()
+            .unwrap();
+        if let Some(reader) = conflict {
+            assert_eq!(output.status.code(), Some(2), "{output:?}");
+            let error = String::from_utf8_lossy(&output.stderr);
+            assert!(
+                error.contains(&format!("conflicts with `{reader}`")),
+                "{error}"
+            );
+        } else {
+            assert!(output.status.success(), "{output:?}");
+        }
+    }
+}
+
+#[test]
 fn selected_slice_checks_each_live_range_and_rejects_unavoidable_overlap() {
     let body = "bytes a[4]; bytes b[4];
         slice left=a[0,2] { slice right=b[2,2] {

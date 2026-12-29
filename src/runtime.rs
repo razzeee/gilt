@@ -1066,21 +1066,32 @@ impl Parser<'_> {
         if let Some(back_edge) = self.loop_origins.get(&at) {
             for (name, view) in back_edge {
                 self.views.get_mut(name).unwrap().join(view);
-                if view.origins.iter().any(|o| o.borrow >= at) {
-                    self.borrow_flow.push(BorrowFlow::LoopCarry(name.clone()));
-                }
             }
         }
     }
     fn loop_body(&mut self, at: usize) -> Parsed<Block> {
         self.enter_loop(at);
         let flow_start = self.borrow_flow.len();
+        if let Some(back_edge) = self.loop_origins.get(&at) {
+            for (name, view) in back_edge {
+                if view.origins.iter().any(|o| o.borrow >= at) {
+                    self.borrow_flow.push(BorrowFlow::LoopCarry(name.clone()));
+                }
+            }
+        }
+        let carried = self.borrow_flow.len() != flow_start;
         let entry = self.views.clone();
         let moved = self.moved.clone();
         let live_payloads = self.tasks.live_payloads.clone();
         let reachable = self.reachable;
         let body = self.block()?;
-        self.borrow_flow.truncate(flow_start);
+        if carried && self.reachable {
+            let last_iteration = self.borrow_flow.split_off(flow_start);
+            self.borrow_flow
+                .push(BorrowFlow::Branch(at, last_iteration, Vec::new()));
+        } else {
+            self.borrow_flow.truncate(flow_start);
+        }
         if self.reachable
             && let Some((name, site)) = self.moved.iter().find(|(n, _)| !moved.contains_key(*n))
         {
