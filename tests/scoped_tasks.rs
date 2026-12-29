@@ -65,6 +65,33 @@ fn overlapping_writable_inputs_identify_both_slices_and_the_owner() {
 }
 
 #[test]
+fn overlapping_siblings_identify_both_slices_and_the_root_owner() {
+    for (first, second) in [("left", "right"), ("right", "left")] {
+        let source = format!(
+            "program {{ bytes packet[3];
+                slice outer = packet[0,3] {{
+                    slice left = outer[0,2] {{
+                        slice right = outer[1,2] {{
+                            scope {{
+                                spawn first(x = move({first})) {{ x[0] = 1; return x[0]; }}
+                                spawn second(y = move({second})) {{ y[0] = 2; return y[0]; }}
+                            }}
+                        }}
+                    }}
+                }}
+            }}"
+        );
+        let err = gilt::runtime::emit(&source).unwrap_err();
+        let borrow = source.find("outer[1,2]").unwrap();
+        let capture = source.find(&format!("{first})")).unwrap();
+        assert!(err.start == borrow || err.start == capture, "{err:?}");
+        for name in [first, second, "outer", "packet"] {
+            assert!(err.message.contains(&format!("`{name}`")), "{err:?}");
+        }
+    }
+}
+
+#[test]
 fn nested_writable_inputs_identify_both_borrows_and_the_root_owner() {
     for (first, second) in [("left", "right"), ("right", "left")] {
         let source = format!(

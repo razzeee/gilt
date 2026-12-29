@@ -1652,12 +1652,22 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
             for origin in active.origins.iter().filter(|o| o.owner == owner) {
                 if let (Some((a, b)), Some((c, d))) = (bounds, origin.bounds) {
                     if a < d && c < b {
+                        let mut message = format!(
+                            "slice `{name}` of `{owner}` overlaps active slice `{view}` borrowed at byte {}",
+                            origin.borrow
+                        );
+                        if parent.is_some() {
+                            let roots = origin
+                                .roots
+                                .iter()
+                                .map(|root| format!("`{root}`"))
+                                .collect::<Vec<_>>()
+                                .join(", ");
+                            message += &format!("; `{owner}` borrows from {roots}");
+                        }
                         return Err(Diagnostic::new(
                             "runtime",
-                            format!(
-                                "slice `{name}` of `{owner}` overlaps active slice `{view}` borrowed at byte {}",
-                                origin.borrow
-                            ),
+                            message,
                             owner_at,
                             owner_at + owner.len(),
                         ));
