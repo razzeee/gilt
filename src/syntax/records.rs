@@ -199,18 +199,28 @@ impl Parser<'_> {
 
 impl fmt::Display for RecordExpr {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.format_fields(f, |expr| expr)
+    }
+}
+
+impl RecordExpr {
+    pub(super) fn format_fields<'a, T: fmt::Display>(
+        &'a self,
+        f: &mut fmt::Formatter<'_>,
+        show: impl Fn(&'a Expr) -> T,
+    ) -> fmt::Result {
         write!(f, "{} {{ ", super::generics::source_identifier(&self.name))?;
         for (i, field) in self.fields.iter().enumerate() {
             if i != 0 {
                 f.write_str(", ")?;
             }
-            write!(f, "{}: {}", field.name, field.value)?;
+            write!(f, "{}: {}", field.name, show(&field.value))?;
         }
         if let Some(base) = &self.base {
             if !self.fields.is_empty() {
                 f.write_str(", ")?;
             }
-            write!(f, "..{base}")?;
+            write!(f, "..{}", show(base))?;
         }
         f.write_str(" }")
     }

@@ -7,6 +7,8 @@ use std::{
 
 const SWAP: &str = include_str!("../examples/tail.gilt");
 const SIGNED_SWAP: &str = include_str!("fixtures/signed_swap.gilt");
+const SWAP_REVIEW: &str = "fn swap(n:u32, a:i64, b:i64) -> i64
+    ensures result == if n % 2 == 0 { a } else { b }; decreases n; { a }";
 const ADD: &str = "fn accumulate(n:u64,a:u64)->u64
 requires n+a<=18446744073709551615;
 ensures result==n+a;
@@ -187,26 +189,28 @@ fn build_swap(
 fn signed_swaps_keep_both_old_values_on_a_small_stack() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
-    let c_swap = SIGNED_SWAP.replace("u32", "u64");
     let input = dir.join("input");
     fs::write(&input, "0 1000001 -9223372036854775808 9223372036854775807\n0 1000000 -9223372036854775808 9223372036854775807\n").unwrap();
-    for (out, reviewed, flags) in [
+    for (out, width, flags) in [
         #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-        ("direct", SIGNED_SWAP, &["--backend", "direct"][..]),
-        ("c", c_swap.as_str(), &["--backend", "c"][..]),
+        ("direct", "u32", &["--backend", "direct"][..]),
+        ("c", "u32", &["--backend", "c"][..]),
+        ("c64", "u64", &["--backend", "c"][..]),
         (
             "modules",
-            SIGNED_SWAP,
+            "u32",
             &["--target", "web", "--target", "wasm"][..],
         ),
     ] {
-        let stalled = reviewed.replace("n - 1", "n");
-        let failed = build_swap(dir, reviewed, &stalled, out, flags);
+        let reviewed = SWAP_REVIEW.replace("u32", width);
+        let source = SIGNED_SWAP.replace("u32", width);
+        let stalled = source.replace("n - 1", "n");
+        let failed = build_swap(dir, &reviewed, &stalled, out, flags);
         assert_eq!(failed.status.code(), Some(1), "{failed:?}");
         let report: serde_json::Value = serde_json::from_slice(&failed.stdout).unwrap();
         assert_eq!(report["diagnostics"][0]["code"], "decreases", "{report}");
         assert!(!dir.join(out).exists());
-        let built = build_swap(dir, reviewed, reviewed, out, flags);
+        let built = build_swap(dir, &reviewed, &source, out, flags);
         assert!(built.status.success(), "{built:?}");
         if out == "modules" {
             let host = r#"
@@ -278,22 +282,16 @@ fn native_signed_steps_trap_even_when_a_stalled_call_would_return() {
 fn unsupported_signed_swaps_leave_no_artifacts() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
-    let c = build_swap(dir, SIGNED_SWAP, SIGNED_SWAP, "c", &["--backend", "c"]);
-    assert_eq!(c.status.code(), Some(1), "{c:?}");
-    let report: serde_json::Value = serde_json::from_slice(&c.stdout).unwrap();
-    let error = &report["diagnostics"][0];
-    assert_eq!(error["code"], "unsupported", "{report}");
-    assert!(error["message"].as_str().unwrap().contains("u32"));
-    assert!(!dir.join("c").exists());
-    for (backend, source) in [
-        ("llvm", SIGNED_SWAP.to_owned()),
+    for (backend, source, review) in [
+        ("llvm", SIGNED_SWAP.to_owned(), SWAP_REVIEW.to_owned()),
         #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
         (
             "direct",
             format!("{SIGNED_SWAP}\nfn identity(x:i64)->i64 {{ x }}"),
+            format!("{SWAP_REVIEW}\nfn identity(x:i64)->i64 {{ 0 }}"),
         ),
     ] {
-        let failed = build_swap(dir, &source, &source, backend, &["--backend", backend]);
+        let failed = build_swap(dir, &review, &source, backend, &["--backend", backend]);
         assert_eq!(failed.status.code(), Some(2), "{failed:?}");
         let start = source.find("decreases n;").unwrap();
         let message = format!(

@@ -1946,6 +1946,20 @@ process.on('beforeExit', () => {
         local = dict(line=1, character=15)
         self.assertEqual(request("hover", position=local)["result"]["contents"]["value"], "x: u8")
         self.assertEqual(request("references", position=local)["result"], [dict(uri=uri, range=span(1, 15, 16))])
+        for uri in (uri, uri + ".proof"):
+            for version, ty in enumerate(("f32", "float32", "f64", "float64"), 30):
+                text = f"fn echo(x:{ty})->{ty}{{x}}"
+                self.assertEqual(change(version, text), [], ty)
+                use = dict(line=0, character=text.rindex("x"))
+                self.assertEqual(request("hover", position=use)["result"]["contents"]["value"], f"x: {ty}")
+                self.assertEqual(request("definition", position=use)["result"],
+                                 dict(uri=uri, range=span(0, 8, 9)))
+                short = "f" + ty[-2:]
+                output = formatted(text)
+                self.assertIn(f"fn echo(x: {short}) -> {short}", output)
+                path = self.source.with_suffix(Path(uri).suffix)
+                path.write_text(output)
+                run(self.tool, "fmt", path, "--check", check=True)
 
     def build(self, targets=NATIVE_WEB, **kwargs):
         result = run(self.tool, "build", self.source, "--baseline", self.trusted,
@@ -2068,6 +2082,57 @@ process.on('beforeExit', () => {
         self.assertLessEqual(len(inputs["s"].encode()), 32)
         self.assertGreater(int(inputs["start"]) + int(inputs["n"]), len(inputs["s"]))
 
+    def test_installed_unsupported_scalar_ranges(self):
+        stage = shutil.copytree(self.tool.parent, self.work / "comparison")
+        shell = shutil.copy2(ROOT / "bootstrap/gilt", stage)
+        for name in ("b", "longer"):
+            for ty, flags in (("int16", ("--backend", "direct")),
+                              ("uint32", ("--target", "web")),
+                              ("string", ("--target", "web")),
+                              ("int16", ("--target", "wasm")),
+                              ("string", ("--target", "wasm")),
+                              ("uint32", ("--emit", "object")),
+                              ("string", ("--emit", "object"))):
+                with self.subTest(name=name, ty=ty, flags=flags):
+                    prefix = f"// café 📦\nfn {name}()->u8 {{ 0 }}\n"
+                    source = prefix + f"fn adjust(x: {ty}) -> {ty} {{ x }}"
+                    self.source.write_text(source)
+                    self.trusted.write_text(f"fn {name}()->u8 {{ 1 }}\nfn adjust(x:{ty})->{ty} {{ x }}")
+                    start = source.encode().index(ty.encode())
+                    human = self.build(flags)
+                    self.assertEqual(human.returncode, 2, human)
+                    self.assertIn(f"at bytes {start}..{start + len(ty)}", human.stderr)
+                    self.assertFalse(self.out.exists())
+                    for tool in (self.tool,) if "object" in flags else (self.tool, shell):
+                        result = run(tool, "build", self.source, "--baseline", self.trusted,
+                                     *flags, "--out", self.out, "--json", cwd=self.work)
+                        self.assertEqual(result.returncode, 2, result)
+                        report = json.loads(result.stdout)
+                        self.assertIn("diagnostics", report, result)
+                        error, = report["diagnostics"]
+                        self.assertEqual((error["start"], error["end"], error["expression"]),
+                                         (start, start + len(ty), ty))
+                        self.assertFalse(self.out.exists())
+
+    def test_installed_slice_signs(self):
+        for bounds in ("1, 1", "0 - 1, 1", "1, 0 - 1"):
+            with self.subTest(bounds=bounds):
+                expr = f"result.slice({bounds})"
+                source = f'fn label() -> string ensures {expr}.scalar_count == 1; {{ "ab" }}'
+                self.source.write_text(source + '\ntest example { label() == "ab" }')
+                samples = run(self.tool, "samples", self.source)
+                self.source.write_text(source)
+                proof = run(self.tool, "prove", self.source, "--json")
+                if bounds == "1, 1":
+                    self.assertEqual(samples.returncode, 0, samples)
+                    self.assertEqual(proof.returncode, 0, proof)
+                else:
+                    self.assertEqual(samples.returncode, 1, samples)
+                    self.assertEqual(proof.returncode, 1, proof)
+                    report = json.loads(proof.stdout)
+                    self.assertTrue(report["functions"][0]["counterexample_replayed"], report)
+                    self.assertEqual(report["diagnostics"][0]["expression"], expr)
+
     def test_installed_rounded_threshold(self):
         reviewed = (ROOT / "tests/fixtures/threshold.gilt").read_text()
         self.trusted.write_text(reviewed)
@@ -2118,7 +2183,8 @@ process.on('beforeExit', () => {
                 failed = run(*prove)
                 self.assertEqual(failed.returncode, 2, failed)
                 error, = json.loads(failed.stdout)["diagnostics"]
-                self.assertIn("type mismatch", error["message"])
+                self.assertEqual(error["message"], f"expected `{width}`, found `{other}`")
+                self.assertIn(f"convert<{other}>(x)", error["expression"])
 
     def test_installed_rounded_threshold64(self):
         reviewed = (ROOT / "tests/fixtures/threshold64.gilt").read_text()
@@ -2143,6 +2209,19 @@ process.on('beforeExit', () => {
         error, = report["diagnostics"]
         self.assertEqual(error["counterexample"], {"x": {"type": "f64", "bits": "0x4340000000000000"}})
         self.assertIn("x=f64:0x4340000000000000", run(*prove[:-1]).stderr)
+
+    def test_installed_float_conversion_aliases(self):
+        self.trusted.write_text("fn widen(x:f32)->f64 {convert<f64>(x)}")
+        for suffix in (".gilt", ".proof"):
+            source = self.source.with_suffix(suffix)
+            source.write_text("fn widen(x:float32)->float64 {convert<float64>(x)}")
+            run(self.tool, "prove", source, "--baseline", self.trusted, check=True)
+            run(self.tool, "fmt", source, check=True)
+            text = source.read_text()
+            self.assertIn("fn widen(x: f32) -> f64", text)
+            self.assertIn("convert<f64>(x)", text)
+            run(self.tool, "fmt", source, check=True)
+            self.assertEqual(source.read_text(), text)
 
     def test_installed_reading_conversions(self):
         reviewed = """
@@ -5639,10 +5718,10 @@ test maximum {echo(65535)==65535}
                     (b"fn f(x:u8)->u8{\n x + }", "expected expression", "2:6\n2 |  x + }\n  |      ^"),
                     (b"fn broken {", "expected `(`", "1:11\n1 | fn broken {\n  |           ^"),
                     (b"fn f(x:u8->u8{x}", "expected `)`", "1:10\n1 | fn f(x:u8->u8{x}\n  |          ^^"),
-                    (b"fn f(x:)->u8{x}", "expected `u8`, `u16`, `u64`, or `bool`",
+                    (b"fn f(x:)->u8{x}", "expected a type",
                      "1:8\n1 | fn f(x:)->u8{x}\n  |        ^"),
                     (b"fn f(x:Option<u8)", "expected `>`", "1:17\n1 | fn f(x:Option<u8)\n  |                 ^"),
-                    (b"fn f()->;", "expected `u8`, `u16`, `u64`, or `bool`",
+                    (b"fn f()->;", "expected a type",
                      "1:9\n1 | fn f()->;\n  |         ^"),
                     (b"fn f()->u8{0;}", "expected `}`", "1:13\n1 | fn f()->u8{0;}\n  |             ^"),
                     (b"fn f()->u8{if true {1}}", "expected `else`",
@@ -7381,6 +7460,7 @@ test minimum { remainder(-128, -1) == 0 }
             ("fn f()->u8 {g(3)} fn g()->u8 {0}", "g(3)", "argument count"),
             ("test t { g() } fn g(x:bool)->bool {x}", "g()", "argument count"),
             ("fn f()->u8 {g(true)} fn g(x:u8)->u8 {x}", "true", "expected `u8`, found `bool`"),
+            ("fn f(x:i16,y:u32)->i16 {x+y}", "y", "expected `i16`, found `u32`"),
             ("fn f()->u8 requires missing(); {1}", "missing()", "unknown function"),
             ("fn f()->u8 {g()} fn g()->u8 {f()}", "f()", "cycle"),
             ("fn f()->bool ensures g(); {true} fn g()->bool {f()}", "f()", "cycle"),

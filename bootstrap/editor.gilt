@@ -466,7 +466,8 @@ program {
                             let signed = w == 26936 || w == 1768846392 || w == 6893878 || w == 452824674614 ||
                                 w == 6894386 || w == 452824675122 || w == 6895156 || w == 452824675892;
                             let unsigned = w == 7680310 || w == 129095685124406 || w == 7680818 || w == 129095685124914;
-                            if payload[i] || signed || unsigned || w == 6697778 || w == string_type {
+                            let reading = w == 6697778 || w == 6698548 || w == 28829673256661810 || w == 28829673256662580;
+                            if payload[i] || signed || unsigned || reading || w == string_type {
                                 type_end[i] = i;
                             }
                             if code[i+1] == 60 && payload[i+2] {

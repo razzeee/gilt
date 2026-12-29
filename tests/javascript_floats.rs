@@ -1,4 +1,6 @@
 use gilt::{engine, syntax, web};
+#[path = "review/build.rs"]
+mod publication;
 use std::{fs, path::Path, process::Command};
 
 fn node(dir: &Path, script: &str) {
@@ -66,17 +68,15 @@ fn verified_web_module_guards_byte_conversions() {
         include_str!("fixtures/guarded_readings.gilt"),
     )
     .unwrap();
-    let gilt = |args: &str| {
-        let output = Command::new(env!("CARGO_BIN_EXE_gilt"))
-            .current_dir(dir.path())
-            .args(args.split_whitespace())
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{output:?}");
-        output.stdout
-    };
-    gilt("baseline readings.gilt --out reviewed.json");
-    let build = gilt("build readings.gilt --baseline reviewed.json --target web --out app");
+    let build = publication::build(
+        dir.path(),
+        "
+        fn unsigned(x:f32)->u8 ensures !(x >= 255.0 && x < 256.0) || result == 255; { 0 }
+        fn signed(x:f64)->i8 ensures !(x > -129.0 && x <= -128.0) || result == -128; { 0 }
+        fn signed32(x:f32)->i8 ensures !(x > -129.0 && x <= -128.0) || result == -128; { 0 }
+        fn unsigned64(x:f64)->u8 ensures !(x >= 255.0 && x < 256.0) || result == 255; { 0 }",
+        "readings.gilt --target web --out app",
+    );
     let report: serde_json::Value = serde_json::from_slice(&build).unwrap();
     let app = dir.path().join("app");
     let saved: serde_json::Value =
@@ -102,17 +102,11 @@ fn published_threshold_rounds_in_the_body_and_contract() {
             { x.is_finite && x + 1.0 > 16777216.0 }",
     )
     .unwrap();
-    for args in [
-        "baseline threshold.gilt --out reviewed.json",
-        "build threshold.gilt --baseline reviewed.json --target web --out app",
-    ] {
-        let output = Command::new(env!("CARGO_BIN_EXE_gilt"))
-            .current_dir(dir.path())
-            .args(args.split_whitespace())
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{output:?}");
-    }
+    publication::build(
+        dir.path(),
+        "fn crosses(x:f32)->bool ensures result == (x.is_finite && x + 1.0 > 16777216.0); { false }",
+        "threshold.gilt --target web --out app",
+    );
     node(
         dir.path(),
         r#"

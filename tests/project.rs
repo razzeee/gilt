@@ -1,6 +1,8 @@
 use serde_json::Value;
 use std::{fs, path::Path, process::Command};
 
+mod review;
+
 #[path = "project/prove.rs"]
 mod prove;
 #[path = "project/versioned_examples.rs"]
@@ -693,13 +695,13 @@ fn protocol_field_replays_out_of_range_u32_contract_calls() {
 }
 
 #[test]
-fn protocol_field_rejects_u32_codegen_at_first_use() {
+fn protocol_field_rejects_combined_u32_codegen_at_first_use() {
     let d = tempfile::tempdir().unwrap();
     let dir = d.path();
     let source = "fn field(x: uint32) -> u32 { x }";
     fs::write(dir.join("field.gilt"), source).unwrap();
-    run(dir, "baseline field.gilt --out reviewed.json", 0);
-    for target in ["native", "all"] {
+    review::write(dir, "fn field(x: u32) -> u32 { 0 }");
+    for target in ["native --target web", "all"] {
         let report: Value = serde_json::from_str(&run(
             dir,
             &format!("build field.gilt --baseline reviewed.json --target {target} --out app"),
@@ -713,6 +715,32 @@ fn protocol_field_rejects_u32_codegen_at_first_use() {
         assert_eq!(error["end"], source.find("uint32").unwrap() + 6);
         assert!(!dir.join("app").exists());
     }
+}
+
+#[test]
+#[ignore = "requires GCC and Z3"]
+fn protocol_field_accepts_the_full_native_u32_range() {
+    let d = tempfile::tempdir().unwrap();
+    let dir = d.path();
+    review::write(dir, "fn field(x: u32) -> u32 { 0 }");
+    let args = "build field.gilt --baseline reviewed.json --target native --out app";
+    fs::write(
+        dir.join("field.gilt"),
+        "fn field(x: u16) -> u32 { convert<u32>(x) }",
+    )
+    .unwrap();
+    let report: Value = serde_json::from_str(&run(dir, args, 1)).unwrap();
+    assert_eq!(report["diagnostics"][0]["code"], "contract-changed");
+    assert!(!dir.join("app").exists());
+    fs::write(dir.join("field.gilt"), "fn field(x: uint32) -> u32 { x }").unwrap();
+    run(dir, args, 0);
+    fs::write(dir.join("input"), "0 0\n0 4294967295\n0 4294967296\n").unwrap();
+    let output = Command::new(dir.join("app/program"))
+        .stdin(fs::File::open(dir.join("input")).unwrap())
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(4));
+    assert_eq!(output.stdout, b"0\n4294967295\n");
 }
 
 #[test]
@@ -996,7 +1024,7 @@ fn signed_temperature_rejects_direct_library_exports() {
             },
             0,
         );
-        run(dir, "baseline read.gilt --out reviewed.json", 0);
+        review::write(dir, &format!("fn read(x: i{bits}) -> i{bits} {{ 0 }}"));
         let args = "build read.gilt --baseline reviewed.json --target native --backend direct --emit object --out app";
         let report: Value = serde_json::from_str(&run(dir, args, 1)).unwrap();
         let error = &report["diagnostics"][0];
@@ -1133,7 +1161,11 @@ fn packet_length_native_c_checks_decimal_records() {
     let dir = d.path();
     let source = include_str!("../examples/packet_length.gilt");
     fs::write(dir.join("packet.gilt"), source).unwrap();
-    run(dir, "baseline packet.gilt --out reviewed.json", 0);
+    review::write(
+        dir,
+        "fn packet_length(length:u16) -> Option<u8>
+        ensures match result { None => length > 255, Some(byte) => byte == length }; { None }",
+    );
     run(
         dir,
         "build packet.gilt --baseline reviewed.json --target native --backend c --out app",
@@ -1177,15 +1209,15 @@ fn packet_length_native_c_checks_decimal_records() {
 }
 
 #[test]
-fn packet_length_native_c_identifies_the_first_unsupported_width() {
+fn packet_length_direct_object_identifies_the_first_unsupported_width() {
     let d = tempfile::tempdir().unwrap();
     let dir = d.path();
-    let source = "fn size(x: u16, y: uint32) -> u16 { x }";
+    let source = "fn size(x: u8, y: uint32) -> u8 { x }";
     fs::write(dir.join("size.gilt"), source).unwrap();
-    run(dir, "baseline size.gilt --out reviewed.json", 0);
+    review::write(dir, "fn size(x:u8, y:u32) -> u8 { 0 }");
     let report: Value = serde_json::from_str(&run(
         dir,
-        "build size.gilt --baseline reviewed.json --target native --out app",
+        "build size.gilt --baseline reviewed.json --target native --backend direct --emit object --out app",
         1,
     ))
     .unwrap();
@@ -1205,7 +1237,7 @@ fn packet_length_exports_to_both_modules() {
         "fn size(x: uint16) -> u32 { convert<u32>(x) }",
     )
     .unwrap();
-    run(dir, "baseline size.gilt --out reviewed.json", 0);
+    review::write(dir, "fn size(x:u16) -> u32 { 0 }");
     for (out, args) in [
         (
             "verified",

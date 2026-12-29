@@ -102,6 +102,14 @@ enum Prefix {
     Choice(String, String, String),
 }
 
+fn charge_expansion(nodes: &mut usize, count: usize) -> Result<(), String> {
+    if nodes.saturating_add(count) > MAX_NODES {
+        return Err("symbolic string expansion limit exceeded".into());
+    }
+    *nodes += count;
+    Ok(())
+}
+
 impl Encoder<'_> {
     pub(super) fn label_input(&mut self, n: &str) {
         let b = format!("{n}_bytes");
@@ -200,15 +208,12 @@ impl Encoder<'_> {
     }
 
     fn prefix(&mut self, n: &str, index: &str) -> Result<String, String> {
-        self.nodes += 1;
-        if self.nodes > MAX_NODES {
-            return Err("symbolic string expansion limit exceeded".into());
-        }
+        charge_expansion(&mut self.nodes, 1)?;
         let (bytes, prefix) = self.strings.values[n].clone();
         let value = match prefix {
             Prefix::Input => {
                 let points = self.strings.points.entry(n.into()).or_default();
-                self.nodes += points.len();
+                charge_expansion(&mut self.nodes, points.len())?;
                 let i = points.len();
                 let x = format!("{n}_x{i}");
                 let y = format!("{n}_y{i}");
@@ -228,10 +233,7 @@ impl Encoder<'_> {
             Prefix::Literal(text) => {
                 let mut sum = String::from("(+ 0");
                 for (i, c) in text.chars().enumerate() {
-                    self.nodes += 1;
-                    if self.nodes > MAX_NODES {
-                        return Err("symbolic string expansion limit exceeded".into());
-                    }
+                    charge_expansion(&mut self.nodes, 1)?;
                     sum.push_str(&format!(" (ite (< {i} {index}) {} 0)", c.len_utf8()));
                 }
                 sum.push(')');

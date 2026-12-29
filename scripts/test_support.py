@@ -1,21 +1,114 @@
+import json
 import os
 from pathlib import Path
+import shutil
+import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import check_support
 
 
 class Support(unittest.TestCase):
+    @unittest.skipUnless(os.getenv("GILT_PRODUCTION"), "requires a production compiler")
+    def test_tagged_identity_rejects_a_weaker_payload_guarantee(self):
+        tool = Path(os.environ["GILT_PRODUCTION"]).resolve()
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            def prove():
+                check_support.inputs(root, "Option<u8>")
+                return check_support.run(root, tool, "prove", "probe.gilt", "--baseline", "base.json")
+
+            prove().check_returncode()
+            trusted = (root / "base.json").read_bytes()
+            weaker = check_support.TAGGED_IDENTITY.replace("n == v", "true")
+            with patch.object(check_support, "TAGGED_IDENTITY", weaker):
+                result = prove()
+            self.assertEqual((root / "base.json").read_bytes(), trusted)
+            self.assertEqual(result.returncode, 1, result)
+            self.assertIn("contract-changed", result.stdout)
+
+    def test_bad_web_abi_does_not_hide_the_wasm_result(self):
+        def publish(root, *args):
+            out = root / "release"
+            out.mkdir()
+            artifacts = []
+            for target, backend, abi, path in (("web", "javascript", "wrong", "program.mjs"),
+                                               ("wasm", "wasm", "wasm", "program.wasm")):
+                (out / path).write_bytes(b"artifact")
+                artifacts.append(dict(target=target, backend=backend, abi=abi, path=path,
+                                      certificate_replay="not-run", execution="not-run",
+                                      translation_validation="not-run"))
+            (out / "build.json").write_text(json.dumps(dict(source_proof=dict(status="passed"),
+                certificate_replay="not-run", executables_validated=False, artifacts=artifacts)))
+            return subprocess.CompletedProcess(args, 0, "", "")
+
+        with patch.object(check_support, "run", publish), patch.object(check_support, "execute", return_value="passed"):
+            rows = list(check_support.publish("production", "gilt", "all --emit module"))
+        self.assertEqual([(r["target"], r["abi"], r["path"], r["matches"]) for r in rows],
+                         [("web", "es-module", "program.mjs", False), ("wasm", "wasm", "program.wasm", True)])
+
+    @unittest.skipUnless(shutil.which("node"), "requires Node")
+    def test_installed_web_checks_the_carrier_and_reports_a_wrong_endpoint(self):
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work, "program.mjs")
+            for expression, message in (("x", "Missing expected exception"),
+                                        ("x === 255 ? 0 : x", "255")):
+                path.write_text(f"export function identity(x) {{return {expression}}}")
+                with self.assertRaisesRegex(ValueError, message):
+                    check_support.execute(work, "web module javascript", False, "u8", "installed")
+
+    def test_driver_modules_require_the_published_abis(self):
+        for route, abi in (("web module javascript", "gilt-js-v2"), ("wasm module c", "gilt-wasm-v1")):
+            self.assertEqual(check_support.artifact_identity("installed", route, False, False)["abi"], abi)
+
+    def test_unknown_replay_option_cannot_count_as_a_replay_rejection(self):
+        unknown = subprocess.CompletedProcess([], 2, "", "gilt: unknown build option --require-replay")
+        generated = subprocess.CompletedProcess([], 0, "", "")
+        with patch.object(check_support, "run", side_effect=[generated, unknown, unknown]):
+            rows = list(check_support.driver_replay("gilt-driver", __file__))
+        self.assertEqual([(r["type"], r["matches"]) for r in rows], [("bool", False), ("u8", False)])
+
+    def test_native_library_and_object_require_the_matching_header(self):
+        for compiler, route, path in (("production", "native sharedlib llvm", "libprogram.so"),
+                                      ("installed", "native object direct", "program.o")):
+            artifact = dict(target="native", backend=route.split()[-1], abi="x86_64-linux-sysv-gilt-v1",
+                            path=path, execution="not-run", translation_validation="not-run",
+                            certificate_replay="not-run")
+            report = dict(source_proof={"status": "passed"}, executables_validated=False,
+                          certificate_replay="not-run", artifacts=[artifact])
+            with self.assertRaisesRegex(ValueError, "program.h"):
+                check_support.evidence(compiler, route, report)
+            report["artifacts"].append(dict(artifact, path="program.h"))
+            check_support.evidence(compiler, route, report)
+            artifact["abi"] = "x86_64-linux-sysv-gilt-v2"
+            with self.assertRaisesRegex(ValueError, "abi"):
+                check_support.evidence(compiler, route, report)
+
+    @unittest.skipUnless(os.getenv("GILT_SUPPORT_BUILDS"), "requires publication checks")
+    def test_native_consumers_call_the_published_identity(self):
+        tool = Path(os.environ["GILT_SUPPORT_BUILDS"]).resolve()
+        for route, scalar, path in (("native sharedlib llvm", "Option<u8>", "libprogram.so"),
+                                    ("native object direct", "u8", "program.o")):
+            with self.subTest(route=route):
+                row, = check_support.publish("production", tool, route)
+                self.assertTrue(row["matches"], row)
+                self.assertEqual((row["type"], row["path"], row["abi"], row["execution"]),
+                                 (scalar, path, "x86_64-linux-sysv-gilt-v1", "passed"))
+
     @unittest.skipUnless(os.getenv("GILT_SUPPORT_BUILDS"), "requires publication checks")
     def test_production_publications_cover_combined_targets_and_runtime_exports(self):
         tool = Path(os.environ["GILT_SUPPORT_BUILDS"]).resolve()
         rows = list(check_support.matrix("production", tool))
-        rejected = {r["command"] for r in rows if r["type"] == "u16"
-                    and r["expected"] == "rejected" and r["matches"]}
-        for backend in ("llvm", "direct"):
-            self.assertIn("build probe.gilt --baseline base.json --target native "
-                          f"--backend {backend} --out candidate", rejected)
+        wide = [r for r in rows if r["type"] == "u16" and r["matches"]]
+        self.assertEqual({r["route"] for r in wide if r["execution"] == "passed"},
+                         {"native exe c", "native sharedlib c", "web module javascript",
+                          "native exe llvm", "native exe direct", "wasm module wasm"})
+        self.assertEqual({tuple(r["target"]) for r in wide
+                          if r["expected"] == "rejected" and r["unchanged"]},
+                         {("native", "web"), ("native",)})
+        self.assertTrue(any(r["translation_validation"] == "unsupported" for r in wide))
         for route, count in (("all", 8), ("all --emit exe", 6), ("all --emit module", 2),
                              ("all --emit object", 2), ("all --emit sharedlib", 4),
                              ("all --emit staticlib", 1)):
@@ -36,16 +129,16 @@ class Support(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "abi"):
             check_support.evidence("production", "web module javascript", report, runtime=True)
 
-    def test_unrelated_errors_at_the_parameter_are_not_type_rejections(self):
+    def test_string_rejection_requires_the_content_comparison(self):
         for compiler, status, scalar, diagnostic in (
-            ("installed", 2, "f64", {"message": "invalid parameter type", "expression": "f64"}),
+            ("installed", 2, "string", {"message": "unsupported string content reasoning",
+                                        "expression": "result == x"}),
             ("production", 1, "string", {"code": "unsupported", "message":
-                "symbolic verification does not support `string`"}),
-            ("installed", 2, "i32", {"message": "invalid parameter type", "expression": "i32"}),
+                "symbolic verification supports string lengths and bounds, but not string content comparisons"}),
         ):
-            error = dict(diagnostic, start=15, end=15 + len(scalar))
+            error = dict(diagnostic, start=41, end=52)
             self.assertTrue(check_support.type_rejection(compiler, status, scalar, error))
-            for change in (dict(code="io"), dict(message="missing file"), dict(end=19)):
+            for change in (dict(code="io"), dict(message="missing file"), dict(start=15, end=21)):
                 self.assertFalse(check_support.type_rejection(compiler, status, scalar, error | change))
         self.assertFalse(check_support.type_rejection("installed", 2, "f32", error))
 
@@ -73,6 +166,7 @@ class Support(unittest.TestCase):
 
     def test_build_matrix_exercises_every_listed_target_and_alias(self):
         routes = set(check_support.TARGETS)
+        self.assertIn("native sharedlib llvm", routes)
         self.assertEqual({r for r in routes if r.startswith("all")}, set(check_support.ALL))
         for route in routes - check_support.ALL.keys():
             flags, resolved = check_support.build_flags(route)
@@ -97,13 +191,13 @@ class Support(unittest.TestCase):
             self.assertNotEqual(before, check_support.snapshot(root))
 
     @unittest.skipUnless(os.getenv("GILT_PRODUCTION"), "requires a production compiler")
-    def test_source_matrix_checks_boundaries_and_original_type_spans(self):
+    def test_source_matrix_checks_boundaries_and_string_comparison(self):
         tool = Path(os.environ["GILT_PRODUCTION"]).resolve()
         rows = list(check_support.source_cases("production", tool))
         self.assertTrue(all(row["matches"] for row in rows), rows)
         proofs = [r for r in rows if r["command"] == "prove probe.gilt --json"]
         self.assertEqual({r["type"] for r in proofs if r["source_proof"] == "passed"},
-                         {"bool", "u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64", "f32", "f64"})
+                         {"bool", "u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64", "f32", "f64", "string"})
         replay = {r["type"]: r["certificate_replay"] for r in rows if "--replay" in r["command"]}
         self.assertEqual(replay, {"bool": "passed", "u16": "failed"})
         self.assertEqual({r["type"] for r in proofs if r["expected"] == "unsupported"},
@@ -132,6 +226,7 @@ translation validation native exe direct linux-x86-64-u8-v1
 JSON baseline available
 native exe c available gcc
 native exe direct available x86_64-linux
+native object direct available x86_64-linux-sysv-gilt-v1
 native module unsupported
 web module javascript available node
 web exe unsupported
@@ -139,6 +234,8 @@ wasm module c available clang, missing wasm-ld
 wasm exe unsupported
 """
         routes = check_support.advertised("installed", listing)
+        self.assertEqual(routes["native object direct"], "available")
+        self.assertEqual(check_support.INSTALLED_ALL["all --emit object"], ("native object direct",))
         self.assertEqual(routes["wasm module c"], "missing")
         self.assertEqual(routes["web exe"], "unsupported")
         with self.assertRaisesRegex(ValueError, "native exe llvm"):

@@ -98,7 +98,13 @@ fn nested_float_conversions_cannot_reach_integer_proofs_or_exports() {
         assert!(proof.queries.is_empty());
         let mut program = syntax::parse(&source).unwrap();
         engine::typecheck(&mut program).unwrap();
-        assert!(gilt::native::emit(&program).unwrap_err().contains(ty));
+        let start = source.find(&format!("convert<{ty}>")).unwrap();
+        let end = start + "convert<f32>(x)".len();
+        let error = gilt::native::emit(&program).unwrap_err();
+        assert!(
+            error.contains(&format!("`u8` to `{ty}` at bytes {start}..{end}")),
+            "{error}"
+        );
         assert!(gilt::llvm::emit(&program).unwrap_err().contains(ty));
         assert!(gilt::web::emit(&program).unwrap_err().message.contains(ty));
     }

@@ -118,6 +118,15 @@ impl Display for Type {
 }
 
 impl Type {
+    pub(crate) const ADDITIONAL_WIDTHS: &[Self] = &[
+        Self::U16,
+        Self::U32,
+        Self::I8,
+        Self::I16,
+        Self::I32,
+        Self::I64,
+    ];
+
     pub fn is_float(self) -> bool {
         matches!(self, Self::F32 | Self::F64)
     }
@@ -279,6 +288,10 @@ pub struct Program {
 }
 
 impl Program {
+    pub fn uses_floats(&self) -> bool {
+        self.first_f32.is_some() || self.first_f64.is_some()
+    }
+
     pub fn reject_f64(&self, operation: &str) -> Result<(), Diagnostic> {
         if let Some(span) = &self.first_f64 {
             return Err(Diagnostic::new(
@@ -1443,10 +1456,31 @@ impl<'a> Parser<'a> {
 
 impl Display for Expr {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match &self.kind {
-            Kind::Record(record) => record.fmt(f),
+        ExpressionText(self, false).fmt(f)
+    }
+}
+
+impl Expr {
+    pub(crate) fn reviewed(&self, prior: Option<&String>) -> String {
+        let canonical = ExpressionText(self, true).to_string();
+        if prior.is_some_and(|text| *text != canonical) {
+            return self.to_string();
+        }
+        canonical
+    }
+}
+
+struct ExpressionText<'a>(&'a Expr, bool);
+
+impl<'a> Display for ExpressionText<'a> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let show = |expr: &'a Expr| ExpressionText(expr, self.1);
+        match &self.0.kind {
+            Kind::Record(record) => record.format_fields(f, show),
             Kind::Slice(value, start, count) => {
-                if matches!(value.kind, Kind::If(..) | Kind::Not(_) | Kind::Neg(_)) {
+                let grouped = matches!(value.kind, Kind::If(..) | Kind::Not(_) | Kind::Neg(_));
+                let (value, start, count) = (show(value), show(start), show(count));
+                if grouped {
                     write!(f, "({value}).slice({start}, {count})")
                 } else {
                     write!(f, "{value}.slice({start}, {count})")
@@ -1454,9 +1488,9 @@ impl Display for Expr {
             }
             Kind::Field(value, field) => {
                 if matches!(value.kind, Kind::If(..) | Kind::Not(_) | Kind::Neg(_)) {
-                    write!(f, "({value}).{}", field.name)
+                    write!(f, "({}).{}", show(value), field.name)
                 } else {
-                    write!(f, "{value}.{}", field.name)
+                    write!(f, "{}.{}", show(value), field.name)
                 }
             }
             Kind::Number(n) => write!(f, "{n}"),
@@ -1464,13 +1498,13 @@ impl Display for Expr {
             Kind::Bool(b) => write!(f, "{b}"),
             Kind::String(s) => write!(f, "{s:?}"),
             Kind::Name(n) => f.write_str(n),
-            Kind::Construct(case, Some(value)) => write!(f, "{case}({value})"),
+            Kind::Construct(case, Some(value)) => write!(f, "{case}({})", show(value)),
             Kind::Construct(case, None) => write!(f, "{case}"),
             Kind::Match(input, arms) => {
                 if matches!(&input.kind, Kind::Call(name, _) if name == "match") {
-                    write!(f, "match ({input}) {{ ")?;
+                    write!(f, "match ({}) {{ ", show(input))?;
                 } else {
-                    write!(f, "match {input} {{ ")?;
+                    write!(f, "match {} {{ ", show(input))?;
                 }
                 for (i, arm) in arms.iter().enumerate() {
                     if i != 0 {
@@ -1480,21 +1514,26 @@ impl Display for Expr {
                     if let Some(name) = &arm.binding {
                         write!(f, "({name})")?;
                     }
-                    write!(f, " => {}", arm.body)?;
+                    write!(f, " => {}", show(&arm.body))?;
                 }
                 f.write_str(" }")
             }
-            Kind::Not(e) => write!(f, "!({e})"),
-            Kind::Neg(e) => write!(f, "-({e})"),
-            Kind::Convert(_, name, e) => write!(f, "convert<{name}>({e})"),
-            Kind::Binary(op, a, b) => write!(f, "({a} {op} {b})"),
-            Kind::If(c, a, b) => write!(f, "if {c} {{ {a} }} else {{ {b} }}"),
+            Kind::Not(e) => write!(f, "!({})", show(e)),
+            Kind::Neg(e) => write!(f, "-({})", show(e)),
+            Kind::Convert(ty, _, e) if self.1 && (ty.is_integer() || ty.is_float()) => {
+                write!(f, "convert<{ty}>({})", show(e))
+            }
+            Kind::Convert(_, name, e) => write!(f, "convert<{name}>({})", show(e)),
+            Kind::Binary(op, a, b) => write!(f, "({} {op} {})", show(a), show(b)),
+            Kind::If(c, a, b) => {
+                write!(f, "if {} {{ {} }} else {{ {} }}", show(c), show(a), show(b))
+            }
             Kind::Call(n, args) => write!(
                 f,
                 "{}({})",
                 generics::source_identifier(n),
                 args.iter()
-                    .map(ToString::to_string)
+                    .map(|arg| show(arg).to_string())
                     .collect::<Vec<_>>()
                     .join(", ")
             ),

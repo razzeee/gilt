@@ -1,4 +1,6 @@
 use gilt::{engine, syntax, web};
+#[path = "review/build.rs"]
+mod publication;
 use std::{fs, process::Command};
 
 fn node(module: &str, script: &str) -> String {
@@ -27,16 +29,15 @@ fn published_module_exposes_truncation_shared_by_result_and_postcondition() {
         "json decode = { rank: u8, id: u64, active: bool };",
     )
     .unwrap();
-    let run = |args: &str| {
-        let output = Command::new(env!("CARGO_BIN_EXE_gilt"))
-            .current_dir(dir.path())
-            .args(args.split_whitespace())
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{output:?}");
-    };
-    run("baseline policy.gilt --out reviewed.json");
-    run("build policy.gilt --baseline reviewed.json --target web --view bindings.gilt --out app");
+    publication::build(
+        dir.path(),
+        "
+        fn wide(x:u32)->i64 ensures result == x; { 0 }
+        fn keep(x:u64)->u64 ensures result == x + 0; { 0 }
+        fn byte(x:u8)->u8 ensures result == x; { 0 }
+        fn flag(x:bool)->bool ensures result == x; { false }",
+        "policy.gilt --target web --view bindings.gilt --out app",
+    );
     let module = fs::read_to_string(dir.path().join("app/program.mjs")).unwrap();
     let consumer = "
         import {byte,decode,flag,keep,wide} from './program.mjs';

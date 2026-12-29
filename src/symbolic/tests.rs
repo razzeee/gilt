@@ -4,6 +4,38 @@ use std::fmt::Write;
 const PACKET: &str = include_str!("../../examples/packet_length.gilt");
 
 #[test]
+fn slice_prefix_comparisons_count_toward_the_expansion_limit() {
+    let program = Program::default();
+    for remaining in [3, 2] {
+        let mut encoder = Encoder {
+            program: &program,
+            induction: None,
+            definitions: Vec::new(),
+            result_sort: None,
+            nodes: MAX_NODES - remaining,
+            mode: ProofMode::Inline,
+            assumptions: Vec::new(),
+            callees: BTreeSet::new(),
+            strings: Default::default(),
+        };
+        encoder.label_input("s");
+        let term = |value: &str| Term {
+            value: value.into(),
+            safe: "true".into(),
+        };
+        let slice = encoder.slice(term("s"), term("0"), term("1"));
+        if remaining == 3 {
+            slice.unwrap();
+        } else {
+            assert_eq!(
+                slice.unwrap_err(),
+                "symbolic string expansion limit exceeded"
+            );
+        }
+    }
+}
+
+#[test]
 fn conversion_preserves_identifiers_and_evaluates_nested_operands_once() {
     let nested = (0..18).fold("convert(7)".to_owned(), |arg, _| {
         format!("convert<byte>({arg})")

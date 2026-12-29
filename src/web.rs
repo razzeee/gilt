@@ -274,7 +274,7 @@ pub fn emit(program: &Program) -> Result<String, Diagnostic> {
 pub fn emit_runtime(program: &Program) -> Result<String, Diagnostic> {
     let _emit = crate::profile::span("web.emit");
     let mut out = String::new();
-    if program.first_f32.is_some() || program.first_f64.is_some() {
+    if program.uses_floats() {
         if let Some(expr) = engine::unsupported_float_conversion(program)
             && let Kind::Convert(to, _, input) = &expr.kind
         {
