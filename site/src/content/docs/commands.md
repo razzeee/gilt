@@ -1697,8 +1697,9 @@ GILT_TASK_REPLAY=run.trace ./timed-trace
 Use a new recording file and keep stdout and stderr open.
 The trace stores clock readings and errors,
 effective deadlines, task creation and execution order, yields, wakeups and
-terminal outcomes. Task IDs start at zero and follow spawn order across
-scopes. Task arguments and results stay out of the file.
+terminal outcomes and runtime failure reasons. Task IDs in the trace and
+diagnostics start at zero and follow spawn order across scopes. Task
+arguments and results stay out of the file.
 
 Recording writes to stdout and saves the success or failure of each
 stdout check, write and flush. Replay uses those outcomes and the recorded
@@ -1710,6 +1711,8 @@ Tracing requires a task scope. Recording and replay reject programs that
 read files or documents before running any program statements.
 Replay checks each scheduling decision and reports the first
 mismatch by event number, starting at one. Trace errors exit with status 3.
+On a timed failure, the runtime saves the trace before printing diagnostics.
+Both share the 100 ms limit. A slow recording can leave an incomplete file.
 Reaching the 256-event limit marks this trace incomplete. Replay rejects
 incomplete files, including files missing the final `complete` line.
 

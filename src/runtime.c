@@ -11,6 +11,7 @@ typedef uint64_t U;
 static char **args;
 static U nargs;
 #ifdef GILT_TASKS
+#include <inttypes.h>
 #include <signal.h>
 #include <sys/time.h>
 typedef enum { PENDING, RUNNING, SUCCEEDED, FAILED, CANCELLED, EXPIRED } TaskState;
@@ -26,23 +27,40 @@ static _Thread_local Task tasks[64];
 static _Thread_local size_t task_count;
 static _Thread_local Task *active_task;
 #ifdef GILT_TASK_TRACE
-#include <inttypes.h>
 _Static_assert(GILT_TASK_TRACE>0,"task trace capacity must be positive");
-static char events[GILT_TASK_TRACE][48];
+static char events[GILT_TASK_TRACE][64];
 static size_t event_count, cursor;
 static FILE *recording;
 static int replaying;
 static U task_ids[64], next_task_id;
-static void bound_failure_output(void);
+static void bound_failure_output(int status);
 static _Noreturn void trace_error(const char *message) {
-    if(task_scope && task_scope->timed) bound_failure_output();
+    bound_failure_output(3);
     fprintf(stderr,"gilt: %s\n",message);
     _Exit(3);
+}
+static const char *expected_event(void) {
+    if(cursor==event_count) return "end";
+    const char *line=events[cursor];
+    if(!strncmp(line,"failure ",8)) return "a recorded failure";
+    static const char *const kinds[]={
+        "spawn","run","yield","wake","failed","cancelled","expired","succeeded",
+        "deadline","tick","wall","tick-error","wall-error","stdout","number",
+        "hex","byte","text","flush"
+    };
+    for(size_t i=0;i<sizeof kinds/sizeof *kinds;i++) {
+        size_t n=strlen(kinds[i]);
+        if(strncmp(line,kinds[i],n) || line[n]!=' ') continue;
+        const char *digits=line+n+1;
+        size_t count=strspn(digits,"0123456789");
+        if(count && count<=20 && !digits[count]) return line;
+    }
+    return "invalid event";
 }
 static _Noreturn void diverged(const char *actual) {
     char message[192];
     snprintf(message,sizeof message,"task trace diverged at event %zu: expected %s, got %s",
-             cursor+1,cursor<event_count?events[cursor]:"end",actual);
+             cursor+1,expected_event(),actual);
     trace_error(message);
 }
 static void finish_trace(void) {
@@ -50,6 +68,7 @@ static void finish_trace(void) {
         if(cursor<event_count) diverged("end");
         return;
     }
+    if(!recording) return;
     for(size_t i=0;i<event_count;i++)
         if(fprintf(recording,"%s\n",events[i])<0) trace_error("task trace write failed");
     if(fputs(event_count==GILT_TASK_TRACE?"incomplete\n":"complete\n",recording)==EOF ||
@@ -81,23 +100,26 @@ static void start_trace(void) {
         }
         if(!replaying) trace_error("incomplete task trace");
     } else if(path) {
+        if(signal(SIGPIPE,SIG_IGN)==SIG_ERR) trace_error("task trace setup failed");
         recording=fopen(path,"wx");
         if(!recording) trace_error("task trace creation failed");
         if(fileno(recording)==fileno(stdout) || fileno(recording)==fileno(stderr)) {
             fclose(recording);
             trace_error("task recording requires open stdout and stderr");
         }
-    } else return;
-    if(atexit(finish_trace)) trace_error("task trace setup failed");
+    }
+}
+static void trace_line(const char *line) {
+    if(replaying) {
+        if(cursor==event_count || strcmp(events[cursor],line)) diverged(line);
+        cursor++;
+    } else if(recording && event_count<GILT_TASK_TRACE) strcpy(events[event_count++],line);
 }
 static void trace_event(const char *kind,U value) {
     if(!replaying && (!recording || event_count==GILT_TASK_TRACE)) return;
     char line[sizeof events[0]];
     snprintf(line,sizeof line,"%s %" PRIu64,kind,value);
-    if(replaying) {
-        if(cursor==event_count || strcmp(events[cursor],line)) diverged(line);
-        cursor++;
-    } else strcpy(events[event_count++],line);
+    trace_line(line);
 }
 static U scripted_value(const char *kind,U limit) {
     const char *value=cursor<event_count?strchr(events[cursor],' '):NULL;
@@ -112,8 +134,11 @@ static int record_completion(const char *kind,int failed) {
     return failed;
 }
 #define host_failed(kind,expr) (replaying?scripted_value(kind,1):record_completion(kind,(expr)))
+#define diagnostic_id(i) task_ids[i]
 #else
+#define diagnostic_id(i) ((U)(i))
 #define trace_event(kind,value) ((void)0)
+#define finish_trace() ((void)0)
 #endif
 static void check_deadline(void);
 static void begin_scope(TaskScope *scope,int timed,U deadline) {
@@ -127,7 +152,7 @@ static void begin_scope(TaskScope *scope,int timed,U deadline) {
 static void spawn_task(U (*run)(U), U input) {
     tasks[task_count++]=(Task){.run=run,.input=input,.state=PENDING};
 #ifdef GILT_TASK_TRACE
-    task_ids[task_count-1]=next_task_id++;
+    task_ids[task_count-1]=recording || replaying ? next_task_id++ : task_count-1;
     trace_event("spawn",task_ids[task_count-1]);
 #endif
 }
@@ -171,11 +196,13 @@ static void drain_tasks(void) {
     task_count=task_scope->base;
     task_scope=task_scope->parent;
 }
+static volatile sig_atomic_t reporting_status;
 static void stop_reporting(int signum) {
     (void)signum;
-    _Exit(2);
+    _Exit(reporting_status);
 }
-static void bound_failure_output(void) {
+static void bound_failure_output(int status) {
+    reporting_status=status;
     sigset_t alarms;
     sigemptyset(&alarms);
     sigaddset(&alarms,SIGALRM);
@@ -183,7 +210,7 @@ static void bound_failure_output(void) {
     if(signal(SIGPIPE,SIG_IGN)==SIG_ERR ||
        signal(SIGALRM,stop_reporting)==SIG_ERR ||
        sigprocmask(SIG_UNBLOCK,&alarms,NULL) ||
-       setitimer(ITIMER_REAL,&limit,NULL)) _Exit(2);
+       setitimer(ITIMER_REAL,&limit,NULL)) _Exit(status);
 }
 #endif
 #ifndef host_failed
@@ -196,7 +223,14 @@ static _Noreturn void fail(const char *msg) {
         trace_event("failed",task_ids[active_task-tasks]);
     }
     for(size_t i=0;i<task_count;i++) cancel_task(i);
-    if(task_scope && task_scope->timed) bound_failure_output();
+#ifdef GILT_TASK_TRACE
+    char failure[sizeof events[0]];
+    if(snprintf(failure,sizeof failure,"failure %s",msg)>=(int)sizeof failure)
+        trace_error("task failure description too long");
+    trace_line(failure);
+#endif
+    if(task_scope && task_scope->timed) bound_failure_output(2);
+    finish_trace();
 #endif
     fprintf(stderr,"gilt: %s\n",msg);
 #ifdef GILT_TASKS
@@ -209,10 +243,10 @@ static _Noreturn void fail(const char *msg) {
             case CANCELLED: outcome="cancelled"; break;
             case EXPIRED: outcome="expired"; break;
             default:
-                fprintf(stderr,"gilt: task %zu has no terminal outcome\n",i);
+                fprintf(stderr,"gilt: task %" PRIu64 " has no terminal outcome\n",diagnostic_id(i));
                 exit(2);
         }
-        fprintf(stderr,"task %zu: %s\n",i,outcome);
+        fprintf(stderr,"task %" PRIu64 ": %s\n",diagnostic_id(i),outcome);
     }
 #endif
     exit(2);
@@ -228,7 +262,11 @@ static void output_byte(FILE *sink,U value) {
     if(host_failed("byte",fputc(value,sink)==EOF)) fail("write failed");
 }
 static int flush_output(void) {
-    return host_failed("flush",fflush(stdout)!=0);
+    int failed=host_failed("flush",fflush(stdout)!=0);
+#ifdef GILT_TASKS
+    finish_trace();
+#endif
+    return failed;
 }
 #ifdef GILT_TASKS
 static U join_task(size_t slot) {
