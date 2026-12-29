@@ -36,9 +36,11 @@ host and verify that the project and default launcher stay unchanged.
 
 Run this in a trusted checkout at the proposed release commit. Put the
 two comparison reports in one directory as `c.json` and `direct.json`.
-Use `--require default_promotion --builds` for each comparison. Retain
-reports even when the comparison exits 1. Use the production binary digest
-from the pinned build record.
+Use `--require shell_retirement --builds` for each comparison. This checks
+for an old shell and collects both inventories. `--require default_promotion`
+skips standalone workflows, including both `preview --workspace` forms.
+Retain reports even when the comparison exits 1. Use the production binary
+digest from the pinned build record.
 
 ```sh
 python3 scripts/linux_default.py "$REPORTS" --sha256 "$PRODUCTION_SHA256"
@@ -47,7 +49,15 @@ python3 scripts/linux_default.py "$REPORTS" --sha256 "$PRODUCTION_SHA256"
 The command prints JSON and exits 1. It rechecks recorded observations
 against the reviewed fixtures and compares the inventory, test links,
 follow-ups, checks and blockers with the recomputed report. A stale report
-needs a fresh run. The command cannot approve a release or change a launcher.
+needs a fresh run. Under `blockers.comparisons`, inspect `shell_retirement`
+and `default_promotion` separately for `c` and `direct`. An empty group
+of gaps only describes the observations in that report. Check the release
+and driver blockers too.
+
+The installed JavaScript module can pass its `Number` tests and fail
+the pinned `BigInt` caller. That leaves `web module javascript`
+`incompatible` for promotion. A missing caller result invalidates the
+comparison. The command cannot approve a release or change a launcher.
 
 To check artifact provenance too, add `--archive-sha256 "$ARCHIVE_SHA256"`
 and `--record-sha256 "$RECORD_SHA256"`. Obtain these digests separately
@@ -61,7 +71,25 @@ must contain `bootstrap`, `check`, `clean_trial`, `c` and `direct`.
 Each result needs `status` and the `sha256` of its own artifact. Keep
 `bootstrap.log`, `check.log` and `clean_trial.log` beside the two reports.
 Only `passed` qualifies. Any failure, skip, missing result, reused artifact
-or digest mismatch blocks a switch.
+or digest mismatch blocks a switch. For each comparison, `passed` means
+the shell retirement command exited 0. Promotion still needs its own
+complete inventory.
+
+For `c` and `direct`, the runner must also record:
+
+- `backend`, the route used to build the stage, matching the result key.
+- `driver`, the resolved absolute path to the relocated `gilt-driver`.
+- `stage_sha256`, the digest computed by `installed_builds.stage_digest`
+  on that installation before comparison.
+- `shell_absent`, set to `true` only after checking that no sibling `gilt`
+  entry exists, including a dangling symlink.
+
+The runner must trace both installations to the recorded revision and
+verified archive. Check the route during construction. A `--backend`
+argument inside a test selects an output backend and cannot identify the
+compiler that ran it. The gate checks recorded paths and build digests
+against the reports. Both paths and stage digests must differ. Reformatting
+a report changes its file digest without establishing another stage.
 
 The runner must verify job completion, the clean environment and the
 origin of each stage. The local check verifies log digests and relies on
