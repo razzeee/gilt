@@ -32,12 +32,22 @@ struct Workload {
 }
 
 pub fn benchmark(path: &Path, rounds: usize, solver: &str) -> Result<Value, String> {
+    checked_benchmark(path, rounds, solver)?.map_err(|error| error.diagnostic.message)
+}
+
+pub fn checked_benchmark(
+    path: &Path,
+    rounds: usize,
+    solver: &str,
+) -> Result<Result<Value, Box<crate::InvalidSource>>, String> {
     if !(1..=30).contains(&rounds) {
         return Err("rounds must be in 1..=30".into());
     }
     let text = fs::read_to_string(path).map_err(|e| e.to_string())?;
     let workload: Workload = serde_json::from_str(&text).map_err(|e| e.to_string())?;
-    crate::validate_source_path(Path::new(&workload.base))?;
+    if let Some(error) = crate::InvalidSource::path_error(Path::new(&workload.base)) {
+        return Ok(Err(error));
+    }
     if workload.schema_version != 1 || workload.cases.is_empty() {
         return Err("unsupported or empty workload".into());
     }
@@ -151,7 +161,7 @@ pub fn benchmark(path: &Path, rounds: usize, solver: &str) -> Result<Value, Stri
         summaries.push(json!({"method":method,"median_workload_ms":median,"min_workload_ms":totals[0],"max_workload_ms":totals[rounds-1],"missed_regressions":samples.iter().filter(|m| m["expected_valid"] == false && m["accepted"] == true).count(),"false_rejections":samples.iter().filter(|m| m["expected_valid"] == true && m["accepted"] == false).count(),"solver_queries":samples.iter().map(|m| m["solver_queries"].as_u64().unwrap()).sum::<u64>(),"cache_hits":samples.iter().map(|m| m["cache_hits"].as_u64().unwrap()).sum::<u64>()}));
     }
     let cases = workload.cases.iter().zip(&sources).map(|(case, source)| json!({"id":case.id,"prompt":case.prompt,"expected_valid":case.expected_valid,"source_sha256":baseline::hash(source),"source_bytes":source.len(),"edited_functions":case.body_edits.keys().collect::<Vec<_>>()})).collect::<Vec<_>>();
-    Ok(
+    Ok(Ok(
         json!({"schema_version":1,"kind":"synthetic-feedback-workload","rounds":rounds,"workload_sha256":baseline::hash(text),"base_sha256":baseline::hash(base),"baseline_sha256":baseline::hash(protected),"solver":solver_version,"tool_version":env!("CARGO_PKG_VERSION"),"optimized_build":!cfg!(debug_assertions),"os":std::env::consts::OS,"architecture":std::env::consts::ARCH,"logical_cpus":std::thread::available_parallelism().map(|n|n.get()).unwrap_or(1),"cases":cases,"summaries":summaries,"measurements":measurements,"limitations":["fixed mutation/refactor corpus, not actual agent runs", "no token, model cost, or agent-success claims", "test-only mode includes static checks, contract-baseline checks and runtime contracts", "session cache is fresh at the start of each method/round", "timings include solver process startup; solver_queries exclude version probes"]}),
-    )
+    ))
 }

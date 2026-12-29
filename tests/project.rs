@@ -232,6 +232,31 @@ fn history_and_runtime_report_legacy_source_diagnostics() {
 }
 
 #[test]
+fn bench_workflow_json_keeps_manifest_and_round_errors_on_stderr() {
+    let d = tempfile::tempdir().unwrap();
+    for rounds in ["1", "0", "31"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_gilt"))
+            .current_dir(d.path())
+            .args([
+                "bench-workflow",
+                "missing.json",
+                "--out",
+                "result",
+                "--json",
+            ])
+            .args(["--rounds", rounds])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2), "rounds: {rounds}");
+        assert!(output.stdout.is_empty());
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(stderr.starts_with("gilt: "), "{stderr}");
+        assert_eq!(stderr.contains("rounds must be in 1..=30"), rounds != "1");
+        assert!(!d.path().join("result").exists());
+    }
+}
+
+#[test]
 fn secondary_sources_are_checked_before_other_inputs_and_outputs() {
     let d = tempfile::tempdir().unwrap();
     let dir = d.path();
@@ -260,6 +285,7 @@ fn secondary_sources_are_checked_before_other_inputs_and_outputs() {
     }
     let report: Value =
         serde_json::from_str(&run(dir, "bench-workflow work.json --out result --json", 1)).unwrap();
+    assert_eq!(report["status"], "failed");
     assert_rename(report["error"].as_str().unwrap());
     let output = Command::new(env!("CARGO_BIN_EXE_gilt"))
         .current_dir(dir)

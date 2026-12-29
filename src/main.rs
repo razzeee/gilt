@@ -293,15 +293,19 @@ fn run_changes(args: &[String]) -> Result<bool, Box<dyn std::error::Error>> {
             .map(|n| n.parse())
             .transpose()?
             .unwrap_or(3);
-        let result =
-            match workflow::benchmark(Path::new(&inputs[0]), rounds, &symbolic::solver_path()) {
-                Ok(value) => value,
-                Err(message) if json => {
-                    println!("{}", serde_json::json!({"status":"failed","error":message}));
-                    return Ok(false);
-                }
-                Err(message) => return Err(message.into()),
-            };
+        let result = match workflow::checked_benchmark(
+            Path::new(&inputs[0]),
+            rounds,
+            &symbolic::solver_path(),
+        )? {
+            Ok(value) => value,
+            Err(error) if json => {
+                let message = error.diagnostic.message;
+                println!("{}", serde_json::json!({"status":"failed","error":message}));
+                return Ok(false);
+            }
+            Err(error) => return Err(error.diagnostic.message.into()),
+        };
         chunks::publish(Path::new(output), &serde_json::to_vec_pretty(&result)?)?;
         if json {
             println!("{}", serde_json::to_string_pretty(&result)?);
