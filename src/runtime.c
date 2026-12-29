@@ -15,10 +15,10 @@
 #endif
 #if defined(GILT_STDOUT) || defined(GILT_STREAM_STDIN) || defined(GILT_STREAM_OUTPUT) || defined(GILT_STREAM_FILE_READ) || defined(GILT_FILE_OUTPUT)
 #include <fcntl.h>
+#include <unistd.h>
 #endif
 typedef uint64_t U;
 #if defined(GILT_STREAM_STDIN) || defined(GILT_STREAM_OUTPUT) || defined(GILT_STREAM_FILE_READ) || defined(GILT_FILE_OUTPUT)
-#include <unistd.h>
 typedef struct {
     U t_count,t_offset;
 #ifdef GILT_STREAM_UTF8
@@ -57,6 +57,15 @@ static Transfer transfer_bytes(Transfer result,int fd,uint8_t *data,U size) {
 #endif
 #if defined(GILT_STREAM_STDIN) || defined(GILT_STREAM_OUTPUT)
 static int stream_fds[3]={-1,-1,-1};
+static int release_streams(void) {
+    int failed=0;
+    for(int i=0;i<3;i++) {
+        int fd=stream_fds[i];
+        stream_fds[i]=-1;
+        if(fd>=0 && close(fd)) failed=1;
+    }
+    return failed;
+}
 static Transfer stream_result(FILE *stream) {
     return (Transfer){.t_stdin=stream==stdin,.t_stdout=stream==stdout,.t_stderr=stream==stderr,
                       .t_closed=stream_fds[fileno(stream)]<0};
@@ -919,6 +928,9 @@ static int derived_from(const RangeInputs *reader,const RangeInputs *ancestor) {
 }
 static RangeInputs *const range_recording=NULL;
 static _Noreturn void report_failure(const RangeInputs *first,const RangeInputs *second,const char *format,...) {
+#if defined(GILT_STREAM_STDIN) || defined(GILT_STREAM_OUTPUT)
+    release_streams();
+#endif
 #ifdef GILT_TASKS
 #if (GILT_TASK_WORKERS)>1 || defined(GILT_TASK_TRACE)
     const char *msg=first?(second?"overlapping slices":"slice outside buffer"):format;
@@ -1009,6 +1021,9 @@ static void output_byte(FILE *sink,U value) {
 }
 static int flush_output(void) {
     int failed=host_failed("flush",fflush(stdout)!=0);
+#if defined(GILT_STREAM_STDIN) || defined(GILT_STREAM_OUTPUT)
+    failed|=release_streams();
+#endif
 #ifdef GILT_TASKS
     finish_trace();
 #endif
@@ -1587,19 +1602,17 @@ static inline __attribute__((always_inline)) U find(U i,const char *s) {
     return length;
 }
 #endif
-#ifdef GILT_STDOUT
-static int stdout_unavailable(void) {
-    int flags=fcntl(fileno(stdout),F_GETFL);
+#if defined(GILT_STDOUT) || defined(GILT_STREAM_STDIN) || defined(GILT_STREAM_OUTPUT)
+static int stream_unavailable(int fd) {
+    int flags=fcntl(fd,F_GETFL);
     int mode=flags&O_ACCMODE;
-    return flags<0 || (mode!=O_WRONLY && mode!=O_RDWR);
+    int required=fd==STDIN_FILENO?O_RDONLY:O_WRONLY;
+    return flags<0 || (mode!=required && mode!=O_RDWR);
 }
 #endif
 #if defined(GILT_STREAM_STDIN) || defined(GILT_STREAM_OUTPUT)
 static void open_stream(int fd,const char *message) {
-    int flags=fcntl(fd,F_GETFL);
-    int mode=flags&O_ACCMODE;
-    int required=fd==STDIN_FILENO?O_RDONLY:O_WRONLY;
-    if(flags<0 || (mode!=required && mode!=O_RDWR)) fail(message);
+    if(stream_unavailable(fd)) fail(message);
     stream_fds[fd]=fcntl(fd,F_DUPFD_CLOEXEC,3);
     if(stream_fds[fd]<0) fail("cannot acquire standard stream");
 }
@@ -1651,7 +1664,7 @@ int main(int argc,char **argv) {
     clock_ns(CLOCK_MONOTONIC);
 #endif
 #ifdef GILT_STDOUT
-    if(host_failed("stdout",stdout_unavailable())) fail("std.v1.output requires writable stdout");
+    if(host_failed("stdout",stream_unavailable(fileno(stdout)))) fail("std.v1.output requires writable stdout");
 #endif
     FILE *sink=stdout;
     args=argv;
