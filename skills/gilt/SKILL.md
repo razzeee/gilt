@@ -339,7 +339,8 @@ Use an `f32` parameter, a Boolean result, `is_finite`, `+` and `>`.
 Use whole decimal literals such as `1.0` up to `16777216.0`. Build with
 `--target native --backend c`. Pass each reading as its unsigned decimal
 bit pattern. The record `0 1266679808` calls function zero at the threshold
-and returns `0`.
+and returns `0`. For tail recursion, use an unsigned integer parameter
+in `decreases`. An `f32` reading cannot be the measure.
 
 ## Run a named record example
 

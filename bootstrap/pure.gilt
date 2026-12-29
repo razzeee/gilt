@@ -700,7 +700,13 @@ program {
                 j = 0;
                 while j < count { assert(params[begin+j] >= 16); j = j+1; }
                 while measure < count && param_name[begin+measure] != word[pos+1] { measure = measure+1; }
-                assert(measure < count && params[begin+measure] != boolean);
+                if diagnose {
+                    write(first[pos+1]); write(" "); write(last[pos+1]);
+                    print(" decreases needs an unsigned integer parameter");
+                }
+                assert(measure < count);
+                let rank = params[begin+measure];
+                assert(rank == small || rank == short || rank == wide);
                 pos = pos+3;
             }
             assert(word[pos] == 123);

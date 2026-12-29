@@ -1458,6 +1458,33 @@ process.on('beforeExit', () => {
         self.assertEqual(error["counterexample"], {"x": {"type": "f32", "bits": "0x4b800000"}})
         self.assertEqual(self.trusted.read_text(), reviewed)
 
+    def test_installed_decreases_requires_unsigned_integer(self):
+        source = ("fn down(n:u8,x:f32)->u8 ensures result==0; decreases x; "
+                  "{if n>0 && x>1.0 {down(n-1,1.0)} else {0}}")
+        self.source.write_text(source)
+        self.trusted.write_text(source)
+        result = run(self.tool, "prove", self.source, "--json")
+        self.assertEqual(result.returncode, 2, result)
+        error, = json.loads(result.stdout)["diagnostics"]
+        start = source.index("x;")
+        self.assertEqual((error["start"], error["end"], error["expression"]),
+                         (start, start+1, "x"))
+        self.assertIn("decreases needs an unsigned integer parameter", error["message"])
+        native = ("--target", "native")
+        failed = self.build(native)
+        self.assertEqual(failed.returncode, 2, failed)
+        self.assertIn("decreases needs an unsigned integer parameter", failed.stderr)
+        self.assertFalse(self.out.exists())
+
+    def test_installed_unsigned_measure_with_f32_argument(self):
+        source = ("fn down(n:u8,x:f32)->u8 ensures result==0; decreases n; "
+                  "{if n>0 {down(n-1,x+1.0)} else {0}}")
+        self.source.write_text(source)
+        self.trusted.write_text(source)
+        self.build(("--target", "native"), check=True)
+        result = run(self.out / "program", input="0 3 0\n", check=True)
+        self.assertEqual(result.stdout, "0\n")
+
     def test_installed_rounded_threshold_unsupported(self):
         reviewed = (ROOT / "tests/fixtures/threshold.gilt").read_text()
         self.trusted.write_text(reviewed)
