@@ -272,6 +272,13 @@ the sum to a `u16` parameter. Use `gilt samples` for `u32` examples and
 `gilt prove` for the full range of 0 through 4294967295. Compiled targets
 reject `u16` and `u32`.
 
+Use `convert<u8>(length)` to narrow an integer. Guard the conversion with
+`length <= 255` for a `u16` input. A negative signed input also needs a
+lower bound. Run `gilt exhaustive examples/packet_length.gilt` and
+`gilt prove examples/packet_length.gilt` to check the optional byte.
+Conversions check the destination range in contracts too. Compiled targets
+do not support them.
+
 For signed bytes, use `i8` or `int8` with the production compiler.
 `gilt exhaustive` checks all 65,536 pairs of `i8` inputs before filtering.
 Guard a sum with `requires x + y >= -128 && x + y <= 127;`. Write `-128`
@@ -832,6 +839,14 @@ growth. `len(stock)` and `capacity(stock)` count items. Guard reads like
 `else` blocks. A refused edit preserves the list. Select or reassign a
 list slice only between lists of the same record type. Finish using the
 slice before editing or moving either list. Lists require an unverified C build.
+
+For native C host exchange, see `examples/inventory-lists.gilt`.
+`read_lists(a, b) { ... } else { ... }` replaces distinct lists of the
+same record type from one GL1 frame on stdin through EOF. Allow budget
+for old and new rows together. Failure keeps all original lists.
+`write_lists(b, a);` writes a frame to stdout in argument order.
+See `docs/language.md` for the binary layout. Modules and shared
+libraries reject these operations.
 
 For integer keys, run `gilt runtime examples/inventory-map.gilt --backend c
 --out inventory`. Use `map<Item> stock[item_limit] by sku` with the same

@@ -6,7 +6,7 @@
 
 **Blocked by:** 10: Run the search example offline
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Save reproducible visual evidence.
-- [ ] Complete a search and retry without a pointer. Check focus and announced status after each transition.
+- [x] Save reproducible visual evidence.
+- [x] Complete a search and retry without a pointer. Check focus and announced status after each transition.
