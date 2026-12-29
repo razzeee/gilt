@@ -4,6 +4,109 @@ use std::{
     process::{Command, Stdio},
 };
 
+fn utf8_reader(body: &str) -> tempfile::TempDir {
+    let source = format!("program {{ import std.v1.stream; let points[64]; {body} }}");
+    let program = gilt::runtime::compile(&source, false, None).unwrap();
+    assert_eq!(program.required_services, ["stdin"]);
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("app.c"), program.code).unwrap();
+    assert!(
+        Command::new("gcc")
+            .current_dir(dir.path())
+            .arg("app.c")
+            .status()
+            .unwrap()
+            .success()
+    );
+    dir
+}
+
+fn check_splits(dir: &tempfile::TempDir, bytes: &[u8], expected: &str) {
+    let path = dir.path().join("input");
+    fs::write(&path, bytes).unwrap();
+    for split in 0..=bytes.len() {
+        let output = Command::new(dir.path().join("a.out"))
+            .arg(split.to_string())
+            .stdin(fs::File::open(&path).unwrap())
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "split {split}: {output:?}");
+        assert!(output.stderr.is_empty());
+        assert_eq!(output.stdout, expected.as_bytes(), "split {split}");
+    }
+}
+
+#[test]
+fn utf8_reads_preserve_scalars_at_every_byte_boundary() {
+    let dir = utf8_reader(
+        "let limit=arg(1);
+         let total=0;
+         while 1 {
+             let part=stream.read_utf8(points,limit);
+             if total==0 && limit==arg(1) { assert(part.count==limit); }
+             total=total+part.count;
+             assert(part.stdin && part.read && part.offset==total);
+             if part.eof { assert(part.count==0 && part.scalars==0); return; }
+             assert(part.ok && part.count<=limit && part.scalars<=part.count);
+             let i=0;
+             while i<part.scalars { print(points[i]); i=i+1; }
+             limit=64;
+         }",
+    );
+    for text in [
+        "",
+        "A\0é水🦀e\u{301}",
+        "\u{7f}\u{80}\u{7ff}\u{800}\u{d7ff}\u{e000}\u{ffff}\u{10000}\u{10ffff}",
+    ] {
+        let expected: String = text.chars().map(|c| format!("{}\n", c as u32)).collect();
+        check_splits(&dir, text.as_bytes(), &expected);
+    }
+}
+
+#[test]
+fn malformed_utf8_reports_the_original_lead_byte_without_echoing_input() {
+    let dir = utf8_reader(
+        "let limit=arg(1);
+         while 1 {
+             let part=stream.read_utf8(points,limit);
+             if part.invalid_data {
+                 assert(part.ok==0 && part.eof==0 && part.stdin && part.read);
+                 print(part.offset);
+                 print(part.truncated);
+                 let again=stream.read_utf8(points,64);
+                 assert(again.invalid_data && again.offset==part.offset && again.count==0);
+                 return;
+             }
+             assert(part.ok);
+             limit=64;
+         }",
+    );
+    for suffix in [
+        &b"\x80"[..],
+        b"\xc0\x80",
+        b"\xc1\xbf",
+        b"\xc2A",
+        b"\xe1\x80A",
+        b"\xf1\x80\x80A",
+        b"\xe0\x9f\xbf",
+        b"\xed\xa0",
+        b"\xed\xbf\xbf",
+        b"\xf0\x8f\xbf\xbf",
+        b"\xf4\x90",
+        b"\xf5",
+        b"\xff",
+        b"\xc2",
+        b"\xe0\xa0",
+        b"\xf0\x90\x80",
+    ] {
+        let bytes = ["éprivate".as_bytes(), suffix].concat();
+        let error = std::str::from_utf8(&bytes).unwrap_err();
+        let offset = error.valid_up_to();
+        let truncated = u8::from(error.error_len().is_none());
+        check_splits(&dir, &bytes, &format!("{offset}\n{truncated}\n"));
+    }
+}
+
 #[test]
 fn stream_effects_require_explicit_native_bindings() {
     let source = "program { import std.v1.stream; let done=stream.flush(); assert(done.ok); }";
@@ -43,6 +146,19 @@ fn stream_effects_require_explicit_native_bindings() {
         (
             "import std.v1.stream; let a[1]; let r=stream.read(a,0,1);",
             "bytes array",
+        ),
+        (
+            "import std.v1.stream; bytes a[1]; let r=stream.read_utf8(a,1);",
+            "scalar array",
+        ),
+        (
+            "import std.v1.stream; bytes a[1]; let r=stream.read(a,0,1); assert(r.scalars);",
+            "outcome field",
+        ),
+        (
+            "import std.v1.stream; bytes a[1]; let b[1];
+             let r=stream.read_utf8(b,1); let s=stream.read(a,0,1);",
+            "cannot mix",
         ),
     ] {
         let error = gilt::runtime::emit(&format!("program {{ {body} }}")).unwrap_err();
@@ -263,6 +379,44 @@ static int same_stream(int fd, int expected) {
     assert!(result.status.success(), "{result:?}");
     assert_eq!(result.stderr, b"");
     result.stdout
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn interrupted_utf8_read_preserves_the_pending_scalar() {
+    run(
+        "let points[4];
+         let first=stream.read_utf8(points,4);
+         assert(first.ok && first.count==2 && first.scalars==0);
+         let empty=stream.read_utf8(points,0);
+         assert(empty.ok && empty.offset==2 && empty.count==0);
+         let large=stream.read_utf8(points,5);
+         assert(large.size_limit && large.offset==2 && large.count==0);
+         let paused=stream.read_utf8(points,4);
+         assert(paused.interrupted && paused.offset==2 && paused.count==0);
+         let last=stream.read_utf8(points,4);
+         assert(last.ok && last.count==2 && last.offset==4);
+         assert(last.scalars==1 && points[0]==129408);
+         let end=stream.read_utf8(points,4);
+         assert(end.eof && end.offset==4 && end.invalid_data==0);",
+        r#"#include <unistd.h>
+#include <errno.h>
+ssize_t __wrap_read(int fd, void *p, size_t n) {
+    static int call;
+    unsigned char *b=p;
+    if(!same_stream(fd,0) || n!=4) _exit(3);
+    switch(call++) {
+        case 0: b[0]=0xf0; b[1]=0x9f; return 2;
+        case 1: errno=EINTR; return -1;
+        case 2: b[0]=0xa6; b[1]=0x80; return 2;
+        default: return 0;
+    }
+}
+int __wrap_fflush(void *f) { return 0; }
+ssize_t __wrap_write(int fd, const void *p, size_t n) { _exit(5); }
+"#,
+        &["stdin"],
+    );
 }
 
 #[test]

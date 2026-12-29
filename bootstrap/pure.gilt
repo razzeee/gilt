@@ -11,11 +11,13 @@ program {
     let review = arg_is(3,"review");
     let contracts = arg_is(3,"contracts");
     let format = arg_is(3,"fmt");
-    let exhaustive = arg_is(3,"exhaustive");
-    let samples = arg_is(3,"samples") || arg_is(3,"tests") || exhaustive;
-    let syntax = arg_is(3,"syntax-fmt");
-    let diagnose_format = syntax || arg_is(3,"diagnose-fmt");
-    let diagnose = arg_is(3,"diagnose") || arg_is(3,"diagnose-wasm") || diagnose_format || arg_is(3,"workspace");
+    let exhaustive = arg_is(3,"exhaustive") || arg_is(3,"tests");
+    let samples = arg_is(3,"samples") || exhaustive;
+    let file_error = arg_is(3,"diagnose-file");
+    let syntax_format = arg_is(3,"syntax-fmt");
+    let syntax = syntax_format || file_error;
+    let diagnose_format = syntax_format || arg_is(3,"diagnose-fmt");
+    let diagnose = arg_is(3,"diagnose") || arg_is(3,"diagnose-wasm") || diagnose_format || file_error || arg_is(3,"workspace");
     let proof = arg_is(3,"proof");
     let summary = arg_is(3,"proof-summary");
     let modular = arg_is(3,"modular");
@@ -25,7 +27,7 @@ program {
     let needed[];
     let ordered = single || proof || arg_is(3,"smt") || arg_is(3,"c") || wasm || arg_is(3,"expected") || arg_is(3,"locations");
     let identities = arg_is(3,"test-ids");
-    let check = arg_is(3,"check") || arg_is(3,"tests") || exhaustive || identities || format || contracts;
+    let check = arg_is(3,"check") || exhaustive || identities || format || contracts || file_error;
     assert(ordered || js || direct || baseline || check || samples || diagnose || locate || review || summary);
     let budget = arg(5);
     let size = 0;
@@ -81,9 +83,9 @@ program {
         if field == 0 { start = v; }
         if field == 1 { end = v; }
         if field == 2 {
-            if diagnose && v { write(start); write(" "); write(end); print(" scan"); }
-            assert(v <= 1 && start < end);
-            assert(v == 0 || (format == 0 && diagnose_format == 0));
+            let rejected = v > 1 || (v == 1 && (format || diagnose_format));
+            if diagnose && rejected { write(start); write(" "); write(end); print(" scan"); }
+            assert(rejected == 0 && start < end);
             if v == 0 {
                 if budget && end-start > budget-size {
                     if diagnose { write(start); write(" "); write(end); print(" token storage exhausted"); }
@@ -101,6 +103,7 @@ program {
     assert(field == 0);
     text[tokens] = size;
     let total_tokens = tokens;
+    if file_error { first[tokens] = arg(4); last[tokens] = arg(4); }
     tokens = 0;
     let prefix[4096];
     let prefix_size = 0;
@@ -1117,7 +1120,11 @@ program {
                 if tail && body { assert(self_call > 0); }
                 while n > 0 {
                     n = n-1;
-                    if diagnose { write(first[left[n]]); write(" "); write(last[right[n]-1]); print(" type mismatch"); }
+                    if diagnose {
+                        write(first[left[n]]); write(" "); write(last[right[n]-1]);
+                        if file_error { print(" incompatible expression types (no implicit integer-width conversions)"); }
+                        else { print(" type mismatch"); }
+                    }
                     let op = operator[n];
                     let base = child[n];
                     if op == 5 {
@@ -1156,7 +1163,11 @@ program {
                 if body { want[0] = result_type; }
                 while n < nodes {
                     let t = ty[n];
-                    if diagnose { write(first[left[n]]); emit(32); write(last[right[n]-1]); if n == 0 && arg_is(3,"workspace") { print(" required type"); } else { print(" type mismatch"); } }
+                    if diagnose {
+                        write(first[left[n]]); emit(32); write(last[right[n]-1]);
+                        if file_error { print(" expression does not match its required type"); }
+                        else { if n == 0 && arg_is(3,"workspace") { print(" required type"); } else { print(" type mismatch"); } }
+                    }
                     let op = operator[n];
                     let base = child[n];
                     if want[n] != 0 {

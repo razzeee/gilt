@@ -216,9 +216,13 @@ fn label(string: string, show: bool) -> string
 
 test visible { label("温度\t😀", true) == "温度\t\u{1F600}" }
 test hidden { label("λ", false) == "" }
+test size {
+    label("😀\0", true).scalar_count == 2 && label("😀\0", true).utf8_bytes == 5
+}
 ```
 
-Both calls check the postcondition. They cover only the supplied inputs.
+Each call checks the postcondition on the supplied input. The emoji takes
+one Unicode scalar and four UTF-8 bytes. The zero adds one to both counts.
 `gilt exhaustive label.gilt` exits with status 3 because the set of possible
 strings is unbounded. Symbolic proof and compiled targets reject strings.
 
@@ -746,7 +750,6 @@ trusted examples when configured, and the proof of each function against
 the contract map. `verify.denyWarnings` makes lint warnings fail the run.
 A file or subdirectory selects only listed sources under that path.
 `scope` then reads `selection`. Test filters are invalid for `verify`.
-Use the Cargo build for exhaustive file tests.
 
 If Git tracks the reviewed demo, run `second/gilt verify demo --trusted-ref HEAD`
 to detect local edits to `gilt.json`, the contract map and any trusted example
@@ -1338,6 +1341,18 @@ The installed `gilt check FILE` and `gilt-driver check FILE` enumerate
 before preconditions. A larger domain or a tagged input gives an
 `inconclusive` result and a nonzero exit status.
 
+Run the same exhaustive check and the file's named examples together:
+
+```sh
+second/gilt test demo/src/main.gilt --json
+second/gilt-driver test demo/src/main.gilt --json
+```
+
+Both commands check 256 inputs and count `seven` as one passing test.
+They skip the separate trusted examples. A passing test cannot clear a
+failed or inconclusive function result. Adding a selector or `--jsonl`
+switches to project examples without exhaustive verification.
+
 Run named examples in the same project without the shell driver:
 
 ```sh
@@ -1358,7 +1373,6 @@ one input to the executable. They do not prove the generated code correct.
 
 `samples` runs the seven named examples without Z3. It checks the calls in
 the examples and reports a failed test's name and expression byte range.
-Use the production compiler for exhaustive single-file `check` and `test`.
 
 The production compiler can also run `gilt samples examples/inventory_item.gilt`.
 This example checks that `Item { count: item.count + 1, ..item }` keeps the
@@ -1619,6 +1633,49 @@ The build report lists the standard streams the program uses. The runtime
 checks access before the first statement. Stream calls require `let` and
 cannot run in helpers, input readers or task scopes. Source verification
 and task tracing reject these calls.
+
+### Decode UTF-8 across reads
+
+Save this as `scalars.gilt`. The one-byte limit forces every multibyte
+sequence to span several reads.
+
+```gilt
+program {
+    import std.v1.stream;
+    let points[1];
+    while 1 {
+        let part = stream.read_utf8(points,1);
+        if part.eof { return; }
+        if part.invalid_data {
+            write("Invalid UTF-8 at byte ");
+            print(part.offset);
+            return;
+        }
+        assert(part.ok);
+        if part.scalars { print(points[0]); }
+    }
+}
+```
+
+```sh
+gilt runtime scalars.gilt --out scalars
+printf 'Aé' | ./scalars/program
+```
+
+The program prints `65` and `233` on separate lines. Each call reads
+once, up to the byte limit or 4096 bytes, whichever is smaller. A zero
+limit succeeds without reading. A limit larger than the fixed numeric
+array returns `size_limit`. Use only the first `scalars` entries. The
+decoder carries an incomplete sequence across calls, even after an
+interruption. Continue until a positive request returns `eof`.
+
+`count` includes all bytes read this call. `offset` counts bytes since
+the start of stdin. On `invalid_data`, `offset` instead identifies the
+first byte of the malformed sequence, starting at zero. `truncated` means
+the input ended inside that sequence. The call reports any complete
+scalars before the error. Further reads report the same error without
+consuming input. A program that uses `stream.read_utf8` cannot also read
+stdin with `stream.read` or `read_lists`.
 
 ### Read a bounded configuration file
 
@@ -1910,6 +1967,75 @@ can read and write initialized bytes. The parent needs a new value for
 `packet` before using it again, even after joining the writer. Completion,
 cancellation and failure release the transferred allocation and restore
 its budget.
+
+### Send a byte buffer through a bounded channel
+
+```sh
+cat > channel.gilt <<'EOF'
+program {
+    budget(2);
+    buffer a[1,1] {
+        buffer b[1,1] {
+            buffer out[0,0] {
+                a[0] = 17;
+                b[0] = 93;
+                scope {
+                    channel q[1];
+                    send first(q, move(a));
+                    send second(q, move(b));
+                    let waiting = poll(second);
+                    assert(waiting == 0);
+                    let one = receive(q, out);
+                    assert(one == 1);
+                    print(out[0]);
+                    close(q);
+                    let two = receive(q, out);
+                    assert(two == 1);
+                    print(out[0]);
+                    let end = receive(q, out);
+                    assert(end == 2);
+                }
+            } else { assert(0); }
+        } else { assert(0); }
+    } else { assert(0); }
+}
+EOF
+gilt runtime channel.gilt --out channel
+./channel/program
+```
+
+The program prints `17` then `93`. The first receive frees a slot and
+accepts the oldest waiting send before the parent can close the channel.
+`receive` replaces `out` only on success. An empty channel returns `0`
+while open and `2` after close. Close rejects waiting and future sends.
+You can still receive accepted buffers in send order.
+
+Write channel operations directly in their declaring task scope. Use a
+literal capacity of 1 through 64. Each send uses one of the scope's child
+slots. The sender owns the moved buffer while it waits. Its
+capacity still counts against the program's byte budget.
+
+The worker checks the deadline before each operation. It decides a send
+when it first accepts the buffer, closes the channel, cancels the sender
+or withdraws the send. Later operations cannot change that decision.
+`poll` reads the result without consuming the handle. Use
+`let result = join(second, out);` once to collect it.
+
+| Result | Meaning | Effect of join |
+| --- | --- | --- |
+| `0` | Pending | Joining now withdraws the send and returns `4`. |
+| `1` | Accepted | The channel owns the buffer. Join leaves `out` unchanged. |
+| `2` | Closed | Join replaces `out` with the rejected buffer. |
+| `3` | Cancelled by `cancel(second);` | Join replaces `out` with the cancelled buffer. |
+| `4` | Failed because the channel was still full at join | Join returns the buffer in `out`. |
+
+Use a live byte buffer as `out`. Replacing it releases its previous
+storage. Scope exit releases any unclaimed buffers and ends pending sends.
+
+Task traces record the first `close` on each channel, even when no sender
+is waiting. The number in `close 0` identifies the first channel created.
+Replay reports a mismatch if the program skips that close or closes a
+different channel. Record a new trace if an older recording omitted a close.
 
 ### Set a deadline for child tasks
 

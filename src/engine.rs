@@ -89,6 +89,19 @@ impl Signatures<'_> {
     }
 }
 
+fn string_measure(field: &crate::syntax::Field<()>) -> Result<fn(&str) -> usize, Diagnostic> {
+    match field.name.as_str() {
+        "scalar_count" => Ok(|s| s.chars().count()),
+        "utf8_bytes" => Ok(str::len),
+        _ => Err(Diagnostic::new(
+            "type",
+            "expected `scalar_count` or `utf8_bytes` on a string",
+            field.start,
+            field.start + field.name.len(),
+        )),
+    }
+}
+
 fn infer(
     expr: &mut Expr,
     env: &BTreeMap<String, Type>,
@@ -154,10 +167,20 @@ fn infer(
     let ty = match &mut expr.kind {
         Kind::Record(record) => records::infer_record(record, env, program, spec, start, end)?,
         Kind::Field(input, field) => {
-            let Type::Record(id) = infer(input, env, program, spec, None)? else {
-                return Err(error(input, "type", "field selection requires a record"));
+            let ty = match infer(input, env, program, spec, None)? {
+                Type::Record(id) => records::field_type(&program.records[id], field)?,
+                Type::String => {
+                    string_measure(field)?;
+                    Type::U64
+                }
+                _ => {
+                    return Err(error(
+                        input,
+                        "type",
+                        "field selection requires a record or string",
+                    ));
+                }
             };
-            let ty = records::field_type(&program.records[id], field)?;
             if spec && ty.is_integer() {
                 Type::Int
             } else {
@@ -832,14 +855,13 @@ impl Budget {
         self.remaining -= 1;
         match &expr.kind {
             Kind::Record(record) => self.eval_record(record, env, program, spec),
-            Kind::Field(input, field) => {
-                let Value::Record(_, mut fields) = self.eval(input, env, program, spec)? else {
-                    return Err(error(input, "type", "expected a record"));
-                };
-                fields
+            Kind::Field(input, field) => match self.eval(input, env, program, spec)? {
+                Value::String(s) => Ok(Value::Number(string_measure(field)?(&s).into())),
+                Value::Record(_, mut fields) => fields
                     .remove(&field.name)
-                    .ok_or_else(|| field.error("unknown field"))
-            }
+                    .ok_or_else(|| field.error("unknown field")),
+                _ => Err(error(input, "type", "expected a record or string")),
+            },
             Kind::Number(n) => Ok(Value::Number(n.clone())),
             Kind::Convert(destination, name, inner) => {
                 let Value::Number(n) = self.eval(inner, env, program, spec)? else {

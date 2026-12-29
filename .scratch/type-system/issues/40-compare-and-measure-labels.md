@@ -6,7 +6,7 @@
 
 **Blocked by:** 39: Pass and return Unicode text
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] A grinning face emoji counts as one scalar and four UTF-8 bytes. Both counts use u64 and include embedded zeroes.
-- [ ] Composed and decomposed accents compare unequal without normalization. Empty strings compare equal.
+- [x] A grinning face emoji counts as one scalar and four UTF-8 bytes. Both counts use u64 and include embedded zeroes.
+- [x] Composed and decomposed accents compare unequal without normalization. Empty strings compare equal.

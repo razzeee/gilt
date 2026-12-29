@@ -313,7 +313,9 @@ make. A failed test reports its name and the byte range of its expression.
 for the transfer functions. Their `u64` parameters exceed the limit of
 65,536 inputs per function. For `bool` and `u8` parameters within that
 limit, `check` enumerates inputs before applying preconditions. It skips
-named examples. Use the production compiler for exhaustive `test`.
+named examples. `second/gilt test examples/transfer.proof --json` runs
+the seven named examples too. Their success leaves the exhaustive result
+inconclusive and the command exits with status 1.
 
 With Node, Clang with Wasm multivalue support and `wasm-ld` installed:
 
