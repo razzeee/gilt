@@ -84,6 +84,7 @@ program {
     let map_bytes = 227;
     let unmap_bytes = 228;
     let copy_bytes = 229;
+    let argument_count = 230;
     let uses_tables = 0;
     let uses_lines = 0;
     let stream = 10;
@@ -404,7 +405,7 @@ program {
                 if op > integer {
                     if (operation == runtime)+helper {
                         assert(op > runtime);
-                        assert(op < copy_bytes+1);
+                        assert(op < argument_count+1);
                         if op > table {
                             assert(operation == runtime);
                             assert(op >= array_base);
@@ -739,6 +740,9 @@ program {
                             if kind == byte_array { image[pc] = 80; pc = pc+1; }
                         }
                     }
+                }
+                if op == argument_count {
+                    image[pc] = 255; image[pc+1] = 54; pc = pc+2;
                 }
                 let lookup = op == cli_argument;
                 if op == show_argument { lookup = 1; }

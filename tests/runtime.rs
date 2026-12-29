@@ -1011,6 +1011,73 @@ fn direct_rejects_computed_slice_inputs_before_publication() {
 }
 
 #[test]
+fn selected_slice_tracks_the_selector_until_it_changes() {
+    let source = "program { bytes a[1]; bytes b[1]; let f=arg(1);
+        slice shared h=if f { a[0,1] } else { b[0,1] } {
+            if f { b[0]=1; } else { a[0]=1; }
+            emit(h[0]);
+        }
+    }";
+    gilt::runtime::emit(source).unwrap();
+    for changed in [
+        source.replace("b[0]=1", "a[0]=1"),
+        source.replace("if f { b", "f=arg(2); if f { b"),
+        source.replace("if f { b", "if arg(2) { f=0; } if f { b"),
+        source
+            .replace("if f { b", "while arg(2) { if f { b")
+            .replace("emit(h[0]);", "emit(h[0]); f=0; }"),
+    ] {
+        let error = gilt::runtime::emit(&changed).unwrap_err();
+        assert!(error.message.contains("write to"), "{error:?}");
+        assert!(matches!(&changed[error.start..error.end], "a" | "b"));
+    }
+}
+
+#[test]
+fn loop_body_writes_only_the_unselected_owner() {
+    let source = "program { bytes a[1]; bytes b[1]; let f=arg(1);
+        slice shared h=if f { a[0,1] } else { b[0,1] } {
+            while f { b[0]=1; emit(h[0]); return; }
+        }
+    }";
+    for program in [
+        source.to_owned(),
+        source
+            .replace("let f=arg(1);", "")
+            .replace(" f {", " arg(1) {"),
+    ] {
+        gilt::runtime::emit(&program).unwrap();
+        let changed = program.replace("b[0]=1", "a[0]=1");
+        let error = gilt::runtime::emit(&changed).unwrap_err();
+        assert!(error.message.contains("write to"), "{error:?}");
+    }
+    for changed in [
+        source.replace("while f", "f=arg(2); while f"),
+        source.replace("while f", "while arg(2)"),
+        source.replace(
+            "while f { b[0]=1; emit(h[0]); return; }",
+            "while f {} b[0]=1; emit(h[0]);",
+        ),
+    ] {
+        assert!(gilt::runtime::emit(&changed).is_err());
+    }
+}
+
+#[test]
+fn repeated_selection_rejects_fixed_overlap_only_for_an_unchanged_selector() {
+    let source = "program { bytes a[1]; bytes b[1]; let f=arg(1);
+        slice x=if f { a[0,1] } else { b[0,1] } {
+            slice y=if f { a[0,1] } else { b[0,1] } { emit(x[0]); }
+        }
+    }";
+    let error = gilt::runtime::emit(source).unwrap_err();
+    assert_eq!(error.start, source.rfind("a[0,1]").unwrap());
+    assert!(error.message.contains("overlaps active slice `x`"));
+    gilt::runtime::emit(&source.replace("slice y", "f=arg(2); slice y")).unwrap();
+    gilt::runtime::emit(&source.replace("emit(x[0]);", "")).unwrap();
+}
+
+#[test]
 fn selected_slice_protects_each_owner_through_reassignment_and_joins() {
     for (initial, change) in [
         ("if i { a[0,1] } else { b[1,1] }", ""),
@@ -1033,6 +1100,30 @@ fn selected_slice_protects_each_owner_through_reassignment_and_joins() {
             assert_eq!(error.start, source.find(&format!("{owner}[0]=1")).unwrap());
             gilt::runtime::emit(&source.replace("emit(t[0]);", "")).unwrap();
         }
+    }
+}
+
+#[test]
+fn parent_reassignment_requires_the_last_reachable_child_use() {
+    let body = "bytes a[1]; bytes b[1]; a[0]=65; b[0]=66;
+        slice shared p=a[0,1] {
+            slice shared h=p[0,1] { emit(h[0]); p=b[0,1]; emit(p[0]); }
+        }";
+    let output = run(body);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout, b"AB");
+    for replacement in [
+        "p=b[0,1]; emit(h[0]);",
+        "if arg(1) { p=b[0,1]; } emit(h[0]);",
+        "while arg(1) { emit(h[0]); p=b[0,1]; }",
+        "slice shared child=h[0,1] { p=b[0,1]; emit(child[0]); }",
+    ] {
+        let source = format!("program {{ {} }}", body.replace("p=b[0,1];", replacement));
+        let error = gilt::runtime::emit(&source).unwrap_err();
+        assert_eq!(error.start, source.find("p=b").unwrap());
+        assert_eq!(&source[error.start..error.end], "p");
+        assert!(error.message.contains("reassign `p`"), "{error:?}");
+        assert!(error.message.contains("used again at byte"), "{error:?}");
     }
 }
 
@@ -1112,7 +1203,7 @@ fn verified_packet_split_keeps_checks_for_both_selected_inputs() {
     let c = fs::read_to_string(dir.join("out/program.c")).unwrap();
     assert!(c.contains("count>8-start"));
     assert!(c.contains("start<start_header+count_header"));
-    assert!(c.contains("checked(0ULL,count_tail)"));
+    assert!(c.contains("checked_index(0ULL, count_tail, \"tail\""));
     for (flag, split, expected) in [("1", "1", b"A"), ("0", "7", b"B")] {
         let output = Command::new(dir.join("out/program"))
             .args([flag, split])
@@ -1355,6 +1446,59 @@ fn loop_writes_through_selected_slices_invalidate_both_buffers() {
             "{error:?}"
         );
     }
+}
+
+#[test]
+fn reviewed_selection_protects_reaching_assignments() {
+    let reviewed = "program { bytes a[1]; bytes b[1]; a[0]=65; b[0]=66;
+        let first=0; first=1;
+        slice shared h=if first { a[0,1] } else { b[0,1] } { emit(h[0]); }
+    }";
+    for source in [
+        reviewed.to_owned(),
+        reviewed.replace("first=1;", "let x=0; x=1; first=x;"),
+        reviewed.replace("first=1;", "let x=0; x=1; if x { first=2; }"),
+        reviewed.replace("first=1;", "bytes x[1]; x[0]=1; first=x[0];"),
+    ] {
+        let changed = source.replace("=1;", "=0;");
+        let error = gilt::runtime::verify_against(&changed, &source).unwrap_err();
+        assert_eq!(error.code, "contract-changed");
+        assert_eq!(error.start, source.find("=1;").unwrap() + 1);
+        assert_eq!(&changed[error.start..error.end], "0");
+    }
+}
+
+#[test]
+fn reviewed_selection_protects_early_exit_and_range_assignments() {
+    let reviewed = "program { bytes a[2]; bytes b[2];
+        let stop=1; stop=0; if stop { return; }
+        let start=0; start=1; let count=0; count=1;
+        slice shared h=if arg(1) { a[start,1] } else { b[0,count] } { print(1); }
+    }";
+    for (before, after) in [
+        ("stop=0", "stop=1"),
+        ("start=1", "start=0"),
+        ("count=1", "count=2"),
+    ] {
+        let changed = reviewed.replace(before, after);
+        let error = gilt::runtime::verify_against(&changed, reviewed).unwrap_err();
+        assert_eq!(error.code, "contract-changed");
+        assert_eq!(
+            error.start,
+            reviewed.find(before).unwrap() + before.len() - 1
+        );
+    }
+}
+
+#[test]
+#[ignore = "requires Z3"]
+fn reviewed_selection_allows_unrelated_and_overwritten_assignments() {
+    let reviewed = "program { bytes a[1]; bytes b[1]; a[0]=65;
+        let first=0; first=2; first=1;
+        slice shared h=if first { a[0,1] } else { b[0,1] } { emit(h[0]); }
+    }";
+    let changed = reviewed.replace("=65", "=66").replace("=2", "=0");
+    gilt::runtime::verify_against(&changed, reviewed).unwrap();
 }
 
 #[test]

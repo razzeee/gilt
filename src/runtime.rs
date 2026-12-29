@@ -10,6 +10,7 @@ pub mod bounded;
 mod emitter;
 mod lists;
 mod proof;
+mod review;
 mod tasks;
 pub use emitter::{DIRECT_ABI, darwin_x86_64, direct, direct_runtime};
 
@@ -21,12 +22,26 @@ enum Expr {
     BufferIndex(String, Box<Expr>),
     ListField(String, Box<Expr>, usize, usize, lists::Field),
     BufferSize(String, &'static str),
-    Offset(Box<Expr>, String, std::ops::Range<usize>),
+    Refusal(usize),
+    Offset(Box<Expr>, String, Box<IndexSite>),
     Arg(Box<Expr>, std::ops::Range<usize>),
     Call(String, Box<Expr>, Option<String>),
     Binary(String, Box<Expr>, Box<Expr>, std::ops::Range<usize>),
     Length,
     Json(String),
+}
+
+struct IndexSite {
+    span: std::ops::Range<usize>,
+    value: String,
+    bound: IndexBound,
+}
+
+#[derive(Clone, Copy)]
+enum IndexBound {
+    Slice,
+    Buffer,
+    Bytes(usize),
 }
 
 impl Expr {
@@ -79,8 +94,36 @@ impl Expr {
                 write!(f, "*{stride}+{offset},{})", kind.width())
             }
             Self::BufferSize(n, field) => write!(f, "{field}_{n}"),
-            Self::Offset(i, name, _) => {
-                write!(f, "(start_{name}+checked({},count_{name}))", nested(i))
+            Self::Refusal(at) => write!(f, "((U)refusal_{at})"),
+            Self::Offset(_, name, site) => {
+                let (base, limit, root, borrow, inputs) = match site.bound {
+                    IndexBound::Slice => (
+                        format!("start_{name}+"),
+                        format!("count_{name}"),
+                        format!("root_{name}"),
+                        format!("borrow_{name}"),
+                        format!("&inputs_{name}"),
+                    ),
+                    IndexBound::Buffer => (
+                        String::new(),
+                        format!("len_{name}"),
+                        "NULL".into(),
+                        "0".into(),
+                        "NULL".into(),
+                    ),
+                    IndexBound::Bytes(n) => (
+                        String::new(),
+                        n.to_string(),
+                        "NULL".into(),
+                        "0".into(),
+                        "NULL".into(),
+                    ),
+                };
+                write!(
+                    f,
+                    "({base}checked_index({}, {limit}, \"{name}\", {}, {}, {root}, {borrow}, {inputs}))",
+                    site.value, site.span.start, site.span.end
+                )
             }
             Self::Arg(a, _) => {
                 write!(f, "arg({},range_recording)", nested(a))
@@ -231,12 +274,32 @@ impl PendingRanges {
 
 #[derive(Clone)]
 struct Origin {
+    selection: Option<(Selector, bool)>,
     owner: String,
     owner_at: usize,
     roots: BTreeSet<String>,
     bounds: Option<(u64, u64)>,
     borrow: usize,
     owner_access: Option<OwnerAccess>,
+}
+
+#[derive(Clone, PartialEq)]
+enum Selector {
+    Scalar(String),
+    Argument(u64),
+}
+
+impl Selector {
+    fn of(expr: &Expr) -> Option<Self> {
+        match expr {
+            Expr::Var(name) => Some(Self::Scalar(name.clone())),
+            Expr::Arg(index, _) => match **index {
+                Expr::Number(i) => Some(Self::Argument(i)),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
 }
 
 enum BorrowFlow {
@@ -356,6 +419,7 @@ impl BorrowFlow {
 enum Access {
     Read,
     Write,
+    Reassign,
     Move,
     Resize,
     Suspend(usize),
@@ -380,7 +444,10 @@ impl View {
         self.last_use = self.last_use.max(other.last_use);
         for origin in &other.origins {
             if let Some(existing) = self.origins.iter_mut().find(|o| {
-                o.borrow == origin.borrow && o.owner == origin.owner && o.bounds == origin.bounds
+                o.borrow == origin.borrow
+                    && o.owner == origin.owner
+                    && o.bounds == origin.bounds
+                    && o.selection == origin.selection
             }) {
                 changed |= existing.owner_access.is_none() && origin.owner_access.is_some();
                 existing.owner_access = existing.owner_access.or(origin.owner_access);
@@ -410,6 +477,7 @@ impl View {
         let (action, end) = match action {
             Access::Read => ("read from", owner_end),
             Access::Write => ("write to", owner_end),
+            Access::Reassign => ("reassign", owner_end),
             Access::Move => ("move", owner_end),
             Access::Resize => ("resize", owner_end),
             Access::Suspend(end) => ("suspend while borrowing", end),
@@ -468,6 +536,7 @@ struct Parser<'a> {
     deadlines: BTreeSet<String>,
     bytes: BTreeSet<String>,
     budget: bool,
+    refusal: Option<usize>,
     buffers: Vec<String>,
     records: BTreeMap<String, lists::Record>,
     string_keys: BTreeMap<String, usize>,
@@ -624,6 +693,7 @@ fn protected_tokens<'a>(source: &'a str, program: &Block) -> Parsed<Vec<Token<'a
     }
     let mut starts = BTreeSet::new();
     assignments(program, &mut starts);
+    review::protect_selection(program, &mut starts);
     let mut tokens = tokenize(source, false, true)?;
     for start in starts {
         let index = tokens.partition_point(|t| t.start < start);
@@ -689,7 +759,7 @@ fn reviewed_program(source: &str, reviewed: &str) -> Parsed<Block> {
         if a.text != b.text {
             return Err(Diagnostic::new(
                 "contract-changed",
-                "runtime baseline permits changes only to assignment values; restore the reviewed program structure and contracts",
+                "runtime baseline permits changes only to assignment values independent of inputs and slice selection; restore the reviewed program structure and contracts",
                 a.start,
                 a.start + a.text.len(),
             ));
@@ -732,8 +802,10 @@ fn parse_program(source: &str, emitter: bool) -> Parsed<Block> {
 }
 
 fn parser(tokens: Vec<Token<'_>>, emitter: bool) -> Parser<'_> {
-    let record_inputs =
-        tokens.iter().any(|t| t.text == "slice") && tokens.iter().any(|t| t.text == "arg");
+    let record_inputs = tokens
+        .iter()
+        .any(|t| matches!(t.text, "slice" | "buffer" | "bytes"))
+        && tokens.iter().any(|t| t.text == "arg");
     Parser {
         services: Services::default(),
         stdin_format: None,
@@ -752,6 +824,7 @@ fn parser(tokens: Vec<Token<'_>>, emitter: bool) -> Parser<'_> {
         deadlines: BTreeSet::new(),
         bytes: BTreeSet::new(),
         budget: false,
+        refusal: None,
         buffers: Vec::new(),
         records: BTreeMap::new(),
         string_keys: BTreeMap::new(),
@@ -903,6 +976,8 @@ pub(crate) fn reserved_variable(name: &str) -> bool {
 }
 
 enum Binding<'a> {
+    Condition(Selector),
+    Growth,
     Buffer(&'a str),
     Snapshot(&'a str, &'a str),
 }
@@ -1040,6 +1115,13 @@ impl Parser<'_> {
             code += &format!("free(v_{name}); remaining+=cap_{name};\n");
         }
         self.vars = outer;
+        for origin in self.views.values_mut().flat_map(|v| &mut v.origins) {
+            if let Some((Selector::Scalar(name), _)) = &origin.selection
+                && !self.vars.contains_key(name)
+            {
+                origin.selection = None;
+            }
+        }
         self.scalar_inputs
             .retain(|name| self.vars.contains_key(name));
         self.transfers
@@ -1066,7 +1148,7 @@ impl Parser<'_> {
             }
         }
     }
-    fn loop_body(&mut self, at: usize) -> Parsed<Block> {
+    fn loop_body(&mut self, at: usize, selector: Option<Selector>) -> Parsed<Block> {
         self.enter_loop(at);
         let header = self.borrow_flow.len();
         if let Some(previous) = self.loop_bodies.remove(&at) {
@@ -1077,6 +1159,9 @@ impl Parser<'_> {
         let moved = self.moved.clone();
         let live_payloads = self.tasks.live_payloads.clone();
         let reachable = self.reachable;
+        if let Some(selector) = selector {
+            self.narrow(&selector, true);
+        }
         let body = self.block()?;
         let iteration = self.borrow_flow.split_off(flow_start);
         self.borrow_flow.truncate(header);
@@ -1105,7 +1190,14 @@ impl Parser<'_> {
                 continue;
             }
             let reassigned = view.origins.iter().any(|o| o.borrow >= at);
-            if reassigned || view.pending_ranges.latest >= at {
+            let invalidated = view.origins.iter().any(|o| {
+                o.selection.is_none()
+                    && entry[name]
+                        .origins
+                        .iter()
+                        .any(|old| old.owner_at == o.owner_at && old.selection.is_some())
+            });
+            if reassigned || invalidated || view.pending_ranges.latest >= at {
                 let back_edge = self.loop_origins.entry(at).or_default();
                 if let Some(previous) = back_edge.get_mut(name) {
                     self.recheck |= previous.join(view);
@@ -1122,6 +1214,19 @@ impl Parser<'_> {
         self.reachable = reachable;
         Ok(body)
     }
+    fn narrow(&mut self, selector: &Selector, arm: bool) {
+        for view in self.views.values_mut() {
+            let possible = |o: &Origin| {
+                o.selection
+                    .as_ref()
+                    .is_none_or(|(s, yes)| s != selector || *yes == arm)
+            };
+            if view.origins.iter().any(possible) {
+                view.origins.retain(possible);
+            }
+        }
+    }
+
     fn branches(
         &mut self,
         at: usize,
@@ -1140,6 +1245,9 @@ impl Parser<'_> {
             self.snapshots.insert(name.into(), element.into());
         }
         let flow_start = self.borrow_flow.len();
+        if let Some(Binding::Condition(selector)) = &binding {
+            self.narrow(selector, true);
+        }
         let yes = self.block()?;
         let then_flow = self.borrow_flow.split_off(flow_start);
         if let Some(Binding::Buffer(name)) = binding {
@@ -1154,8 +1262,17 @@ impl Parser<'_> {
         let then_views = std::mem::replace(&mut self.views, entry);
         let then_moved = std::mem::replace(&mut self.moved, moved);
         let then_live = std::mem::replace(&mut self.tasks.live_payloads, live_payloads);
+        if let Some(Binding::Condition(selector)) = &binding {
+            self.narrow(selector, false);
+        }
         let no = if self.eat("else") {
-            Some(self.block()?)
+            let outer = self.refusal;
+            if matches!(binding, Some(Binding::Buffer(_) | Binding::Growth)) {
+                self.refusal = Some(at);
+            }
+            let block = self.block()?;
+            self.refusal = outer;
+            Some(block)
         } else {
             None
         };
@@ -1274,7 +1391,7 @@ v_{source}=NULL; len_{source}=cap_{source}=0;"
                 Step::Buffer,
             ));
         }
-        let (yes, no) = self.branches(at, None)?;
+        let (yes, no) = self.branches(at, Some(Binding::Growth))?;
         let no = no.ok_or_else(|| self.error("expected `else` for buffer growth failure"))?;
         let (prepare, extra, append) = if op == lists::Operation::Append {
             (
@@ -1287,7 +1404,8 @@ v_{source}=NULL; len_{source}=cap_{source}=0;"
         };
         let code = format!(
             "{{{prepare}
-if(reserve_bytes(&v_{name},len_{name},&cap_{name},{extra},&remaining)) {{
+StorageResult refusal_{at}=reserve_bytes(&v_{name},len_{name},&cap_{name},{extra},&remaining);
+if(refusal_{at}==STORAGE_OK) {{
     {append}
     {}
 }} else {} }}",
@@ -1479,7 +1597,7 @@ if(reserve_bytes(&v_{name},len_{name},&cap_{name},{extra},&remaining)) {{
                 } else {
                     None
                 };
-                let body = self.loop_body(at)?;
+                let body = self.loop_body(at, Selector::of(&cond))?;
                 let code = if self.tasks.timed {
                     format!("while ({cond}) {{ check_deadline(); {} }}", body.code)
                 } else {
@@ -1487,7 +1605,7 @@ if(reserve_bytes(&v_{name},len_{name},&cap_{name},{extra},&remaining)) {{
                 };
                 return Ok((code, Step::Loop(cond, invariants, decreases, body)));
             }
-            let (yes, no) = self.branches(at, None)?;
+            let (yes, no) = self.branches(at, Selector::of(&cond).map(Binding::Condition))?;
             let mut s = format!("if ({cond}) {}", yes.code);
             if let Some(no) = &no {
                 s += &format!(" else {}", no.code);
@@ -1563,7 +1681,7 @@ if(reserve_bytes(&v_{name},len_{name},&cap_{name},{extra},&remaining)) {{
                 return Err(self.error("json needs a document and cannot nest"));
             }
             self.json = true;
-            let body = self.loop_body(at)?;
+            let body = self.loop_body(at, None)?;
             self.json = false;
             return Ok((
                 format!(
@@ -1592,7 +1710,7 @@ if(reserve_bytes(&v_{name},len_{name},&cap_{name},{extra},&remaining)) {{
             self.expect(")")?;
             self.walking = true;
             self.uses_files = true;
-            let body = self.loop_body(self.tokens[self.i].start)?;
+            let body = self.loop_body(self.tokens[self.i].start, None)?;
             self.walking = false;
             self.captured = None;
             if let Some(workers) = workers {
@@ -1661,7 +1779,7 @@ Walk tree=walk({i}ULL);
             self.expect(")")?;
             self.lines = true;
             self.uses_files = true;
-            let body = self.loop_body(at)?;
+            let body = self.loop_body(at, None)?;
             self.lines = false;
             return Ok((
                 format!(
@@ -1688,17 +1806,13 @@ Walk tree=walk({i}ULL);
             {
                 return Err(self.error("parallel files cannot reassign outer slices"));
             }
-            if self
-                .views
-                .values()
-                .any(|v| v.origins.iter().any(|o| o.owner == op))
-            {
-                return Err(self.error("cannot reassign a slice with a derived slice in scope"));
-            }
             let shared = view.shared;
             self.i += 2;
             let (code, origins, _) = self.slice_value(&op, shared, at)?;
             self.expect(";")?;
+            if self.reachable {
+                self.record_access(&op, at, Access::Reassign);
+            }
             let view = self.views.get_mut(&op).unwrap();
             view.origins = origins;
             view.pending_ranges = PendingRanges::default();
@@ -1775,8 +1889,11 @@ Walk tree=walk({i}ULL);
                 let code = format!(
                     "{{U len_{name}={len}; U cap_{name}={cap};
 uint8_t *v_{name}=NULL;
-if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
-   (!cap_{name} || (v_{name}=calloc(cap_{name},1)))) {{
+StorageResult refusal_{at}=STORAGE_OK;
+if(len_{name}>cap_{name} || cap_{name}>SIZE_MAX) refusal_{at}=STORAGE_RANGE;
+else if(cap_{name}>remaining) refusal_{at}=STORAGE_BUDGET;
+else if(cap_{name} && !(v_{name}=calloc(cap_{name},1))) refusal_{at}=STORAGE_ALLOCATOR;
+if(refusal_{at}==STORAGE_OK) {{
     remaining-=cap_{name};
     {init}
     {}
@@ -1987,11 +2104,30 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
             let condition = self.expr(1)?;
             let guard = Recorded(&condition, Some(&self.scalar_inputs)).to_string();
             self.expect("{")?;
-            let (yes, a, mut slice, first) = self.slice_range(name, shared, at, &mut pending)?;
+            let selector = Selector::of(&condition);
+            let entry = selector.as_ref().map(|s| {
+                let entry = self.views.clone();
+                self.narrow(s, true);
+                entry
+            });
+            let (yes, mut a, mut slice, first) =
+                self.slice_range(name, shared, at, &mut pending)?;
             self.expect("}")?;
             self.expect("else")?;
             self.expect("{")?;
-            let (no, b, alternative, second) = self.slice_range(name, shared, at, &mut pending)?;
+            let then_views = entry.map(|entry| std::mem::replace(&mut self.views, entry));
+            if let Some(s) = &selector {
+                self.narrow(s, false);
+            }
+            let (no, mut b, alternative, second) =
+                self.slice_range(name, shared, at, &mut pending)?;
+            if let (Some(s), Some(then_views)) = (selector, then_views) {
+                a.selection = Some((s.clone(), true));
+                b.selection = Some((s, false));
+                for (key, view) in &mut self.views {
+                    view.join(&then_views[key]);
+                }
+            }
             self.expect("}")?;
             self.branch = outer_branch;
             slice.choice = Some((condition, Box::new(alternative)));
@@ -2169,7 +2305,7 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
                 capacity.to_string()
             };
             code += &format!(
-                "if(!count || start>={limit} || count>{limit}-start) report_failure(&inputs_{name},NULL,\"slice outside buffer at byte {owner_at}: `{name}` of `{owner}` (buffer `%s`){branch} start=%llu count=%llu\",{root},(unsigned long long)start,(unsigned long long)count);"
+                "if(!count || start>={limit} || count>{limit}-start) report_failure(\"slice outside buffer\",&inputs_{name},NULL,\"slice outside buffer at byte {owner_at}: `{name}` of `{owner}` (buffer `%s`){branch} start=%llu count=%llu\",{root},(unsigned long long)start,(unsigned long long)count);"
             );
         }
         if let Some(p) = &parent {
@@ -2256,7 +2392,7 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
                 code += &format!(
                     "if(inputs_{view}.parent=={inputs} && derived_from(&inputs_{reader},&inputs_{view}) &&
                         (uintptr_t)v_{owner}==base_{view} && start<start_{view}+count_{view} && start_{view}<start+count) {{
-                        report_failure(&inputs_{name},&inputs_{reader},\"{message} buffer_start=%llu count=%llu\",(unsigned long long)borrow_{view},{root},(unsigned long long)start,(unsigned long long)count);
+                        report_failure(\"overlapping slices\",&inputs_{name},&inputs_{reader},\"{message} buffer_start=%llu count=%llu\",(unsigned long long)borrow_{view},{root},(unsigned long long)start,(unsigned long long)count);
                     }}"
                 );
             }
@@ -2288,6 +2424,7 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
         Ok((
             code,
             Origin {
+                selection: None,
                 owner: owner.clone(),
                 owner_at,
                 roots,
@@ -2360,7 +2497,19 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
         if !matches!(action, Access::Read) {
             self.check_task_write(name, at)?;
         }
+        self.record_access(name, at, action);
+        Ok(())
+    }
+
+    fn record_access(&mut self, name: &str, at: usize, action: Access) {
         for view in self.views.values_mut() {
+            if matches!(action, Access::Write) {
+                for origin in &mut view.origins {
+                    if matches!(&origin.selection, Some((Selector::Scalar(s), _)) if s == name) {
+                        origin.selection = None;
+                    }
+                }
+            }
             if matches!(action, Access::Read) && view.shared {
                 continue;
             }
@@ -2372,7 +2521,6 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
                 });
             }
         }
-        Ok(())
     }
     fn variable(&mut self) -> Parsed<Expr> {
         let start = self.tokens[self.i].start;
@@ -2411,6 +2559,14 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
             index
         };
         let span = start..self.tokens[self.i - 1].start + 1;
+        let checked = |index: Expr, bound, inputs: &BTreeSet<String>| {
+            let value = Recorded(&index, Some(inputs)).to_string();
+            Box::new(Expr::Offset(
+                Box::new(index),
+                name.clone(),
+                Box::new(IndexSite { span, value, bound }),
+            ))
+        };
         if let Some(element) = self
             .snapshots
             .get(&name)
@@ -2427,7 +2583,7 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
             let index = if buffer || snapshot {
                 index
             } else {
-                Expr::Offset(Box::new(index), name.clone(), span)
+                *checked(index, IndexBound::Slice, &self.scalar_inputs)
             };
             return Ok(Expr::ListField(
                 name,
@@ -2438,10 +2594,11 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
             ));
         }
         if buffer {
-            return Ok(Expr::BufferIndex(name, Box::new(index)));
+            let index = checked(index, IndexBound::Buffer, &self.scalar_inputs);
+            return Ok(Expr::BufferIndex(name, index));
         }
         if let Some(view) = self.views.get(&name) {
-            let offset = Box::new(Expr::Offset(Box::new(index), name.clone(), span));
+            let offset = checked(index, IndexBound::Slice, &self.scalar_inputs);
             let mut roots = view.roots();
             if let Some(root) = roots.next()
                 && roots.next().is_none()
@@ -2451,7 +2608,12 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
             }
             return Ok(Expr::BufferIndex(name, offset));
         }
-        Ok(Expr::Index(name, Box::new(index), len))
+        let index = if self.bytes.contains(&name) {
+            checked(index, IndexBound::Bytes(len), &self.scalar_inputs)
+        } else {
+            Box::new(index)
+        };
+        Ok(Expr::Index(name, index, len))
     }
     fn deadline_name(&mut self) -> Parsed<String> {
         if !self.deadlines.contains(self.peek()) {
@@ -2720,6 +2882,14 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
             return Ok(Expr::Number(self.number()?));
         }
         let op = self.peek().to_owned();
+        if op == "refusal" && self.tokens[self.i + 1].text == "(" {
+            let at = self
+                .refusal
+                .ok_or_else(|| self.error("refusal() requires a buffer failure block"))?;
+            self.i += 2;
+            self.expect(")")?;
+            return Ok(Expr::Refusal(at));
+        }
         if matches!(op.as_str(), "len" | "capacity") && self.tokens[self.i + 1].text == "(" {
             self.i += 2;
             let name = self.peek().to_owned();
