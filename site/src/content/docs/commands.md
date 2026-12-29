@@ -121,6 +121,21 @@ doubles the domain and exceeds the limit. The production compiler accepts
 `uint16` and formats it as `u16` unless a record or enum has that name.
 Compiled targets reject `u16` and `u32`.
 
+To return a byte when the length fits, try this version with both
+`gilt exhaustive packet.gilt` and `gilt prove packet.gilt`:
+
+```gilt
+fn packet(length: u16) -> Option<u8>
+    ensures match result { None => (length > 255), Some(byte) => (byte == length) };
+{
+    if (length <= 255) { Some(convert<u8>(length)) } else { None }
+}
+```
+
+Both checks cover all 65,536 inputs. Replace the body with
+`{ Some(convert<u8>(length)) }` and run the checks again. Each reports
+`conversion-range` at the conversion for a length above 255.
+
 Replace the function with this one and run `gilt prove packet.gilt`:
 
 ```gilt
