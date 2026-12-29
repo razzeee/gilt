@@ -215,6 +215,51 @@ struct Origin {
     owner_access: Option<OwnerAccess>,
 }
 
+enum BorrowFlow {
+    Bind(usize),
+    Branch(Vec<Self>, Vec<Self>),
+    LoopCarry(String),
+}
+
+impl BorrowFlow {
+    fn always_overlaps<'a>(
+        steps: &[Self],
+        sites: &BTreeMap<usize, (&'a str, bool)>,
+        live: &mut BTreeSet<&'a str>,
+    ) -> bool {
+        for step in steps.iter().rev() {
+            if live.is_empty() {
+                break;
+            }
+            match step {
+                Self::Bind(at) => {
+                    if let Some(&(view, overlaps)) = sites.get(at)
+                        && live.remove(view)
+                        && overlaps
+                    {
+                        return true;
+                    }
+                }
+                Self::LoopCarry(view) => {
+                    live.remove(view.as_str());
+                }
+                Self::Branch(yes, no) => {
+                    let mut other = live.clone();
+                    let first = Self::always_overlaps(yes, sites, &mut other);
+                    let second = Self::always_overlaps(no, sites, live);
+                    match (first, second) {
+                        (true, true) => return true,
+                        (false, true) => *live = other,
+                        (false, false) => live.retain(|v| other.contains(v)),
+                        (true, false) => {}
+                    }
+                }
+            }
+        }
+        false
+    }
+}
+
 #[derive(Clone, Copy)]
 enum Access {
     Read,
@@ -332,6 +377,7 @@ struct Parser<'a> {
     snapshots: BTreeMap<String, String>,
     moved: BTreeMap<String, usize>,
     views: BTreeMap<String, View>,
+    borrow_flow: Vec<BorrowFlow>,
     range_inputs: BTreeMap<String, usize>,
     scalar_inputs: BTreeMap<String, usize>,
     argument_sites: usize,
@@ -609,6 +655,7 @@ fn parser(tokens: Vec<Token<'_>>, emitter: bool) -> Parser<'_> {
         snapshots: BTreeMap::new(),
         moved: BTreeMap::new(),
         views: BTreeMap::new(),
+        borrow_flow: Vec::new(),
         range_inputs: BTreeMap::new(),
         scalar_inputs: BTreeMap::new(),
         argument_sites,
@@ -880,15 +927,20 @@ impl Parser<'_> {
         if let Some(back_edge) = self.loop_origins.get(&at) {
             for (name, view) in back_edge {
                 self.views.get_mut(name).unwrap().join(view);
+                if view.origins.iter().any(|o| o.borrow >= at) {
+                    self.borrow_flow.push(BorrowFlow::LoopCarry(name.clone()));
+                }
             }
         }
     }
     fn loop_body(&mut self, at: usize) -> Parsed<Block> {
         self.enter_loop(at);
+        let flow_start = self.borrow_flow.len();
         let entry = self.views.clone();
         let moved = self.moved.clone();
         let reachable = self.reachable;
         let body = self.block()?;
+        self.borrow_flow.truncate(flow_start);
         if self.reachable
             && let Some((name, site)) = self.moved.iter().find(|(n, _)| !moved.contains_key(*n))
         {
@@ -941,7 +993,9 @@ impl Parser<'_> {
             self.vars.insert(name.into(), 1);
             self.snapshots.insert(name.into(), element.into());
         }
+        let flow_start = self.borrow_flow.len();
         let yes = self.block()?;
+        let mut then_flow = self.borrow_flow.split_off(flow_start);
         if let Some(Binding::Buffer(name)) = binding {
             self.buffers.pop();
             self.moved.remove(name);
@@ -960,6 +1014,26 @@ impl Parser<'_> {
         };
         if !self.reachable {
             self.moved.clear();
+            self.borrow_flow.truncate(flow_start);
+            self.borrow_flow.extend(then_flow);
+        } else if then_reachable && (self.borrow_flow.len() != flow_start || !then_flow.is_empty())
+        {
+            let mut else_flow = self.borrow_flow.split_off(flow_start);
+            for (name, view) in &self.views {
+                let other = &then_views[name];
+                for (arm, opposite, flow) in
+                    [(view, other, &mut else_flow), (other, view, &mut then_flow)]
+                {
+                    if let [origin] = arm.origins.as_slice()
+                        && origin.borrow < at
+                        && opposite.origins.iter().any(|o| o.borrow >= at)
+                    {
+                        flow.push(BorrowFlow::Bind(origin.borrow));
+                    }
+                }
+            }
+            self.borrow_flow
+                .push(BorrowFlow::Branch(then_flow, else_flow));
         }
         if then_reachable {
             self.moved.extend(then_moved);
@@ -1809,6 +1883,7 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
                 )));
             }
         }
+        self.borrow_flow.push(BorrowFlow::Bind(at));
         Ok((code, origins, slice))
     }
 
@@ -1935,6 +2010,9 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
         }
         let mut disjoint = Vec::new();
         let mut conflict = None;
+        let mut live = BTreeSet::new();
+        let mut sites = BTreeMap::new();
+        let mut witness = None;
         let overlaps = |origin: &Origin| {
             origin.owner == owner
                 && matches!((bounds, origin.bounds), (Some((a, b)), Some((c, d))) if a < d && c < b)
@@ -1964,6 +2042,16 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
             let definite = uses
                 .iter()
                 .find(|usage| self.every_derivation_matches(&usage.reader, |v, _, _| v == view));
+            if definite.is_some() && overlap.is_some() {
+                live.insert(view.as_str());
+                for origin in &active.origins {
+                    let hit = overlaps(origin);
+                    sites
+                        .entry(origin.borrow)
+                        .and_modify(|(_, all)| *all &= hit)
+                        .or_insert((view.as_str(), hit));
+                }
+            }
             for usage in definite.map_or(uses.as_slice(), std::slice::from_ref) {
                 let later = usage.at;
                 let mut context = branch.clone();
@@ -1973,11 +2061,11 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
                 if let Some(site) = usage.branch.filter(|site| Some(*site) != self.branch) {
                     context += &format!(" (branch at byte {site})");
                 }
-                if let Some(origin) = overlap
-                    && self.every_derivation_matches(&usage.reader, |v, ancestor, o| {
-                        v != name && !(shared && ancestor.shared) && overlaps(o)
-                    })
-                {
+                if let Some(origin) = overlap {
+                    let unavoidable = self
+                        .every_derivation_matches(&usage.reader, |v, ancestor, o| {
+                            v != name && !(shared && ancestor.shared) && overlaps(o)
+                        });
                     let borrow = origin.borrow;
                     let mut details = context.clone();
                     for root in &origin.roots {
@@ -1985,14 +2073,19 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
                             details += &format!(" (buffer `{root}`)");
                         }
                     }
-                    conflict = Some(Diagnostic::new(
+                    let diagnostic = Diagnostic::new(
                         "runtime",
                         format!(
                             "slice `{name}` of `{owner}` overlaps active slice `{view}` borrowed at byte {borrow} and used again at byte {later}{details}"
                         ),
                         owner_at,
                         range_end,
-                    ));
+                    );
+                    if unavoidable {
+                        conflict = Some(diagnostic);
+                    } else if definite.is_some() {
+                        witness = Some(diagnostic);
+                    }
                 }
                 let message = format!(
                     "overlapping slices at byte {owner_at}: `{name}` of `{owner}` conflicts with `{view}` borrowed at byte %llu and used again at byte {later} (buffer `%s`){context}"
@@ -2006,6 +2099,12 @@ if(len_{name}<=cap_{name} && cap_{name}<=remaining && cap_{name}<=SIZE_MAX &&
                 );
             }
             disjoint.push(view.clone());
+        }
+        if conflict.is_none()
+            && live.len() > 1
+            && BorrowFlow::always_overlaps(&self.borrow_flow, &sites, &mut live)
+        {
+            conflict = witness;
         }
         code += &format!(
             "v_{name}=v_{owner}; base_{name}=(uintptr_t)v_{owner}; start_{name}=start; count_{name}=count; borrow_{name}={owner_at}; root_{name}={root};}}"
