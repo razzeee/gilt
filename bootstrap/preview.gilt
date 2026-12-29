@@ -198,12 +198,9 @@ program {
         functions = functions+1;
         first[functions] = edges;
     }
-    if (arg_is(1,"spans") || arg_is(1,"again")) && ok {
-        if found == 0 { problem = 4; }
-        else {
-            write("splice edited 15 20 "); write(start); emit(32); write(end); emit(32); print(bodies[attempt]);
-        }
-    }
+    if arg_is(1,"spans") && ok { print("store advance 11"); }
+    let original = preview;
+    lines(27) { original = 0; }
     if arg_is(1,"edited") { print("digests candidate 21 20"); }
     if arg_is(1,"candidate") && ok { print("store advance 11"); }
     let headers[];
@@ -277,9 +274,11 @@ program {
                 }
                 n = n+1;
             }
-        } else { if blocked {
+        } else { if blocked && (editing && original) == 0 {
             print("store recorded 9"); print("-0 0 dependency failed");
-        } else { if editing { print("assign loaded 0 20"); } else {
+        } else { if editing {
+            if original { print("assign loaded 0 15"); } else { print("assign loaded 0 20"); }
+        } else {
             write("loadPath loaded "); write(manifest); print(" 0");
             let i = paths[current];
             while i < paths[current+1] { emit(files[i]); i = i+1; }
@@ -298,7 +297,7 @@ program {
             while i < imports[current+1] {
                 let dep = deps[i];
                 let j = at[dep];
-                while j < at[dep+1] { emit(headers[j]); j = j+1; }
+                while failed[dep] == 0 && j < at[dep+1] { emit(headers[j]); j = j+1; }
                 emit(10);
                 i = i+1;
             }
@@ -308,7 +307,11 @@ program {
     if arg_is(1,"local") { print("extend combined 26 4"); }
     if arg_is(1,"combined") { print("run scanned 1 0 scan $26 0 0"); }
     if arg_is(1,"scanned") && ok { print("run tokens 2 0 project tokens $26 $1"); }
-    if arg_is(1,"tokens") && ok { write("run checked 3 0 pure $2 $1 check 0 "); print(budget); }
+    let compare = 0;
+    if arg_is(1,"tokens") && ok {
+        if editing && original { compare = 1; }
+        else { write("run checked 3 0 pure $2 $1 check 0 "); print(budget); }
+    }
     let signatures = arg_is(1,"checked") && ok && editing == 0;
     if arg_is(1,"checked") {
         if ok {
@@ -332,20 +335,30 @@ program {
                 valid = a == start && b == arg(10);
             }
         }
-        if valid {
-            let limit = 0;
-            lines(6) { limit = limit+length+1; }
-            write("run contracts 3 0 pure $2 $1 contracts "); write(limit); emit(32); print(budget);
-        } else {
+        if valid { compare = 1; } else {
             print("store recorded 9");
             write("s"); write(start); emit(32); write(arg(10)); print(" supply one body expression");
         }
+    }
+    if compare {
+        let limit = 0;
+        lines(6) { limit = limit+length+1; }
+        write("run contracts 3 0 pure $2 $1 ");
+        if original { write("declarations "); } else { write("contracts "); }
+        write(limit); emit(32); print(budget);
     }
     if arg_is(1,"contracts") && ok { print("run contractData 4 0 baseline $3 decode contracts"); }
     if arg_is(1,"contractData") && ok { print("run normalized 3 0 baseline $4 contracts"); }
     if arg_is(1,"normalized") && ok { print("compare compared 3 27"); }
     if arg_is(1,"compared") {
-        if ok { signatures = 1; } else { problem = 5; }
+        if ok == 0 { problem = 5; }
+        else { if original == 0 { signatures = 1; } }
+    }
+    if ((arg_is(1,"compared") && original) || arg_is(1,"again")) && ok {
+        if found == 0 { problem = 4; }
+        else {
+            write("splice edited 15 20 "); write(start); emit(32); write(end); emit(32); print(bodies[attempt]);
+        }
     }
     if signatures { print("run signature 3 0 project signatures $0 $1 $2"); }
     if arg_is(1,"signature") && ok {

@@ -1620,12 +1620,13 @@ process.on('beforeExit', () => {
         manifest = self.work / "modules.json"
         manifest.write_text(json.dumps([
             {"file": "dep.proof"}, {"file": "input.gilt", "imports": [0]},
-            {"file": "caller.gilt", "imports": [1]}, {"file": "other.gilt"}]))
+            {"file": "caller.gilt", "imports": [1]}, {"file": "other.gilt"},
+            {"file": "outer.gilt", "imports": [2]}]))
         dep = self.work / "dep.proof"
-        dep.write_text("fn step(x:u8)->u8 { x }")
-        original = "fn value(x:u8)->u8 { x }\n"
+        original = "fn value(x:u8)->u8 { step(x) }\n"
         self.source.write_text(original)
         (self.work / "caller.gilt").write_text("fn caller()->u8 { value(1) }")
+        (self.work / "outer.gilt").write_text("fn outer()->u8 { caller() }")
         (self.work / "other.gilt").write_text("fn other()->bool { true }")
         baseline = self.work / "trusted.json"
         baseline.write_text(json.dumps({
@@ -1633,26 +1634,29 @@ process.on('beforeExit', () => {
             "functions": {"value": {"parameters": [["x", "u8"]], "returns": "u8",
                                     "requires": [], "ensures": []}}}))
         driver = self.tool.with_name("gilt-driver")
-        args = (driver, "preview", self.source, "--function", "value", "--baseline",
-                baseline, "--expect", hashlib.sha256(original.encode()).hexdigest(),
-                "--workspace", manifest, "--json")
-        for bodies, failures in [
-                (["step(x)"], [False]), (["missing(x)", "step(x)"], [True, False]),
-                (["step(x)"], [True])]:
-            if failures == [True]:
-                dep.write_text("fn step(x:u8)->bool { true }")
+
+        def preview(*options):
+            return run(driver, "preview", self.source, "--function", "value", "--baseline",
+                       baseline, "--expect", hashlib.sha256(self.source.read_bytes()).hexdigest(),
+                       "--workspace", manifest, "--json", *options)
+
+        for dependency, bodies, failures in [
+                ("fn step(x:u8)->u8 { x }", ["x"], [False]),
+                ("fn step(x:u8)->u8 { x }", ["missing(x)", "step(x)"], [True, False]),
+                ("fn step(x:u8)->bool { true }", ["step(x)", "x"], [True, False])]:
+            dep.write_text(dependency)
             before = {p: p.read_bytes() for p in self.work.iterdir()}
-            result = run(*args, *itertools.chain.from_iterable(("--body", b) for b in bodies))
+            result = preview(*itertools.chain.from_iterable(("--body", b) for b in bodies))
             self.assertEqual((result.returncode, result.stderr), (int(any(failures)), ""), result)
             self.assertEqual(before, {p: p.read_bytes() for p in self.work.iterdir()})
             report = json.loads(result.stdout)
-            self.assertEqual(report["affected_modules"], ["input.gilt", "caller.gilt"])
+            self.assertEqual(report["affected_modules"], ["input.gilt", "caller.gilt", "outer.gilt"])
             self.assertEqual(report["affected"], ["value"])
             self.assertEqual(report["proof_attempts"], 0)
             for attempt, body, failed in zip(report["attempts"], bodies, failures, strict=True):
                 with tempfile.TemporaryDirectory() as tmp:
                     clean = shutil.copytree(self.work, Path(tmp) / "clean")
-                    text = original.replace("{ x }", "{ " + body + " }")
+                    text = original.replace("step(x)", body)
                     (clean / self.source.name).write_text(text)
                     for tool in (self.reference(), driver):
                         checked = run(tool, "workspace", clean / manifest.name, input="")
@@ -1665,10 +1669,21 @@ process.on('beforeExit', () => {
                                          "name" if body == "missing(x)" else "type")
                         self.assertEqual(attempt["diagnostics"][0]["start"], text.index(body))
                         self.assertEqual(attempt["diagnostics"][0]["message"], attempt["workspace"]["errors"]["1"])
-        baseline.write_text(baseline.read_text().replace('"returns": "u8"', '"returns": "bool"'))
-        changed = run(*args, "--body", "x")
-        self.assertEqual(changed.returncode, 1, changed)
-        self.assertEqual(json.loads(changed.stdout)["diagnostics"][0]["code"], "contract-changed")
+        dep.write_text("fn step(x:u8)->u8 { x }")
+        before = {p: p.read_bytes() for p in self.work.iterdir()}
+        refused = preview("--body", "x", "--prove")
+        self.assertEqual(refused.returncode, 2, refused)
+        self.assertIn("invalid arguments", refused.stderr)
+        self.assertEqual(before, {p: p.read_bytes() for p in self.work.iterdir()})
+        self.source.write_text("fn value(x:u8)->bool { step(x) == 0 }\n")
+        before = {p: p.read_bytes() for p in self.work.iterdir()}
+        for body in ("missing(x)", "true"):
+            changed = preview("--body", body)
+            self.assertEqual(changed.returncode, 1, changed)
+            report = json.loads(changed.stdout)
+            self.assertNotIn("attempts", report)
+            self.assertEqual(report["diagnostics"][0]["code"], "contract-changed")
+            self.assertEqual(before, {p: p.read_bytes() for p in self.work.iterdir()})
 
     def test_static_preview_scope(self):
         source = self.source.with_suffix(".proof")
@@ -1696,6 +1711,23 @@ process.on('beforeExit', () => {
             self.assertEqual(source.read_text(), original)
             reports.append((report, json.loads(stale.stdout)))
         self.assertEqual(*reports)
+
+    def test_preview_checks_original_contract_before_invalid_edit(self):
+        self.source.write_text("fn value(x:u8)->u8 ensures result == 0; { x }")
+        self.trusted.write_text(json.dumps({
+            "schema_version": 1, "semantics": "proof-pure-unsigned-v2",
+            "functions": {"value": {"parameters": [["x", "u8"]], "returns": "u8",
+                                    "requires": [], "ensures": []}}}))
+        before = {p: p.read_bytes() for p in self.work.iterdir()}
+        for tool in (self.reference(), self.tool.with_name("gilt-driver")):
+            result = run(tool, "preview", self.source, "--function", "value", "--baseline",
+                         self.trusted, "--expect", hashlib.sha256(before[self.source]).hexdigest(),
+                         "--body", "missing(x)", "--json")
+            self.assertEqual(result.returncode, 1, result)
+            report = json.loads(result.stdout)
+            self.assertNotIn("attempts", report)
+            self.assertEqual(report["diagnostics"][0]["code"], "contract-changed")
+            self.assertEqual(before, {p: p.read_bytes() for p in self.work.iterdir()})
 
     def test_workspace_direct_imports(self):
         nested = self.project_fixture()

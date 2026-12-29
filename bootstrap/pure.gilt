@@ -12,7 +12,8 @@ program {
     let baseline = arg_is(3,"baseline");
     let bodies = arg_is(3,"bodies");
     let review = arg_is(3,"review");
-    let contracts = arg_is(3,"contracts");
+    let declarations = arg_is(3,"declarations");
+    let contracts = declarations || arg_is(3,"contracts");
     let format = arg_is(3,"fmt");
     let exhaustive = arg_is(3,"exhaustive") || arg_is(3,"tests");
     let samples = arg_is(3,"samples") || exhaustive;
@@ -1075,6 +1076,7 @@ program {
                     if js || (native && labels && condition) { write("if(!("); }
                 }
                 let nodes = 1;
+                if declarations && body { nodes = 0; }
                 let self_call = 0;
                 left[0] = lo;
                 right[0] = hi;
@@ -1330,7 +1332,7 @@ program {
                     n = n+1;
                 }
                 parent[0] = nodes;
-                if tail && body { assert(self_call > 0); }
+                if tail && body && declarations == 0 { assert(self_call > 0); }
                 while n > 0 {
                     n = n-1;
                     if diagnose {
