@@ -12,7 +12,7 @@
 
 Set the status to `ready-for-agent` once all external blockers are done. The tracker checks local blockers separately.
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Delay host acknowledgement after cancellation. Block publication immediately and retain referenced storage until release exactly once.
-- [ ] Enforce the outstanding-call limit and observe one committed effect even when cancellation races completion.
+- [x] Delay host acknowledgement after cancellation. Block publication immediately and retain referenced storage until release exactly once.
+- [x] Enforce the outstanding-call limit and observe one committed effect even when cancellation races completion.
