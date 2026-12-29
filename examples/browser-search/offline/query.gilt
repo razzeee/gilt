@@ -1,0 +1,5 @@
+fn canSearch(length: u64) -> bool
+    ensures result == (length > 0);
+{
+    length != 0
+}

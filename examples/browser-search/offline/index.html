@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Station finder</title>
+<style>
+  body { margin: 0; background: #edf5f8; color: #102f49; font: 1.1rem/1.5 system-ui, sans-serif }
+  main { max-width: 32rem; margin: 8vh auto; padding: 1.25rem }
+  h1 { font-size: clamp(2rem, 8vw, 3rem); letter-spacing: -.04em; margin: 0 }
+  form { display: flex; flex-wrap: wrap; gap: .6rem }
+  label { width: 100%; font-weight: 600 }
+  input, button { font: inherit; border: 1px solid; border-radius: .3rem; padding: .5rem .85rem; color: inherit; background: white }
+  input { flex: 1 1 10rem; min-width: 0 }
+  button:enabled { cursor: pointer }
+  button[type=submit] { background: #102f49; color: white; border-color: #102f49 }
+  button:disabled { opacity: .48 }
+  :focus-visible { outline: 3px solid #006d64; outline-offset: 3px }
+  p, li { overflow-wrap: anywhere }
+  [role=status] { font-weight: 600; color: #006d64 }
+  ul { padding: 0; list-style: none }
+  li { display: flex; align-items: center; gap: .75rem; background: white; padding: .8rem; border-inline-start: .4rem solid #006d64 }
+  li::before { content: ""; flex: none; width: .65rem; height: .65rem; border: .22rem solid #006d64; border-radius: 50% }
+</style>
+<main>
+  <h1>Station finder</h1>
+  <p>Search offline for Tokyo or 東京. Try Kyoto to see an invalid response, then choose Retry.</p>
+  <form id="search">
+    <label for="query">Station name</label>
+    <input id="query" type="search" required>
+    <button id="submit" type="submit" disabled>Search</button>
+  </form>
+  <p id="notice" role="status"></p>
+  <ul id="results"></ul>
+  <button id="stop" type="button" disabled>Cancel</button>
+  <button id="retry" type="button" disabled>Retry</button>
+</main>
+<script type="module">
+  import {mount} from './stations.mjs';
+  mount(document);
+</script>
+</html>
