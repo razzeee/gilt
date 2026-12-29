@@ -3531,9 +3531,12 @@ process.on('beforeExit', () => {
     def test_project_verify_incomplete(self):
         run(self.reference(), "init", cwd=self.work, check=True)
         solver = self.work / "solver"
-        for answer in ("unknown", "", "unexpected", "unsat\\nunsat"):
+        for answer, reason in (("unknown", "solver returned unknown"), ("", "unexpected"),
+                               ("unexpected", "unexpected"), ("unsat\\nunsat", "unexpected"),
+                               (124, "solver timeout"), (1, "solver failed")):
+            response = f"exit {answer}" if isinstance(answer, int) else f"printf 'sat\\n{answer}\\n'"
             solver.write_text("#!/bin/sh\nif [ \"$1\" = -version ]; then echo 'Z3 version fixture'; "
-                              f"else cat >/dev/null; printf 'sat\\n{answer}\\n'; fi\n")
+                              f"else cat >/dev/null; {response}; fi\n")
             solver.chmod(0o700)
             for tool in (self.reference(), self.tool) if answer == "unknown" else (self.tool,):
                 result = run(tool, "verify", "--json", env=dict(os.environ, GILT_Z3=str(solver)),
@@ -3544,6 +3547,20 @@ process.on('beforeExit', () => {
                 self.assertEqual(report["results"][-1]["status"], "unknown")
                 if answer == "unknown":
                     self.assertIn("proof-inconclusive", result.stdout)
+                if tool == self.tool:
+                    self.assertIn(reason, result.stdout)
+                    if answer == "unknown":
+                        issue = next(r["diagnostic"] for r in report["results"]
+                                     if r.get("diagnostic", {}).get("code") == "proof-inconclusive")
+                        self.assertIn("matches_byte", issue["message"])
+                        self.assertGreater(issue["end"], issue["start"])
+                        source = (self.work / "src/main.gilt").read_bytes()
+                        self.assertEqual(issue["expression"], source[issue["start"]:issue["end"]].decode())
+                    built = run(tool, "build", "--source", "src/main.gilt", "--out", self.out,
+                                "--json", cwd=self.work, env=dict(os.environ, GILT_Z3=str(solver)))
+                    self.assertEqual(built.returncode, 3, built)
+                    self.assertIn(reason, built.stdout)
+                    self.assertFalse(self.out.exists())
 
     @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
                          "requires Linux x86-64")

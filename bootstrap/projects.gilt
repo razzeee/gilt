@@ -939,6 +939,7 @@ program {
             if arg_is(1,"lines") && ok { print("compare completeProof 11 18"); }
             if arg_is(1,"completeProof") && ok { print("run proofs 19 0 project proof $14 $18"); }
             let inconclusive = 0;
+            let solver = arg_is(1,"version") || arg_is(1,"answers") || arg_is(1,"modelResult");
             if (arg_is(1,"version") || arg_is(1,"solver") || arg_is(1,"answers") ||
                 arg_is(1,"lines") || arg_is(1,"completeProof") || arg_is(1,"proofs")) && ok == 0 {
                 if arg_is(1,"version") && arg_is(2,"127") {
@@ -947,8 +948,18 @@ program {
             }
             if arg_is(1,"proofs") && ok {
                 let errors = 0;
-                lines(25) { if byte(0) == 102 { errors = 1; } }
-                print("store function 12"); print(errors);
+                let unknown = 0;
+                lines(25) {
+                    if byte(0) == 102 { errors = 1; }
+                    if byte(0) == 117 {
+                        unknown = 1;
+                        write("run location 11 0 response select $14 ");
+                        let i = 8;
+                        while i < length { emit(byte(i)); i = i+1; }
+                        emit(10);
+                    }
+                }
+                if unknown == 0 { print("store function 12"); print(errors); }
             }
             if arg_is(1,"function") || arg_is(1,"violation") {
                 let row = 0;
@@ -991,12 +1002,17 @@ program {
             let hi = 0;
             let fn[];
             let width = 0;
-            if arg_is(1,"location") || arg_is(1,"params") || arg_is(1,"modelLines") ||
+            let model_error = (arg_is(1,"prefix") || arg_is(1,"requested") || arg_is(1,"modelResult") ||
+                arg_is(1,"modelText") || arg_is(1,"values") || arg_is(1,"replayed") ||
+                arg_is(1,"witness")) && ok == 0;
+            if model_error || arg_is(1,"location") || arg_is(1,"params") || arg_is(1,"modelLines") ||
                 arg_is(1,"replay") || arg_is(1,"classified") {
-                if ok == 0 { inconclusive = 1; } else {
+                if ok == 0 { inconclusive = 1; }
+                if ok || arg_is(1,"location") == 0 {
                     let first = 1;
                     lines(25) {
                         if first {
+                            if byte(0) == 117 { inconclusive = 2; }
                             let i = length;
                             while i && byte(i-1) != 32 { i = i-1; }
                             while i < length { row = row*10+(byte(i)-48); i = i+1; }
@@ -1011,8 +1027,8 @@ program {
                         i = i+1;
                         while byte(i) != 32 { hi = hi*10+(byte(i)-48); i = i+1; }
                         i = i+1;
-                        admission = byte(i) == 97;
-                        if byte(i) == 105 { inconclusive = 1; }
+                        admission = byte(i) == 97 && inconclusive == 0;
+                        if byte(i) == 105 && inconclusive == 0 { inconclusive = 3; }
                         while byte(i) != 32 { i = i+1; }
                         i = i+1;
                         while i < length && byte(i) != 32 { fn[width] = byte(i); width = width+1; i = i+1; }
@@ -1023,9 +1039,9 @@ program {
                             emit(10);
                         }
                     }
-                    if arg_is(1,"params") { write("run prefix 21 0 response prefix $17 "); print(row); }
-                    if arg_is(1,"modelLines") { write("run values 24 0 response arguments $20 $23 "); print(row); }
-                    if arg_is(1,"replay") {
+                    if ok && arg_is(1,"params") { write("run prefix 21 0 response prefix $17 "); print(row); }
+                    if ok && arg_is(1,"modelLines") { write("run values 24 0 response arguments $20 $23 "); print(row); }
+                    if ok && arg_is(1,"replay") {
                         write("run replayed 30 10 samples $0 $22 replay "); write(target); write(" $24 "); print(budgets[1]);
                     }
                 }
@@ -1039,9 +1055,6 @@ program {
             if arg_is(1,"modelText") && ok { print("compare modelLines 22 23"); }
             if arg_is(1,"values") && ok { write("run replay 22 0 pure $2 $1 exhaustive 0 "); print(budgets[0]); }
             if arg_is(1,"replayed") && ok { print("run witness 31 0 response replay $20 $30 0"); }
-            if (arg_is(1,"prefix") || arg_is(1,"requested") || arg_is(1,"modelResult") ||
-                arg_is(1,"modelText") || arg_is(1,"values") || arg_is(1,"replayed") ||
-                arg_is(1,"witness")) && ok == 0 { inconclusive = 1; }
             let inputs[];
             let used = 0;
             if (arg_is(1,"witness") || arg_is(1,"classified")) && ok {
@@ -1070,7 +1083,6 @@ program {
             }
             if problem == 0 && (changed || bad_example || inconclusive || admission || arg_is(1,"classified")) {
                 print("store issueData 13");
-                if inconclusive { lo = 0; hi = 0; }
                 write(lo); write(" "); write(hi); write(" ");
                 if changed { write("contract-changed"); }
                 if bad_example { write("type"); }
@@ -1086,7 +1098,17 @@ program {
                 if bad_example {
                     while i < n { emit(id[i]); i = i+1; }
                 } else {
-                    while i < width && inconclusive == 0 { emit(fn[i]); i = i+1; }
+                    if inconclusive {
+                        if solver {
+                            if arg_is(2,"124") { write("solver timeout"); } else { write("solver failed"); }
+                        } else {
+                            if inconclusive == 2 { write("solver returned unknown"); }
+                            if inconclusive == 3 { write("incomplete induction"); }
+                            if inconclusive == 1 { write("Z3 returned incomplete or unexpected results"); }
+                        }
+                        if width { write(": "); }
+                    }
+                    while i < width { emit(fn[i]); i = i+1; }
                 }
                 emit(10);
                 i = 0;
@@ -1123,7 +1145,7 @@ program {
                                 print(" $21 $22");
                             }
                             if arg_is(1,"described") {
-                                if kind == 99 || kind == 116 {
+                                if kind == 99 || kind == 116 || (kind == 112 && byte(i+1) == 114) {
                                     print("store excerpt 24");
                                     let j = 0;
                                     while j < i-1 { emit(byte(j)); j = j+1; }
