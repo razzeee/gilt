@@ -6,7 +6,7 @@
 
 **Blocked by:** 08: Support 32-bit unsigned fields; 12: Extend signed range checks; 13: Narrow a packet length safely
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Safe widening preserves the exact value. Reject implicit promotion and Boolean conversion.
-- [ ] Test negative inputs and both sides of each narrowing boundary. Report the first failing conversion in nested calls.
+- [x] Safe widening preserves the exact value. Reject implicit promotion and Boolean conversion.
+- [x] Test negative inputs and both sides of each narrowing boundary. Report the first failing conversion in nested calls.
