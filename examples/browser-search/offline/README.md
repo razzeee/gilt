@@ -35,12 +35,17 @@ function request(query, {success, failure}) {
 Report transport errors through `failure(error)` with an `Error`. The pair
 queues at most one reply per source and decodes one source per timer turn.
 Both must succeed. The combined list keeps source order and accepts at most
-three stations. A failed search leaves the previous results visible.
+three stations. The adapter checks this total before accepting the second
+page. A failed search leaves the previous results visible.
 
 Cancel, replacement and disposal invalidate the group and signal pending
 sources to abort. A failed source also signals its pending sibling. An abort
 request does not confirm that the host stopped. Each adapter owns its
-timeouts and cleanup until the host releases its resources. Adapters must
+timeouts and cleanup until the host releases its resources. Call `failure`
+after abort cleanup if no reply arrived. The first callback releases the
+slot, even after disposal. The page allows six outstanding paired operations
+across mounts. If fewer than two slots remain, a search fails before either
+source starts. Adapters must
 leave the DOM alone. Late callbacks cannot publish. Call the function
 returned by `mount` to remove listeners.
 
@@ -58,6 +63,7 @@ To exercise the emitted modules, use Node with `playwright-core` 1.45 or
 later and its Chromium binary already installed. No server is needed:
 
 ```sh
+node examples/browser-search/offline/check-paired.mjs target/stations
 node examples/browser-search/offline/check.cjs target/stations target/screenshots > target/browser.json
 ```
 
