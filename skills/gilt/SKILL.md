@@ -35,6 +35,17 @@ proof exits 1, including solver errors and `unknown` answers. Treat
 Z3 and hashing require `pidfd_open` for timeouts.
 JSON reports need `/usr/bin/sha256sum` and include the input
 hashes and per-function results. Use `second/gilt` for `--modular`.
+For a native C executable, run `second/gilt-driver build examples/transfer.proof
+--baseline examples/transfer.contracts.json --out app --json`. The driver
+uses `CC` or `gcc` and publishes `app/program`, `app/program.c` and
+`app/build.json` together after proof and startup. Use a new directory.
+For one Boolean function, set `GILT_REPLAY_PRODUCER_SHA256` as described
+below and add `--require-replay proof.json` to require fresh replay.
+If set, `GILT_REPLAY_CHECKER` must name an absolute executable path
+with the same bytes as `gilt-driver`. Check `source_proof.diagnostics`
+and `replay.error` in failed JSON build reports.
+Startup runs the examples with empty input. Check `execution` and
+`translation_validation` separately. Both remain `not-run`.
 `second/gilt-driver fmt examples/transfer.proof --check` checks the
 file without writing it. Omit `--check` to format it in place.
 `second/gilt-driver init demo` creates an edition 1 project.
@@ -282,14 +293,14 @@ apply. Use `gilt prove` for larger domains. A contract can add one to 65535,
 but guard `length + 1` with `length < 65535` in a `u16` body or when passing
 the sum to a `u16` parameter. Use `gilt samples` for `u32` examples and
 `gilt prove` for the full range of 0 through 4294967295. Only production
-native C executables support `u16`. Compiled targets reject `u32`.
+native C builds support `u16`. Compiled targets reject `u32`.
 
 Use `convert<u8>(length)` to narrow an integer. Guard the conversion with
 `length <= 255` for a `u16` input. A negative signed input also needs a
 lower bound. Run `gilt exhaustive examples/packet_length.gilt` and
 `gilt prove examples/packet_length.gilt` to check the optional byte.
 Conversions check the destination range in contracts too. Production native
-C executables support conversions between `u8`, `u16` and `u64`. Run
+C builds support conversions among `u8`, `u16`, `u64` and signed integers. Run
 `gilt native-check examples/packet_length.gilt --out packet-check` to compare
 the compiled replies with the interpreter for all 65,536 lengths.
 
@@ -304,8 +315,11 @@ Division truncates toward zero. Guard `x / y` with
 `requires y != 0 && (x != -128 || y != -1);`. For `x % y`, only exclude
 zero divisors. `-128 % -1` yields zero.
 `gilt prove` checks that each evaluated `i8` operation stays within range.
-Contracts can compute `-x` even when `x` is -128. Compiled targets reject
-signed integers and unary minus.
+Contracts can compute `-x` even when `x` is -128. Use `--backend c` for
+signed native executables. On Linux x86-64, add `--emit sharedlib` for
+scalar functions. Use `program.h` and pass signed arguments as `int64_t`.
+The caller must satisfy preconditions. Check for status 0 before reading
+the result.
 
 Use `string` for immutable Unicode text in pure signatures. The name
 `string` remains available for functions and variables. Run `gilt samples`
@@ -676,6 +690,12 @@ selects the path. The call closes the file before returning. Use the first
 `.permission_denied`, `.size_limit`, `.interrupted`, `.timeout` or
 `.host_error` on failure. The same execution restrictions apply as for
 standard streams.
+
+When compiling generated C, set `GILT_IO_HANDLES`, `GILT_IO_ALLOCATIONS`,
+`GILT_IO_PENDING_BYTES` or `GILT_IO_TRANSFERS` to cap file and HTTP requests.
+Each call reserves its resources until cleanup. HTTP reserves the sum of
+the header and decoded body limits. An unavailable reservation returns
+`.size_limit` with zero progress. The limits exclude libcurl internals.
 
 After validation, bind `let r = file.replace(1,data,n);` to publish the
 first `n` bytes or use `file.create(1,data,n)` to reject an existing name

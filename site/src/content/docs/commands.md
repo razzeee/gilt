@@ -200,8 +200,18 @@ fits `i8`. Run `gilt prove adjust.gilt` to prove that the guard admits
 inputs and that every admitted sum fits `i8`. Remove the lower bound and
 run `gilt exhaustive adjust.gilt` again. The first failure is -128 plus
 -128. The contract can compute -256, but the body overflows on that pair.
-`int8` names the same type as `i8`. Compiled targets reject signed integers
-and unary minus.
+`int8` names the same type as `i8`. Restore both bounds and save a reviewed
+copy as `reviewed.gilt`. Build and run the adjustment with native C:
+
+```sh
+gilt build adjust.gilt --baseline reviewed.gilt --backend c --out app
+printf '0 -128 1\n' | app/program
+```
+
+The program prints `-127`. On Linux x86-64, use `--emit sharedlib --out lib`
+in place of `--out app` to call `gilt_c_v1_adjust` through `lib/program.h`.
+Pass both readings as `int64_t` and an `int64_t *` for the result. Check
+that the sum fits `i8` before calling and read the result only on status 0.
 
 One `i16` input also fits the exhaustive limit. For `i32` or `i64` inputs,
 use `gilt prove`. Save this example as `flip.gilt`:
@@ -1317,6 +1327,36 @@ proof queries and model requests. `solver_checks` on success also counts
 named examples. The first command checks four functions and seven examples.
 Use `second/gilt prove` for `--modular`.
 
+To build and run a native C executable without the shell driver:
+
+```sh
+second/gilt-driver build examples/transfer.proof --baseline examples/transfer.contracts.json --out app --json
+printf '0 10 0 10 1\n0 10 0 11 1\n' | app/program
+```
+
+The program prints `1` and `0`. The sender can transfer the full balance
+but cannot send one unit more. The driver uses `CC` or `gcc` and publishes
+`program`, `program.c` and `build.json` in a new directory after proof and
+startup. Startup runs named examples with empty input. The report keeps
+`execution` and `translation_validation` at `not-run`.
+
+The driver checks for pending `SIGINT`, `SIGTERM` and `SIGHUP` after
+closing the staged files. A pending signal cancels the build and removes
+the staging directory. If none is pending, the driver commits to the
+rename and blocks those signals through exit. It reports the rename
+result even if a signal arrives during publication.
+
+For one call-free Boolean function, set `GILT_REPLAY_PRODUCER_SHA256` to the
+reviewed compiler digest and add `--require-replay proof.json`. The driver
+checks the certificate against the source and baseline it proved before
+compiling. `--replay-timeout-ms` defaults to 10000 and accepts 0 through
+60000. A timeout or mismatch blocks publication.
+If you set `GILT_REPLAY_CHECKER`, use an absolute path to an executable
+identical to the running `gilt-driver`. The driver checks the bytes and
+runs replay in the current installation. In a failed JSON build report,
+inspect `source_proof.diagnostics` for proof errors and `replay.error`
+for certificate errors.
+
 To format a single `.gilt` or `.proof` file without a shell, run:
 
 ```sh
@@ -1730,6 +1770,31 @@ the requested number of bytes and checks for one extra byte at the limit.
 It closes the descriptor before returning. The host resolves paths and
 symbolic links with the process's permissions. The call provides no
 sandbox or snapshot of concurrent writes.
+
+The native C runtime reserves resources before it starts a file or HTTP
+transfer. If the reservation fails, the call returns `size_limit` with
+zero bytes transferred. To try a smaller budget with the example above:
+
+```sh
+gcc -DGILT_IO_PENDING_BYTES=3 config/program.c -o config/small
+printf abcd > config/settings
+./config/small config/settings
+```
+
+This prints `12` before opening the file. The four-byte request exceeds
+the three-byte budget even if the file is empty.
+
+| C build setting | Default | What each call reserves |
+| --- | --- | --- |
+| `GILT_IO_HANDLES` | 2 | One file descriptor for a read, two for staged output, or one HTTP client handle |
+| `GILT_IO_ALLOCATIONS` | 1 | One staging path for output or one client object for HTTP |
+| `GILT_IO_PENDING_BYTES` | `UINT64_MAX` | The requested file byte count or the sum of the HTTP header and decoded body limits |
+| `GILT_IO_TRANSFERS` | 1 | One slot until the operation finishes cleanup |
+
+These settings cover resources owned by the file and HTTP services.
+They exclude caller buffers, standard streams and allocations and sockets
+internal to libcurl. A failed operation releases its reservation before
+returning.
 
 Use the first `count` bytes only after checking `ok`. On failure, `count`
 and `offset` give the number of bytes copied. The flags `open`, `read`

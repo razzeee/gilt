@@ -308,7 +308,47 @@ static int replace(const char *source, int original, int formatted) {
     return 0;
 }
 
-static int external(char **args, int input, int output, unsigned seconds) {
+static int publish(const char *dest, int *files, char **names, int count) {
+    char tmp[PATH_MAX];
+    const char *slash = strrchr(dest, '/');
+    int prefix = slash ? (int)(slash - dest + 1) : 0;
+    if (snprintf(tmp, sizeof tmp, "%.*s.gilt.XXXXXX", prefix, dest) >= (int)sizeof tmp)
+        return 1;
+    sigset_t mask, old;
+    sigfillset(&mask);
+    if (sigprocmask(SIG_BLOCK, &mask, &old)) return 1;
+    int rc = 1;
+    int committing = 0;
+    if (mkdtemp(tmp)) {
+        int dir = open(tmp, O_DIRECTORY | O_RDONLY);
+        if (dir >= 0) {
+            int i = 0;
+            for (; i < count; i++) {
+                int fd = openat(dir, names[i], O_CREAT | O_EXCL | O_WRONLY, i ? 0600 : 0700);
+                if (fd < 0) break;
+                int failed = lseek(files[i], 0, SEEK_SET) < 0 || copy(files[i], fd);
+                if (close(fd) || failed) break;
+            }
+            sigset_t pending;
+            committing = i == count && !sigpending(&pending) && !sigismember(&pending, SIGTERM) &&
+                         !sigismember(&pending, SIGINT) && !sigismember(&pending, SIGHUP);
+            if (committing)
+                rc = renameat2(AT_FDCWD, tmp, AT_FDCWD, dest, RENAME_NOREPLACE);
+            if (rc) for (i = 0; i < count; i++) unlinkat(dir, names[i], 0);
+            close(dir);
+        }
+        if (rc) rmdir(tmp);
+    }
+    if (committing) {
+        sigaddset(&old, SIGTERM);
+        sigaddset(&old, SIGINT);
+        sigaddset(&old, SIGHUP);
+    }
+    sigprocmask(SIG_SETMASK, &old, NULL);
+    return rc != 0;
+}
+
+static int external(char **args, int input, int output, unsigned timeout_ms, int artifact) {
     int errors = memfd_create("errors", MFD_CLOEXEC);
     posix_spawn_file_actions_t actions;
     if (errors < 0 || lseek(input, 0, SEEK_SET) < 0 ||
@@ -316,14 +356,15 @@ static int external(char **args, int input, int output, unsigned seconds) {
         posix_spawn_file_actions_adddup2(&actions, input, STDIN_FILENO) ||
         posix_spawn_file_actions_adddup2(&actions, output, STDOUT_FILENO) ||
         posix_spawn_file_actions_adddup2(&actions, errors, STDERR_FILENO) ||
-        posix_spawn_file_actions_addclosefrom_np(&actions, 3))
+        (artifact >= 0 && posix_spawn_file_actions_adddup2(&actions, artifact, 3)) ||
+        posix_spawn_file_actions_addclosefrom_np(&actions, artifact >= 0 ? 4 : 3))
         fail("cannot prepare external command");
     pid_t pid;
     int rc = posix_spawnp(&pid, args[0], &actions, NULL, args, environ);
     posix_spawn_file_actions_destroy(&actions);
     if (!rc) {
         struct pollfd child = {.fd = pidfd_open(pid, 0), .events = POLLIN};
-        int ready = child.fd < 0 ? -1 : poll(&child, 1, seconds * 1000);
+        int ready = child.fd < 0 ? -1 : poll(&child, 1, timeout_ms);
         if (ready <= 0) kill(pid, SIGKILL);
         if (child.fd >= 0) close(child.fd);
         int status;
@@ -337,7 +378,13 @@ static int external(char **args, int input, int output, unsigned seconds) {
     return rc;
 }
 
-static int run(const char *root, char **args, int output, unsigned seconds) {
+static long long milliseconds(void) {
+    struct timespec now;
+    if (clock_gettime(CLOCK_MONOTONIC, &now)) fail("cannot read clock");
+    return (long long)now.tv_sec * 1000 + now.tv_nsec / 1000000;
+}
+
+static int run(const char *root, char **args, int output, unsigned seconds, long long deadline) {
     char path[PATH_MAX];
     if (snprintf(path, sizeof path, "%s/%s", root, args[0]) >= (int)sizeof path)
         fail("tool path too long");
@@ -356,6 +403,12 @@ static int run(const char *root, char **args, int output, unsigned seconds) {
             perror(path);
         }
         _exit(126);
+    }
+    if (deadline) {
+        struct pollfd child = {.fd = pidfd_open(pid, 0), .events = POLLIN};
+        long long remaining = deadline - milliseconds();
+        if (child.fd < 0 || remaining <= 0 || poll(&child, 1, remaining) <= 0) kill(pid, SIGKILL);
+        if (child.fd >= 0) close(child.fd);
     }
     int status;
     if (waitpid(pid, &status, 0) < 0) fail("cannot wait for process");
@@ -417,8 +470,17 @@ int main(int argc, char **argv) {
     char selection[PATH_MAX], parent[PATH_MAX], dir[PATH_MAX], current[PATH_MAX];
     char manifest[32], boundary[32];
     FILE *selected = NULL;
+    long long deadline = 0;
+    char phase[16];
     for (;;) {
-        if (run(root, driver, request, 0) || lseek(request, 0, SEEK_SET) < 0)
+        int rc = run(root, driver, request, 0, deadline);
+        if (deadline && milliseconds() >= deadline) {
+            deadline = 0;
+            strcpy(state, "expired");
+            strcpy(status, "124");
+            continue;
+        }
+        if (rc || lseek(request, 0, SEEK_SET) < 0)
             fail("driver failed");
         char line[256];
         size_t n = 0;
@@ -433,20 +495,48 @@ int main(int argc, char **argv) {
             if (copy(request, code && !report ? STDERR_FILENO : STDOUT_FILENO)) fail("write failed");
             return code;
         }
-        int index, other, offset;
+        int index, other, offset, artifact = -1;
         size_t limit;
         char variable[64];
         int regular = sscanf(line, "regular %31s", state) == 1;
         unsigned timeout;
-        char name[64], fallback[64], option[64];
-        if (sscanf(line, "external %31s %d %d %u %63s %63s %63s", state, &index, &other,
-                   &timeout, name, fallback, option) == 7) {
+        char name[64];
+        int fields = sscanf(line, "phase %31s %15s %u", state, phase, &timeout);
+        if (fields >= 2) {
+            deadline = fields == 3 ? milliseconds() + timeout : 0;
+            driver[14] = phase;
+            code = 0;
+        } else if (sscanf(line, "publish %31s %d %n", state, &index, &offset) == 2) {
+            if (index < 2 || index >= argc) fail("invalid destination");
+            int inputs[buffers], n = 0;
+            char *names[buffers];
+            for (char *s = strtok(line + offset, " "); s; s = strtok(NULL, " ")) {
+                if (n >= buffers || sscanf(s, "%d", &other) != 1 || other < 0 || other >= buffers)
+                    fail("invalid artifact");
+                inputs[n] = files[other];
+                names[n] = strtok(NULL, " ");
+                if (!names[n] || strchr(names[n], '/')) fail("invalid artifact name");
+                n++;
+            }
+            code = publish(argv[index], inputs, names, n);
+        } else if (sscanf(line, "external %31s %d %d %u %63s %n", state,
+                          &index, &other, &timeout, name, &offset) == 5 ||
+                   sscanf(line, "execute %31s %d %d %u %d %63s %n", state, &index, &other,
+                          &timeout, &artifact, name, &offset) == 6) {
             if (index < 0 || index >= buffers || other < 0 || other >= buffers || index == other ||
-                ftruncate(files[other], 0) || lseek(files[other], 0, SEEK_SET) < 0)
-                fail("invalid external command");
-            char *tool = getenv(name);
-            char *args[] = {tool && *tool ? tool : fallback, option, NULL};
-            code = external(args, files[index], files[other], timeout);
+                artifact < -1 || artifact >= buffers || ftruncate(files[other], 0) ||
+                lseek(files[other], 0, SEEK_SET) < 0) fail("invalid external command");
+            char *args[16] = {0};
+            int i = 0;
+            for (char *s = strtok(line + offset, " "); s; s = strtok(NULL, " ")) {
+                if (i == 15) fail("too many arguments");
+                args[i++] = s;
+            }
+            if (!i) fail("missing command");
+            char *tool = strcmp(name, "-") ? getenv(name) : NULL;
+            if (tool && *tool) args[0] = tool;
+            code = external(args, files[index], files[other], timeout * 1000,
+                            artifact < 0 ? -1 : files[artifact]);
         } else if (sscanf(line, "digests %31s %d %n", state, &other, &offset) == 2) {
             if (other < 0 || other >= buffers ||
                 ftruncate(files[other], 0) || lseek(files[other], 0, SEEK_SET) < 0)
@@ -456,7 +546,9 @@ int main(int argc, char **argv) {
             for (char *s = strtok(line + offset, " "); s; s = strtok(NULL, " ")) {
                 if (sscanf(s, "%d", &index) != 1 || index < 0 || index >= buffers || index == other)
                     fail("invalid digest input");
-                code = external(args, files[index], files[other], 10);
+                long long remaining = deadline ? deadline - milliseconds() : 10000;
+                if (remaining <= 0) break;
+                code = external(args, files[index], files[other], remaining < 10000 ? remaining : 10000, -1);
                 if (code) break;
             }
             struct timespec now;
@@ -550,6 +642,18 @@ int main(int argc, char **argv) {
         } else if (sscanf(line, "create %31s %d", state, &index) == 2) {
             if (index < 0 || index >= argc) fail("invalid path argument");
             code = create_tree(index ? argv[index] : ".", request, files[9]);
+        } else if (sscanf(line, "sameExecutable %31s %63s", state, variable) == 2) {
+            const char *path = getenv(variable);
+            code = 0;
+            if (path) {
+                int fd = *path == '/' ? open(path, O_RDONLY | O_NONBLOCK) : -1;
+                int self = open("/proc/self/exe", O_RDONLY);
+                struct stat st;
+                code = fd < 0 || self < 0 || fstat(fd, &st) || !S_ISREG(st.st_mode) ||
+                       faccessat(fd, "", X_OK, AT_EMPTY_PATH | AT_EACCESS) || compare(fd, self);
+                if (fd >= 0) close(fd);
+                if (self >= 0) close(self);
+            }
         } else if (sscanf(line, "environment %31s %d %63s", state, &index, variable) == 3) {
             if (index < 0 || index >= buffers) fail("invalid environment request");
             const char *value = getenv(variable);
@@ -609,7 +713,7 @@ int main(int argc, char **argv) {
                 args[i++] = s;
             }
             if (!i) fail("missing tool name");
-            code = run(root, args, files[slot], seconds);
+            code = run(root, args, files[slot], seconds, deadline);
         }
         snprintf(status, sizeof status, "%d", code);
     }
