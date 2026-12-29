@@ -9,4 +9,6 @@ GILT_REQUIRE_WASM=1 python3 -m unittest -v \
     scripts.test_self_host.SelfHost.test_direct_stage \
     scripts.test_self_host.SelfHost.test_scalar_semantics \
     scripts.test_self_host.SelfHost.test_installed_counterexample \
+    scripts.test_self_host.SelfHost.test_installed_rounded_threshold \
+    scripts.test_self_host.SelfHost.test_installed_rounded_threshold_unsupported \
     scripts.test_self_host.SelfHost.test_backend_coverage

@@ -6,7 +6,7 @@
 
 **Blocked by:** 02: Explain aliases in the editor; 14: Convert across integer signs and widths; 31: Execute double-precision measurements; 41: Join and slice labels
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Check hover, formatting twice, diagnostic spans and highlighting for new types and same-spelling identifiers in both source extensions.
-- [ ] Run the documented packet and temperature examples. Check that the reference, user guides and bundled guidance agree on supported operations.
+- [x] Check hover, formatting twice, diagnostic spans and highlighting for new types and same-spelling identifiers in both source extensions.
+- [x] Run the documented packet and temperature examples. Check that the reference, user guides and bundled guidance agree on supported operations.

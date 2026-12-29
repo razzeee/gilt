@@ -326,7 +326,24 @@ rounds back to `16777216.0`. Remove `x.is_finite &&` in the body and
 run the same command. Positive infinity now passes the threshold. The
 counterexample identifies it as `{"type":"f32","bits":"0x7f800000"}`.
 
-Restore the finite guard and review the contract before building:
+Restore the finite guard. With the installed stage, keep a reviewed copy
+before editing the body:
+
+```sh
+cp threshold.gilt reviewed.gilt
+gilt prove threshold.gilt --baseline reviewed.gilt
+gilt build threshold.gilt --baseline reviewed.gilt --target native --backend c --out sensor
+printf '0 1266679808\n0 1266679809\n0 2139095040\n' | sensor/program
+```
+
+The native program reads a function number and the unsigned decimal
+encoding of the binary32 bits. These records select function zero with
+the threshold, its next larger neighbor and positive infinity. The program
+prints `0`, `1` and `0` on separate lines. The installed stage supports
+`is_finite`, `+` and `>` with whole decimal literals through `16777216.0`
+for this policy. Use the same `reviewed.gilt` to check a changed body.
+
+With the production compiler, review the contract before building:
 
 ```sh
 gilt baseline threshold.gilt --out threshold.json
@@ -357,6 +374,18 @@ JS
 
 The host prints `0 1 0`. Wasm uses `f32` and `f64` for readings and
 returns an `i32` for a boolean decision.
+
+Build the same policy for JavaScript with the reviewed contract:
+
+```sh
+gilt build threshold.gilt --baseline threshold.json --target web --out browser
+node --input-type=module -e 'import {crosses} from "./browser/program.mjs"; console.log(crosses(16777216), crosses(16777218))'
+```
+
+The module prints `false true`. JavaScript callers pass `Number` values
+for both precisions. Use `Math.fround` before passing an `f32` reading
+that needs rounding. The module rejects an inexact `f32` argument and
+checks the host's rounding behavior when imported.
 
 ## Run Unicode examples
 
@@ -689,8 +718,15 @@ solver could not decide. Neither result proves the contract.
 Use definition, references and hover for functions, parameters and match
 bindings. In `fn size(byte: uint8) -> u8 { byte }`, hover over `uint8` to
 see `u8` and its range of 0 through 255. Go to definition on the final
-`byte` to find the parameter. Editors with semantic highlighting can
-distinguish scalar types from identifiers with the same spelling.
+`byte` to find the parameter.
+
+Try `fn echo(float64: float64) -> float64 { float64 }` in a `.gilt` or
+`.proof` file. Hover over the type after the colon to see `float64: f64`
+and IEEE 754 binary64. `gilt fmt` shortens both type annotations to `f64`
+and keeps the parameter name. Replace all four occurrences with `string`.
+Hover now describes immutable Unicode text. Editors with semantic
+highlighting mark only the two type annotations. Go to definition on
+the last `string` to find the first one.
 
 In a `program`, you can inspect locals, arrays and byte slices.
 Hover distinguishes a buffer owner from a borrow. The editor proof request
@@ -3266,8 +3302,25 @@ The driver pins the guard, declarations, assertions and output expressions.
 Only assignment values without `arg` calls may change. The proof does
 not require the output to stay the same. Omit `--out checked` to print
 the proof report without building. Both backends retain runtime checks,
-so `checked/program bad` exits with status 2. The installed stage rejects
-verification of loops, arrays, file input and string arguments.
+so `checked/program bad` exits with status 2.
+
+To prove a loop over a fixed array, give it one or more `invariant` clauses
+and a `decreases` expression. From the repository root, run:
+
+```sh
+stage/gilt-driver runtime examples/array_fill.gilt --verify --out fill
+fill/program 0 255
+fill/program 256 255
+```
+
+The first call prints `0`. The second prints `256` after filling the last
+element. The proof covers every valid pair of u64 arguments. It checks
+array bounds, the invariants on entry and after each iteration, and a
+strict decrease in `count - i`. A reviewed baseline also pins the loop
+guard, invariants and measure. Ordinary and verified builds check the
+annotations at runtime. The installed stage rejects verification of
+unannotated loops, quantified invariants, growing tables, file input
+and string arguments.
 
 The C backend uses `CC` or `gcc`. Both backends use `/usr/bin/sha256sum`.
 The driver accepts the bootstrap language with fixed u64 arrays, `lines`, `arg`,

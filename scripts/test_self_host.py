@@ -1593,6 +1593,94 @@ process.on('beforeExit', () => {
         self.assertLessEqual(len(inputs["s"].encode()), 32)
         self.assertGreater(int(inputs["start"]) + int(inputs["n"]), len(inputs["s"]))
 
+    def test_installed_rounded_threshold(self):
+        reviewed = (ROOT / "tests/fixtures/threshold.gilt").read_text()
+        self.trusted.write_text(reviewed)
+        self.source.write_text(reviewed)
+        prove = (self.tool, "prove", self.source, "--baseline", self.trusted, "--json")
+        report = json.loads(run(*prove, check=True).stdout)
+        function, = report["functions"]
+        self.assertEqual((function["non_vacuity"], function["counterexample_query"]), ("sat", "unsat"))
+        run(*prove, "--modular", check=True)
+        self.build(("--target", "native"), check=True)
+        vectors = [
+            (0x4B7FFFFF, 0), (0x4B800000, 0), (0x4B800001, 1),
+            (0x7F7FFFFF, 1), (0x7F800000, 0), (0xFF800000, 0),
+            (0x7FC00001, 0), (0xFFC00001, 0), (0x80000000, 0), (1, 0),
+        ]
+        records = "".join(f"0 {bits}\n" for bits, _ in vectors)
+        result = run(self.out / "program", input=records, check=True)
+        self.assertEqual(result.stdout, "".join(f"{expected}\n" for _, expected in vectors))
+        broken = reviewed.replace("x.is_finite && x +", "x +")
+        self.source.write_text(broken)
+        failed = run(*prove)
+        self.assertEqual(failed.returncode, 1, failed)
+        report = json.loads(failed.stdout)
+        self.assertTrue(report["functions"][0]["counterexample_replayed"], report)
+        error, = report["diagnostics"]
+        self.assertEqual(error["counterexample"], {"x": {"type": "f32", "bits": "0x7f800000"}})
+        clause = "result == (x.is_finite && x > 16777216.0)"
+        self.assertEqual(broken[error["start"]:error["end"]], clause)
+        human = run(*prove[:-1])
+        self.assertIn("x=f32:0x7f800000", human.stderr)
+        self.source.write_text(reviewed.replace("x + 1.0", "x + 2.0"))
+        failed = run(*prove)
+        self.assertEqual(failed.returncode, 1, failed)
+        error, = json.loads(failed.stdout)["diagnostics"]
+        self.assertEqual(error["counterexample"], {"x": {"type": "f32", "bits": "0x4b800000"}})
+        self.assertEqual(self.trusted.read_text(), reviewed)
+
+    def test_installed_decreases_requires_unsigned_integer(self):
+        source = ("fn down(n:u8,x:f32)->u8 ensures result==0; decreases x; "
+                  "{if n>0 && x>1.0 {down(n-1,1.0)} else {0}}")
+        self.source.write_text(source)
+        self.trusted.write_text(source)
+        result = run(self.tool, "prove", self.source, "--json")
+        self.assertEqual(result.returncode, 2, result)
+        error, = json.loads(result.stdout)["diagnostics"]
+        start = source.index("x;")
+        self.assertEqual((error["start"], error["end"], error["expression"]),
+                         (start, start+1, "x"))
+        self.assertIn("decreases needs an unsigned integer parameter", error["message"])
+        native = ("--target", "native")
+        failed = self.build(native)
+        self.assertEqual(failed.returncode, 2, failed)
+        self.assertIn("decreases needs an unsigned integer parameter", failed.stderr)
+        self.assertFalse(self.out.exists())
+
+    def test_installed_unsigned_measure_with_f32_argument(self):
+        source = ("fn down(n:u8,x:f32)->u8 ensures result==0; decreases n; "
+                  "{if n>0 {down(n-1,x+1.0)} else {0}}")
+        self.source.write_text(source)
+        self.trusted.write_text(source)
+        self.build(("--target", "native"), check=True)
+        result = run(self.out / "program", input="0 3 0\n", check=True)
+        self.assertEqual(result.stdout, "0\n")
+
+    def test_installed_rounded_threshold_unsupported(self):
+        reviewed = (ROOT / "tests/fixtures/threshold.gilt").read_text()
+        self.trusted.write_text(reviewed)
+        candidate = "// °C\n" + reviewed.replace("x + 1.0", "x % 1.0")
+        self.source.write_text(candidate)
+        result = run(self.tool, "prove", self.source, "--baseline", self.trusted, "--json")
+        self.assertEqual(result.returncode, 2, result)
+        error, = json.loads(result.stdout)["diagnostics"]
+        start = candidate.encode().index(b"x % 1.0")
+        self.assertEqual((error["start"], error["end"], error["expression"]),
+                         (start, start+7, "x % 1.0"))
+        self.assertIn("unsupported f32", error["message"])
+        self.assertNotEqual(self.build(("--target", "native")).returncode, 0)
+        self.assertFalse(self.out.exists())
+        self.source.write_text(reviewed)
+        targets = [("--target", "web"), ("--backend", "direct")]
+        if not MISSING:
+            targets.append(("--target", "wasm"))
+        for flags in targets:
+            result = self.build(flags)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("f32", result.stderr)
+            self.assertFalse(self.out.exists())
+
     def test_installed_label_guard_replay(self):
         reviewed = (ROOT / "tests/fixtures/label-guard.gilt").read_text()
         self.trusted.write_text(reviewed)
@@ -1781,6 +1869,106 @@ process.on('beforeExit', () => {
         self.assertEqual(same.returncode, 2)
         self.assertIn("separate", same.stderr)
 
+    def test_reviewed_array_loop(self):
+        reviewed = (ROOT / "examples/array_fill.gilt").read_text()
+        self.trusted.write_text(reviewed)
+        self.source.write_text(reviewed)
+        command = (self.tool.with_name("gilt-driver"), "runtime", self.source)
+        verify = ("--verify", "--baseline", self.trusted)
+        proof = json.loads(run(*command, *verify, check=True).stdout)
+        self.assertEqual(proof["status"], "passed")
+        self.assertEqual(proof["baseline_sha256"], hashlib.sha256(reviewed.encode()).hexdigest())
+        for backend in ("c", "direct"):
+            for options in ((), verify):
+                out = self.work / f"{backend}-{len(options)}"
+                run(*command, *options, "--backend", backend, "--out", out, check=True)
+                program = out / "program"
+                for count, probe, expected in [(0, 0, 0), (1, 0, 1), (255, 255, 0),
+                                               (256, 255, 256), (257, 256, 0)]:
+                    self.assertEqual(run(program, str(count), str(probe), check=True).stdout,
+                                     f"{expected}\n")
+                self.assertEqual(run(program, "256", "bad").returncode, 2)
+
+    def test_loop_failures_and_repair(self):
+        reviewed = """program {
+            let n = arg(1) % 5;
+            let a[4];
+            let i = 0;
+            let j = 0;
+            while i < n
+                invariant i <= n && j <= 4;
+                decreases n - i;
+            {
+                j = i;
+                a[j] = 9;
+                j = 1;
+                i = i + 1;
+            }
+            assert(i == n);
+            if n { print(a[n - 1]); }
+        }"""
+        self.trusted.write_text(reviewed)
+        command = (self.tool.with_name("gilt-driver"), "runtime", self.source)
+        verify = ("--verify", "--baseline", self.trusted)
+        for backend in ("c", "direct"):
+            build = ("--backend", backend, "--out", self.out)
+            for old, new, reason, token in [
+                ("j = 1", "j = 5", "loop invariant after an iteration", "invariant"),
+                ("j = i", "j = i + 1", "array bounds", "a[j]"),
+                ("i + 1", "i + 0", "strict decrease", "decreases"),
+            ]:
+                candidate = reviewed.replace(old, new)
+                self.source.write_text(candidate)
+                failed = run(*command, *verify, *build)
+                self.assertEqual(failed.returncode, 2, failed)
+                self.assertIn(reason, failed.stderr)
+                self.assertIn(f"at byte {candidate.index(token)}", failed.stderr)
+                self.assertIn("arg(1)=", failed.stderr)
+                self.assertFalse(self.out.exists())
+                run(*command, *build, check=True)
+                trapped = run(self.out / "program", "4")
+                self.assertEqual((trapped.returncode, trapped.stdout), (2, ""), trapped)
+                shutil.rmtree(self.out)
+            for old, new in [("i <= n", "1"), ("n - i", "n"), ("a[j]", "a[i]")]:
+                self.source.write_text(reviewed.replace(old, new))
+                failed = run(*command, *verify, *build)
+                self.assertEqual(failed.returncode, 2)
+                self.assertIn("runtime baseline", failed.stderr)
+                self.assertFalse(self.out.exists())
+            self.source.write_text(reviewed)
+            run(*command, *verify, *build, check=True)
+            self.assertEqual(run(self.out / "program", "4", check=True).stdout, "9\n")
+            self.assertEqual(self.trusted.read_text(), reviewed)
+            shutil.rmtree(self.out)
+
+    def test_loop_entry_and_read_bounds(self):
+        source = """program {
+            let rank16 = 2;
+            let a[2];
+            while rank16 > 0
+                invariant rank16 <= 2;
+                decreases rank16;
+            {
+                rank16 = rank16 - 1;
+                a[rank16] = rank16;
+            }
+            print(a[rank16]);
+        }"""
+        command = (self.tool.with_name("gilt-driver"), "runtime", self.source, "--verify",
+                   "--out", self.out)
+        for edit, reason, token in [
+            (source.replace("<= 2", "< 2"), "loop invariant on entry", "invariant"),
+            (source.replace("print(a[rank16]", "print(a[2]"), "array bounds", "a[2]);"),
+        ]:
+            self.source.write_text(edit)
+            failed = run(*command)
+            self.assertEqual(failed.returncode, 2)
+            self.assertIn(f"{reason} at byte {edit.index(token)}", failed.stderr)
+            self.assertFalse(self.out.exists())
+        self.source.write_text(source)
+        run(*command, check=True)
+        self.assertEqual(run(self.out / "program", check=True).stdout, "0\n")
+
     def test_runtime_arithmetic_paths(self):
         command = (self.tool.with_name("gilt-driver"), "runtime", self.source, "--verify")
         self.source.write_text("""program {
@@ -1807,7 +1995,7 @@ process.on('beforeExit', () => {
         driver = self.tool.with_name("gilt-driver")
         command = (driver, "runtime", self.source, "--verify", "--out", self.out)
         for body in ("let x = arg(arg(1)); assert(x == x);",
-                     "while 1 { assert(1); }", "let a[2]; assert(a[0] == 0);",
+                     "while 1 { assert(1); }", "let a[]; assert(a[0] == 0);",
                      "lines(1) { assert(length > 0); }"):
             self.source.write_text("program { " + body + " }")
             result = run(*command, env=dict(os.environ, CC="/missing", GILT_Z3="/missing"))
@@ -5857,6 +6045,29 @@ test minimum { remainder(-128, -1) == 0 }
             if "wasm" in targets:
                 self.assertTrue((out / "program.wasm").is_file())
             self.check_transfer_exports(out, inputs, expected, [None, None, "eligible", "debit", "credit"])
+
+    @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
+                         "requires Linux x86-64")
+    @unittest.skipUnless(Path("/usr/bin/time").is_file(), "requires GNU time")
+    def test_proof_cache_costs(self):
+        result = run(sys.executable, ROOT / "scripts/check_proof_cache.py", self.tool, check=True)
+        report = json.loads(result.stdout)
+        self.assertIsNone(report["cold_build"]["cache_hits"])
+        self.assertGreaterEqual(len(report["rechecks"]), 2)
+        for sample in [report["cold_build"], *report["rechecks"]]:
+            self.assertGreater(sample["elapsed_ns"], 0)
+            self.assertGreater(sample["peak_rss_kib"], 0)
+        for edit in report["rechecks"]:
+            self.assertEqual((edit["cache_hits"], edit["solver_checks"]), (3, 4))
+            self.assertEqual(edit["clean"]["cache_hits"], 0)
+        for case in ("reviewed", "tool", "options"):
+            self.assertEqual(report["command_hits"][case], [0, 4])
+        self.assertEqual(report["command_hits"]["repeat"], [0, 4])
+        self.assertEqual(report["failures"], {
+            "source": {"x": "255"}, "dependency": {"x": "254"},
+            "project": {"x": "253"}, "reviewed": None, "tool": None, "options": None,
+            "example": None, "modular": None,
+        })
 
     def test_modular_contracts(self):
         weak = ("fn left() -> u8 ensures result <= 1; { 0 } "

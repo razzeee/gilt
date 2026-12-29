@@ -6,8 +6,8 @@
 
 **Blocked by:** 12: Prove modular calls
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Compare diagnostics, witnesses and evidence with clean runs after changing source, dependencies, reviewed inputs, options and tools separately.
-- [ ] Exercise isolated projects and a failing edit followed by repair. Never reuse a stale success.
-- [ ] Report cold build and repeated edit time and peak memory separately, together with cache hits.
+- [x] Compare diagnostics, witnesses and evidence with clean runs after changing source, dependencies, reviewed inputs, options and tools separately.
+- [x] Exercise isolated projects and a failing edit followed by repair. Never reuse a stale success.
+- [x] Report cold build and repeated edit time and peak memory separately, together with cache hits.
