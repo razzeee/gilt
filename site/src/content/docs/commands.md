@@ -253,7 +253,23 @@ one Unicode scalar and four UTF-8 bytes. The zero adds one to both counts.
 The joined label starts with `x`. The slice skips it and keeps the next
 two scalars. A slice at the end can take zero scalars.
 `gilt exhaustive label.gilt` exits with status 3 because the set of possible
-strings is unbounded. Symbolic proof and compiled targets reject strings.
+strings is unbounded. Compiled targets reject strings.
+
+Save this function as `clip.gilt` and run `gilt prove clip.gilt --json`.
+
+```gilt
+fn clip(s: string, start: u64, n: u64) -> string
+    requires s.utf8_bytes <= 32 && start + n <= s.scalar_count;
+    ensures result.scalar_count == n && result.utf8_bytes <= 32;
+{ s.slice(start, n) }
+```
+
+The proof checks that the slice fits and takes at most 32 bytes. Replacing
+`s.scalar_count` in the guard with `s.utf8_bytes` admits invalid ranges.
+For example, `"😀"` has four bytes but only one scalar. The verifier
+replays a failing input and reports the slice's source range. Proof does
+not guarantee host memory or the interpreter's allocation budget. Use
+`gilt samples` for comparisons of string contents.
 
 ## Verify against a reviewed revision
 
