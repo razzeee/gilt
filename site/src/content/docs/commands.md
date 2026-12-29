@@ -56,7 +56,7 @@ test preserved { reply(Err(Underflow(7))) == Some(Err(Underflow(7))) }
 
 This checks that the nested result preserves the error case and its value.
 The [native runtime library](#return-records-to-c) and
-[web modules](#web-value-abi-v1) support nested values. The standalone
+[web modules](#web-value-abi) support nested values. The standalone
 compiler does not.
 
 To try a generic lookup, save this as `lookup.gilt`:
@@ -944,7 +944,7 @@ lists the selected targets on standard error and builds each one once.
 Omit `--emit` with `--target all` to include executables too. A missing
 tool or a failed target leaves the output directory unpublished.
 
-### Web value ABI v1
+### Web value ABI
 
 Use the production compiler to export pure functions with named values:
 
@@ -957,8 +957,12 @@ This command publishes both modules and `build.json` together. It checks
 arguments and arithmetic at runtime. It rejects contracts, generic functions and recursion
 and provides no source proof or translation validation.
 
-JavaScript copies records by
-their exact own field names. Use `number` for `u8`, `bigint` for `u64` and `boolean` for
+Check `build.json` for `gilt-js-v2` and `gilt-wasm-v1`. When migrating
+from `gilt-js-v1`, change byte arguments and expected results such as `7n`
+to `7`, including record fields and case payloads.
+
+JavaScript copies records by their exact own field names.
+Use `number` for `u8`, `bigint` for `u64` and `boolean` for
 flags. Pass a case as `[tag, payload]`. Tags are zero-based numbers in
 declaration order. Use `0n` for an empty case. The module checks nested
 fields, integer ranges, tags and pair lengths before running the function.

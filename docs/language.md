@@ -519,8 +519,8 @@ and arithmetic require individual numeric fields or payloads.
 ### Web runtime ABI
 
 Run `gilt runtime reply.gilt --emit module --out modules` with the production
-compiler. The [web value ABI](../site/src/content/docs/commands.md#web-value-abi-v1)
-uses `gilt-js-v1` and `gilt-wasm-v1` in `build.json`. For the example above,
+compiler. The [web value ABI](../site/src/content/docs/commands.md#web-value-abi)
+uses `gilt-js-v2` and `gilt-wasm-v1` in `build.json`. For the example above,
 JavaScript `wrap([1, [1, {count: 4}]])` returns
 `{outcome: [1, [1, [1, {count: 4}]]]}`. Wasm `wrap(1, 0, 1, 4)` returns
 `[1, 1, 0, 1, 4]`. The zero fills the unused `Ok` payload. Both modules

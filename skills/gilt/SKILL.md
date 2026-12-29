@@ -380,8 +380,9 @@ Run `gilt runtime examples/transfer_result.gilt --emit module --out modules`
 to export `program.mjs` and `program.wasm` together. This mode checks
 inputs and arithmetic at runtime. It rejects contracts, generic functions and recursion
 and provides no source proof or translation validation.
-Web value ABI v1 uses exact field names in JavaScript and declaration
-order in Wasm. JavaScript pairs carry the selected payload. Wasm named
+`gilt-js-v2` uses exact field names and `number` for bytes, including
+record fields and case payloads. `gilt-js-v1` used `bigint` for bytes.
+`gilt-wasm-v1` uses declaration order. JavaScript pairs carry the selected payload. Wasm named
 enums and nested tagged types reserve slots for all payloads after the
 tag. Zero the inactive slots. Cases start at tag zero in declaration
 order. Read unsigned `i64` results with `BigInt.asUintN(64, value)`.
@@ -547,7 +548,7 @@ json decodeHit = { title: string, active: bool, rank: u8, id: u64 };
 ```js
 import {decodeHit} from "./app/program.mjs";
 const hit = decodeHit('{"title":"東京","active":true,"rank":2,"id":"18446744073709551615"}');
-console.log(hit.id === 18446744073709551615n);
+console.log(hit.rank === 2 && hit.id === 18446744073709551615n);
 ```
 
 Pass the original JSON text so the decoder can detect duplicate keys.
@@ -555,7 +556,8 @@ Fields are required by default. Unknown keys, invalid JSON, unpaired surrogates
 and type mismatches throw `TypeError` before the decoder returns a record.
 Use a JSON integer literal from `0` through `255` for `u8`. Encode `u64`
 as a decimal string from `"0"` through `"18446744073709551615"` with ASCII
-digits, no sign and no leading zeroes. Both integer types become `bigint`.
+digits, no sign and no leading zeroes. The decoder returns a `number` for
+`u8` and a `bigint` for `u64`.
 The example prints `true`. The returned record is frozen. The manifest lists
 these decoders under `runtime_only_json`. The solver does not verify decoding.
 

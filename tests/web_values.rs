@@ -80,6 +80,7 @@ fn run(source: &str, host: &str) {
     assert_eq!(report["evidence_kind"], "runtime-checks-only");
     assert!(report["source_proof"].is_null());
     assert_eq!(report["artifacts"].as_array().unwrap().len(), 2);
+    assert_eq!(report["artifacts"][0]["abi"], "gilt-js-v2");
     let output = Command::new("node")
         .current_dir(dir.path().join("modules"))
         .args(["--input-type=module", "-e", &format!(r#"

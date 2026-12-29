@@ -278,6 +278,7 @@ fn browser_json_decodes_exact_immutable_records() {
             assert.deepEqual(page.results, [{}, {title:null}, {title:''}]);
             assert(Object.isFrozen(page.results) && page.results.every(Object.isFrozen));
             assert.deepEqual(decodePage('{"results":[]}'), {results:[]});
+            assert.deepEqual(decodePage('{"results":[{"rank":7}]}').results, [{rank:7}]);
             assert.deepEqual(decodePage('{"results":[],"next":[{"id":null}]}').next, [{id:null}]);
             assert.equal(decodePage('{"results":[{"title":"🦊東"}]}').results[0].title, '🦊東');
             let current = page;
@@ -313,10 +314,10 @@ fn browser_json_decodes_exact_immutable_records() {
             const text = String.raw` { "id":"18446744073709551615","rank":255,
               "active":true,"title":"東京\ud83e\udd8a\u0000\""} `;
             const hit = decodeHit(text);
-            assert.deepEqual(hit, {title:'東京🦊\0"', active:true, rank:255n, id:18446744073709551615n});
+            assert.deepEqual(hit, {title:'東京🦊\0"', active:true, rank:255, id:18446744073709551615n});
             assert(Object.isFrozen(hit));
             assert.deepEqual(decodeHit('{"title":"","active":false,"id":"0","rank":0}'),
-              {title:'', active:false, rank:0n, id:0n});
+              {title:'', active:false, rank:0, id:0n});
             let state = hit;
             const reject = input => {
               assert.throws(() => { state = decodeHit(input); }, TypeError);

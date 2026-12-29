@@ -18,8 +18,15 @@ fn node(module: &str, script: &str) -> String {
 fn published_module_exposes_truncation_shared_by_result_and_postcondition() {
     let dir = tempfile::tempdir().unwrap();
     let source = "fn wide(x:u32)->i64 ensures result == x; { convert<i64>(x) }
-                  fn keep(x:u64)->u64 ensures result == x + 0; { x + 0 }";
+                  fn keep(x:u64)->u64 ensures result == x + 0; { x + 0 }
+                  fn byte(x:u8)->u8 ensures result == x; { x }
+                  fn flag(x:bool)->bool ensures result == x; { x }";
     fs::write(dir.path().join("policy.gilt"), source).unwrap();
+    fs::write(
+        dir.path().join("bindings.gilt"),
+        "json decode = { rank: u8, id: u64, active: bool };",
+    )
+    .unwrap();
     let run = |args: &str| {
         let output = Command::new(env!("CARGO_BIN_EXE_gilt"))
             .current_dir(dir.path())
@@ -29,13 +36,16 @@ fn published_module_exposes_truncation_shared_by_result_and_postcondition() {
         assert!(output.status.success(), "{output:?}");
     };
     run("baseline policy.gilt --out reviewed.json");
-    run("build policy.gilt --baseline reviewed.json --target web --out app");
+    run("build policy.gilt --baseline reviewed.json --target web --view bindings.gilt --out app");
     let module = fs::read_to_string(dir.path().join("app/program.mjs")).unwrap();
     let consumer = "
-        import {keep,wide} from './program.mjs';
+        import {byte,decode,flag,keep,wide} from './program.mjs';
         import assert from 'node:assert/strict';
+        const hit = decode('{\"rank\":7,\"id\":\"9007199254740993\",\"active\":true}');
+        assert.equal(byte(hit.rank),7);
+        assert.equal(flag(hit.active),true);
         assert.equal(wide(4294967295),4294967295n);
-        console.log(String(keep(9007199254740993n)));
+        console.log(String(keep(hit.id)));
         console.log(String(keep(18446744073709551615n)));
     ";
     let expected = "9007199254740993\n18446744073709551615\n";
@@ -54,6 +64,10 @@ fn javascript_checks_each_operation_and_keeps_contract_products_exact() {
          fn neg(x:i32)->i32 { -x }
          fn divide(x:i32,y:i32)->i32 { x / y }
          fn rem(x:i32,y:i32)->i32 { x % y }
+         fn before(x:i32,y:i32)->bool { x < y }
+         fn earlier(x:i64,y:i64)->bool { x < y }
+         fn smaller(x:u64,y:u64)->bool { x < y }
+         fn same(x:u64,y:u64)->bool { x == y }
          fn narrow(x:i64)->i8 { convert<i8>(x) }
          fn extend(x:i16)->i64 { convert<i64>(x) }
          fn exact(x:u32)->u64
@@ -77,6 +91,15 @@ fn javascript_checks_each_operation_and_keeps_contract_products_exact() {
         assert.equal(p.rem(min,-1),0);
         assert.equal(p.divide(-7,3),-2);
         assert.equal(p.rem(-7,3),-1);
+        assert.equal(p.before(min,-1),true);
+        assert.equal(p.before(0,-1),false);
+        assert.equal(p.earlier(-9223372036854775808n,0n),true);
+        assert.equal(p.earlier(-9007199254740993n,-9007199254740992n),true);
+        const low = 9007199254740995n, high = 9007199254740996n;
+        assert.equal(p.smaller(low,high),true);
+        assert.equal(p.smaller(high,low),false);
+        assert.equal(p.same(low,high),false);
+        assert.equal(p.same(high,high),true);
         assert.equal(p.extend(-32768),-32768n);
         assert.equal(p.narrow(-128n),-128);
         for (const x of [-129n,128n]) assert.throws(()=>p.narrow(x),RangeError);
