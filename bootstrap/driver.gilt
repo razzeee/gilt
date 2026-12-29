@@ -1488,7 +1488,9 @@ program {
             emit(10);
         }
     }
-    if invalid == 0 && arg_is(1,"start") && project == 0 && obligation == 0 && prove == 0 {
+    let editor = arg_is(4,"lsp") && arg(3) == 2;
+    if invalid == 0 && arg_is(1,"start") && editor { print("dispatch editor start"); }
+    if invalid == 0 && arg_is(1,"start") && project == 0 && obligation == 0 && prove == 0 && editor == 0 {
         if format == 0 && arg_is(4,"samples") == 0 {
             print("exit 2");
             print("gilt: expected samples SOURCE or fmt SOURCE [--check]");
