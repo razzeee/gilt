@@ -1,4 +1,6 @@
 FILE_CHECKS = {
+    "test FILE --json (passing example)": "Run test typical { true } alone. Require exit 0, one passing example, no functions and no diagnostics.",
+    "test FILE --json (repaired identity)": "Replace the faulty branch with x. Keep the contract and example at 7. Require exit 0, all 256 inputs verified and one passing example.",
     "check FILE (repaired identity)": "Keep the contract and example, replace the faulty branch with x. Require exit 0, 256 admitted of 256 and zero tests run.",
     "check FILE --json (byte witnesses)": "For each byte i require x != i on identity. Expect witness i and i + 1 admitted inputs.",
     "check FILE --json (arithmetic)": "Check x+1, y-1 and 1/z on bytes. Require arithmetic spans and witnesses x=255, y=0 and z=0 with counts 256, 1 and 1.",
@@ -25,7 +27,7 @@ FIXTURES = {
     "induction": "Break the inductive step while preserving initialization. Check the failing obligation.",
     "project": "Use a two-file project and a nested selection. Check file IDs, phases and final status.",
     "domain": "Use a byte identity wrong only at 255. Check the input count, witness and source span.",
-    "file-test": "Use an example passing at 7 and identity wrong at 255. Require exit 1, the span and witness 255. Repair and check all 256 inputs.",
+    "file-test": "Use an example passing at 7 and identity wrong at 255. Require exit 1, one passing example, the span and witness 255.",
     "samples": "Run only the passing example at 7 on identity wrong at 255. Require one pass and no exhaustive claim.",
     "examples": "Use tests/a.gilt::one returning true and tests/b.gilt::two returning false. Check IDs and selected counts.",
     "bench": "Run byte identity and negation benchmarks. Check workload IDs, sample counts and results against the inputs.",
