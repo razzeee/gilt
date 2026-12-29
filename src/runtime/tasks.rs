@@ -12,6 +12,8 @@ struct SharedInput {
 pub(super) struct Tasks {
     pub(super) functions: String,
     pub(super) handles: BTreeMap<String, (usize, bool)>,
+    pub(super) channels: BTreeMap<String, usize>,
+    senders: BTreeSet<usize>,
     pending: BTreeMap<usize, Option<SharedInput>>,
     depth: Option<usize>,
     base: usize,
@@ -44,6 +46,8 @@ impl Parser<'_> {
         self.tasks.base = self.tasks.handles.len();
         let required = u8::from(self.tasks.timed);
         let body = self.block()?;
+        self.tasks.channels.retain(|_, d| *d <= self.depth);
+        self.tasks.senders.retain(|slot| *slot < self.tasks.base);
         self.tasks.depth = depth;
         self.tasks
             .handles
@@ -91,6 +95,7 @@ impl Parser<'_> {
             || reserved_variable(name)
             || self.vars.contains_key(name)
             || self.tasks.handles.contains_key(name)
+            || self.tasks.channels.contains_key(name)
         {
             return Err(self.error("expected a fresh task name"));
         }
@@ -211,11 +216,13 @@ impl Parser<'_> {
         Ok(source)
     }
 
-    pub(super) fn spawn_task(&mut self) -> Parsed<(String, Step)> {
+    fn new_task(&mut self) -> Parsed<(String, usize)> {
         if self.tasks.depth != Some(self.depth) {
-            return Err(self.error("spawn must appear directly inside a task scope"));
+            return Err(self.error(&format!(
+                "{} must appear directly inside a task scope",
+                self.peek()
+            )));
         }
-        let id = self.i;
         let slot = self.tasks.handles.len();
         if slot == 64 {
             return Err(self.error("active scopes accept at most 64 children in total"));
@@ -224,6 +231,12 @@ impl Parser<'_> {
         let handle = self.task_name()?;
         self.i += 1;
         self.expect("(")?;
+        Ok((handle, slot))
+    }
+
+    pub(super) fn spawn_task(&mut self) -> Parsed<(String, Step)> {
+        let id = self.i;
+        let (handle, slot) = self.new_task()?;
         let param = self.task_name()?;
         self.i += 1;
         self.expect("=")?;
@@ -310,6 +323,99 @@ impl Parser<'_> {
         ))
     }
 
+    fn channel_name(&mut self) -> Parsed<String> {
+        let name = self.peek().to_owned();
+        if self.tasks.channels.get(&name) != Some(&self.depth) {
+            return Err(self.error("expected a channel directly in its declaring scope"));
+        }
+        self.i += 1;
+        Ok(name)
+    }
+
+    pub(super) fn channel_statement(&mut self, op: &str) -> Parsed<(String, Step)> {
+        if op == "channel" {
+            if self.tasks.depth != Some(self.depth) {
+                return Err(self.error("declare a channel directly inside a task scope"));
+            }
+            self.i += 1;
+            let name = self.fresh_name()?;
+            self.expect("[")?;
+            let Ok(capacity @ 1..=64) = self.peek().parse::<u64>() else {
+                return Err(self.error("expected a channel capacity of 1 through 64"));
+            };
+            self.i += 1;
+            self.expect("]")?;
+            self.expect(";")?;
+            self.tasks.channels.insert(name.clone(), self.depth);
+            return Ok((
+                format!("Channel channel_{name}=new_channel({capacity});"),
+                Step::Task,
+            ));
+        }
+        let (handle, slot) = self.new_task()?;
+        let channel = self.channel_name()?;
+        self.expect(",")?;
+        self.expect("move")?;
+        self.expect("(")?;
+        let source = self.moved_input()?;
+        self.expect(")")?;
+        self.expect(")")?;
+        self.expect(";")?;
+        self.tasks.handles.insert(handle, (slot, false));
+        self.tasks.senders.insert(slot);
+        Ok((
+            format!(
+                "send_buffer(&channel_{channel},v_{source},len_{source},cap_{source},&remaining);
+v_{source}=NULL; len_{source}=cap_{source}=0;"
+            ),
+            Step::Task,
+        ))
+    }
+
+    pub(super) fn close_channel(&mut self) -> Parsed<(String, Step)> {
+        self.i += 2;
+        let channel = self.channel_name()?;
+        self.expect(")")?;
+        self.expect(";")?;
+        Ok((format!("close_channel(&channel_{channel});"), Step::Task))
+    }
+
+    fn destination(&mut self) -> Parsed<String> {
+        self.expect(",")?;
+        let name = self.peek().to_owned();
+        self.check_buffer(&name)?;
+        if self.lists.contains_key(&name) {
+            return Err(self.error("expected a byte buffer destination"));
+        }
+        self.access(&name, self.tokens[self.i].start, Access::Write)?;
+        self.i += 1;
+        Ok(format!("&v_{name},&len_{name},&cap_{name}"))
+    }
+
+    pub(super) fn task_result(&mut self, name: String) -> Parsed<(String, Step)> {
+        let value = if self.peek() == "receive" {
+            self.i += 2;
+            let channel = self.channel_name()?;
+            let dest = self.destination()?;
+            format!("receive_buffer(&channel_{channel},{dest})")
+        } else if self.peek() == "poll" {
+            let slot = self.task_handle("poll")?;
+            format!("poll_send({slot})")
+        } else {
+            let slot = self.task_handle("join")?;
+            if self.tasks.senders.contains(&slot) {
+                let dest = self.destination()?;
+                format!("join_send({slot},{dest})")
+            } else {
+                format!("join_task({slot})")
+            }
+        };
+        self.expect(")")?;
+        self.expect(";")?;
+        self.vars.insert(name.clone(), 0);
+        Ok((format!("U v_{name}={value};"), Step::Task))
+    }
+
     fn task_handle(&mut self, operation: &str) -> Parsed<usize> {
         let token = self.i;
         self.i += 2;
@@ -330,9 +436,10 @@ impl Parser<'_> {
                 *slot
             }
         };
+        if operation == "poll" && !self.tasks.senders.contains(&slot) {
+            return Err(self.error("expected a send handle"));
+        }
         self.i += 1;
-        self.expect(")")?;
-        self.expect(";")?;
         if self.tasks.pending.remove(&slot).is_some() && operation == "join" {
             self.suspend(token);
         }
@@ -341,15 +448,11 @@ impl Parser<'_> {
 
     pub(super) fn cancel_task(&mut self) -> Parsed<(String, Step)> {
         let slot = self.task_handle("cancel")?;
+        self.expect(")")?;
+        self.expect(";")?;
         Ok((
             format!("check_deadline(); cancel_task({slot});"),
             Step::Task,
         ))
-    }
-
-    pub(super) fn join_task(&mut self, name: String) -> Parsed<(String, Step)> {
-        let slot = self.task_handle("join")?;
-        self.vars.insert(name.clone(), 0);
-        Ok((format!("U v_{name}=join_task({slot});"), Step::Task))
     }
 }

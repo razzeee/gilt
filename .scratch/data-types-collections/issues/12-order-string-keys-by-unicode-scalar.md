@@ -12,7 +12,7 @@
 
 Set the status to `ready-for-agent` once all external blockers are done. The tracker checks local blockers separately.
 
-**Status:** blocked
+**Status:** ready-for-agent
 
 - [ ] Compare iteration with independently enumerated Unicode scalar order, including supplementary characters and embedded zeroes.
 - [ ] Keep composed and decomposed keys distinct. Reject floating-point keys with a localized type error.

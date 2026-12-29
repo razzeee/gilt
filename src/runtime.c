@@ -199,12 +199,23 @@ static void bound_failure_output(int status);
 #ifdef GILT_TASKS
 #include <inttypes.h>
 typedef enum { PENDING, RUNNING, SUCCEEDED, FAILED, CANCELLED, EXPIRED } TaskState;
+typedef enum { SEND_PENDING, SENT, CHANNEL_CLOSED, SEND_CANCELLED, SEND_FAILED } SendResult;
+typedef struct { size_t capacity, count; int closed; U id; } Channel;
+static Channel new_channel(size_t capacity) {
+    Channel channel={.capacity=capacity};
+#ifdef GILT_TASK_TRACE
+    static U next_channel_id;
+    channel.id=next_channel_id++;
+#endif
+    return channel;
+}
 typedef struct Task {
     U (*run)(struct Task *);
     U input, result;
     TaskState state;
     uint8_t *data;
     U len, cap, *budget;
+    Channel *channel;
 } Task;
 typedef struct TaskScope {
     struct TaskScope *parent;
@@ -259,7 +270,7 @@ static const char *expected_event(void) {
     if(!strncmp(line,"failure ",8)) return "a recorded failure";
     static const char *const kinds[]={
         "spawn","run","yield","wake","failed","cancelled","expired","succeeded",
-        "deadline","tick","wall"
+        "deadline","tick","wall","wait","sent","received","close","closed","withdrawn"
     };
     static const char *const completions[]={"stdout","number","hex","byte","text","flush"};
     U value;
@@ -364,8 +375,84 @@ static void spawn_task(Task task) {
     trace_event("spawn",task_ids[task_count-1]);
 #endif
 }
+static void decide_send(Task *task,SendResult result) {
+    task->result=result;
+    if(result==SEND_CANCELLED) {
+        task->state=CANCELLED;
+        trace_event("cancelled",task_ids[task-tasks]);
+        return;
+    }
+    if(task->state==RUNNING) trace_event("wake",task_ids[task-tasks]);
+    task->state=SUCCEEDED;
+    if(result==SENT) task->channel->count++;
+    trace_event(result==SENT?"sent":result==CHANNEL_CLOSED?"closed":"withdrawn",task_ids[task-tasks]);
+    trace_event("succeeded",task_ids[task-tasks]);
+}
+static void send_buffer(Channel *channel,uint8_t *data,U len,U cap,U *budget) {
+    check_deadline();
+    spawn_task((Task){.channel=channel,.data=data,.len=len,.cap=cap,.budget=budget});
+    Task *task=&tasks[task_count-1];
+    trace_event("run",task_ids[task_count-1]);
+    if(channel->closed) decide_send(task,CHANNEL_CLOSED);
+    else if(channel->count<channel->capacity) decide_send(task,SENT);
+    else {
+        task->state=RUNNING;
+        trace_event("wait",task_ids[task_count-1]);
+    }
+}
+static U poll_send(size_t slot) {
+    check_deadline();
+    return tasks[slot].result;
+}
+static void close_channel(Channel *channel) {
+    check_deadline();
+    if(channel->closed) return;
+    trace_event("close",channel->id);
+    channel->closed=1;
+    for(size_t i=task_scope->base;i<task_count;i++)
+        if(tasks[i].channel==channel && tasks[i].state==RUNNING)
+            decide_send(&tasks[i],CHANNEL_CLOSED);
+}
+static void take_buffer(Task *task,uint8_t **data,U *len,U *cap) {
+    free(*data);
+    *task->budget+=*cap;
+    *data=task->data;
+    *len=task->len;
+    *cap=task->cap;
+    task->data=NULL;
+    task->budget=NULL;
+}
+static U join_send(size_t slot,uint8_t **data,U *len,U *cap) {
+    check_deadline();
+    Task *task=&tasks[slot];
+    if(task->state==RUNNING) decide_send(task,SEND_FAILED);
+    if(task->result!=SENT) take_buffer(task,data,len,cap);
+    return task->result;
+}
+static U receive_buffer(Channel *channel,uint8_t **data,U *len,U *cap) {
+    check_deadline();
+    for(size_t i=task_scope->base;i<task_count;i++) {
+        Task *task=&tasks[i];
+        if(task->channel!=channel || task->result!=SENT || !task->budget) continue;
+        trace_event("received",task_ids[i]);
+        channel->count--;
+        for(size_t j=i+1;j<task_count;j++) {
+            if(tasks[j].channel==channel && tasks[j].state==RUNNING) {
+                decide_send(&tasks[j],SENT);
+                break;
+            }
+        }
+        take_buffer(task,data,len,cap);
+        return SENT;
+    }
+    return channel->closed?CHANNEL_CLOSED:SEND_PENDING;
+}
 static void cancel_task(size_t slot) {
     Task *task=&tasks[slot];
+    if(task->channel) {
+        if(task->state==RUNNING) decide_send(task,SEND_CANCELLED);
+        return;
+    }
     if(task->state==PENDING || task->state==RUNNING) {
         task->state=CANCELLED;
         trace_event("cancelled",task_ids[slot]);
@@ -403,6 +490,11 @@ static void yield_task(void) {
 static void drain_tasks(void) {
     for(size_t i=task_scope->base;i<task_count;i++) run_task(i);
     check_deadline();
+    for(size_t i=task_scope->base;i<task_count;i++) {
+        Task *task=&tasks[i];
+        if(task->channel && task->state==RUNNING) decide_send(task,CHANNEL_CLOSED);
+        release_input(task);
+    }
     task_count=task_scope->base;
     task_scope=task_scope->parent;
 }
@@ -434,7 +526,10 @@ static _Noreturn void fail(const char *msg) {
         active_task->state=FAILED;
         trace_event("failed",task_ids[active_task-tasks]);
     }
-    for(size_t i=0;i<task_count;i++) cancel_task(i);
+    for(size_t i=0;i<task_count;i++) {
+        cancel_task(i);
+        if(tasks[i].channel) release_input(&tasks[i]);
+    }
 #ifdef GILT_TASK_TRACE
     char failure[sizeof events[0]];
     if(snprintf(failure,sizeof failure,"failure %s",msg)>=(int)sizeof failure)
