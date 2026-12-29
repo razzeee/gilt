@@ -329,6 +329,10 @@ _Static_assert((GILT_TASK_BYTES)>=0,"invalid task byte limit");
 #define GILT_TASK_BATCH 64
 #endif
 _Static_assert((GILT_TASK_BATCH)>0,"invalid task batch size");
+#ifndef GILT_TASK_WORKERS
+#define GILT_TASK_WORKERS 1
+#endif
+_Static_assert((GILT_TASK_WORKERS)>=1 && (GILT_TASK_WORKERS)<=64,"invalid task worker count");
 typedef enum { PENDING, RUNNING, SUCCEEDED, FAILED, CANCELLED, EXPIRED } TaskState;
 typedef struct {
     uint8_t *data;
@@ -507,6 +511,97 @@ static int record_completion(const char *kind,int failed) {
 #endif
 static void check_deadline(void);
 static _Noreturn void fail(const char *msg);
+#if (GILT_TASK_WORKERS)>1
+#include <pthread.h>
+#include <setjmp.h>
+typedef struct {
+    pthread_mutex_t lock;
+    TaskScope *scope, *expired;
+    Task *slots;
+    size_t next, end;
+    const char *failure;
+} TaskPool;
+static _Thread_local TaskPool *pool;
+static _Thread_local jmp_buf worker_exit;
+static _Noreturn void stop_worker(const char *message,TaskScope *expired) {
+    pthread_mutex_lock(&pool->lock);
+    if(!pool->failure) {
+        pool->failure=message;
+        pool->expired=expired;
+        if(!expired && active_task) active_task->state=FAILED;
+    }
+    pthread_mutex_unlock(&pool->lock);
+    longjmp(worker_exit,1);
+}
+static void lock_worker(void) {
+    pthread_mutex_lock(&pool->lock);
+    if(pool->failure) {
+        pthread_mutex_unlock(&pool->lock);
+        longjmp(worker_exit,1);
+    }
+}
+static int help_pool(void) {
+    lock_worker();
+    while(pool->next<pool->end) {
+        Task *task=&pool->slots[pool->next++];
+        if(task->state!=PENDING) continue;
+        task->state=RUNNING;
+        pthread_mutex_unlock(&pool->lock);
+        Task *parent=active_task;
+        active_task=task;
+        check_deadline();
+        U result=task->run(task);
+        check_deadline();
+        lock_worker();
+        task->result=result;
+        task->state=SUCCEEDED;
+        pthread_mutex_unlock(&pool->lock);
+        active_task=parent;
+        return 1;
+    }
+    pthread_mutex_unlock(&pool->lock);
+    return 0;
+}
+static void *work(void *context) {
+    pool=context;
+    task_scope=pool->scope;
+    if(!setjmp(worker_exit)) while(help_pool()) {}
+    active_task=NULL;
+    pool=NULL;
+    return NULL;
+}
+static void run_pool(void) {
+#ifdef GILT_TASK_TRACE
+    if(recording || replaying) return;
+#endif
+    size_t pending=0;
+    for(size_t i=task_scope->base;i<task_count;i++)
+        if(tasks[i].state==PENDING) pending++;
+    if(pending<2) return;
+    TaskPool batch={.lock=PTHREAD_MUTEX_INITIALIZER,.scope=task_scope,
+                    .slots=tasks,.next=task_scope->base,.end=task_count};
+    pthread_t workers[(GILT_TASK_WORKERS)-1];
+    size_t started=0;
+    pthread_mutex_lock(&batch.lock);
+    while(started+1<pending && started+1<(GILT_TASK_WORKERS)) {
+        if(pthread_create(&workers[started],NULL,work,&batch)) {
+            batch.failure="task worker creation failed";
+            break;
+        }
+        started++;
+    }
+    pthread_mutex_unlock(&batch.lock);
+    work(&batch);
+    for(size_t i=0;i<started;i++) pthread_join(workers[i],NULL);
+    pthread_mutex_destroy(&batch.lock);
+    if(batch.expired)
+        for(size_t i=batch.expired->base;i<task_count;i++)
+            if(tasks[i].state==PENDING || tasks[i].state==RUNNING) tasks[i].state=EXPIRED;
+    if(batch.failure) fail(batch.failure);
+    for(size_t i=task_scope->base;i<task_count;i++)
+        if(!tasks[i].channel) release_input(&tasks[i]);
+}
+#endif
 static void begin_scope(TaskScope *scope,int timed,U deadline) {
     if(task_scope && task_scope->timed && task_scope->deadline<deadline)
         deadline=task_scope->deadline;
@@ -657,6 +752,9 @@ static void cancel_task(size_t slot) {
 }
 static void run_task(size_t slot) {
     Task *task=&tasks[slot];
+#if (GILT_TASK_WORKERS)>1
+    if(task->state==PENDING) run_pool();
+#endif
     if(task->state==PENDING) {
         check_deadline();
         Task *parent=active_task;
@@ -673,6 +771,13 @@ static void run_task(size_t slot) {
 }
 static void yield_task(void) {
     check_deadline();
+#if (GILT_TASK_WORKERS)>1
+    if(pool) {
+        help_pool();
+        check_deadline();
+        return;
+    }
+#endif
     trace_event("yield",task_ids[active_task-tasks]);
     for(size_t i=task_scope->base;i<task_count;i++) {
         if(tasks[i].state==PENDING) {
@@ -724,6 +829,9 @@ static void bound_failure_output(int status) {
 #endif
 static _Noreturn void fail(const char *msg) {
 #ifdef GILT_TASKS
+#if (GILT_TASK_WORKERS)>1
+    if(pool) stop_worker(msg,NULL);
+#endif
     if(active_task && active_task->state==RUNNING) {
         active_task->state=FAILED;
         trace_event("failed",task_ids[active_task-tasks]);
@@ -913,6 +1021,9 @@ static void check_deadline(void) {
     TaskScope *expired=task_scope;
     while(expired->parent && expired->parent->timed && now>=expired->parent->deadline)
         expired=expired->parent;
+#if (GILT_TASK_WORKERS)>1
+    if(pool) stop_worker("deadline expired",expired);
+#endif
     for(size_t i=expired->base;i<task_count;i++)
         if(tasks[i].state==PENDING || tasks[i].state==RUNNING) {
             tasks[i].state=EXPIRED;
