@@ -402,8 +402,11 @@ a NaN with itself. Use `x.is_finite`, `x.is_infinite` and `x.is_nan` to
 classify an `f32` in a body, contract or test.
 
 Use `gilt samples` for concrete calls. The full input domain exceeds the
-exhaustive limit. Tagged payloads, recursive signatures, symbolic proofs
-and exports remain unsupported for `f32`.
+exhaustive limit. `gilt prove` checks binary32 operations in bodies and
+contracts, including each rounding step. A counterexample reports the
+input precision and hexadecimal bits. Replay preserves the sign of zero.
+For NaNs, only the classification is guaranteed. Tagged payloads, recursive
+signatures and exports remain unsupported for `f32`.
 
 In pure function signatures, `string` denotes immutable Unicode text. It
 remains an identifier elsewhere. Write literals on one line in UTF-8 between

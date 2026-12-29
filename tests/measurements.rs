@@ -160,9 +160,6 @@ fn samples_cannot_certify_the_full_f32_domain() {
     assert_eq!(report.functions[0].status, "inconclusive");
     assert_eq!(report.diagnostics[0].code, "verification-limit");
     assert!(report.diagnostics[0].message.contains("gilt samples"));
-    let proof = gilt::symbolic::prove(source, None, "unused");
-    assert_eq!(proof.report.diagnostics[0].code, "unsupported");
-    assert!(proof.queries.is_empty());
     let mut program = syntax::parse(source).unwrap();
     engine::typecheck(&mut program).unwrap();
     assert!(gilt::native::emit(&program).unwrap_err().contains("f32"));

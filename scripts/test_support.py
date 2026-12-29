@@ -38,7 +38,7 @@ class Support(unittest.TestCase):
 
     def test_unrelated_errors_at_the_parameter_are_not_type_rejections(self):
         for compiler, status, scalar, diagnostic in (
-            ("production", 1, "f32", {"code": "syntax", "message":
+            ("production", 1, "f64", {"code": "syntax", "message":
                 "expected `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`, or `bool`"}),
             ("production", 1, "string", {"code": "unsupported", "message":
                 "symbolic verification does not support `string`"}),
@@ -104,11 +104,11 @@ class Support(unittest.TestCase):
         self.assertTrue(all(row["matches"] for row in rows), rows)
         proofs = [r for r in rows if r["command"] == "prove probe.gilt --json"]
         self.assertEqual({r["type"] for r in proofs if r["source_proof"] == "passed"},
-                         {"bool", "u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64"})
+                         {"bool", "u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64", "f32"})
         replay = {r["type"]: r["certificate_replay"] for r in rows if "--replay" in r["command"]}
         self.assertEqual(replay, {"bool": "passed", "u16": "failed"})
         self.assertEqual({r["type"] for r in proofs if r["expected"] == "unsupported"},
-                         {"string", "f32", "f64"})
+                         {"string", "f64"})
 
     def test_source_proof_does_not_establish_artifact_evidence(self):
         artifact = {"target": "web", "backend": "javascript", "abi": "es-module",

@@ -114,7 +114,7 @@ impl Encoder<'_> {
 
     pub(super) fn abstract_result(&mut self, ty: Type) -> String {
         let name = format!("v{}", self.definitions.len());
-        let sort = if ty == Type::Bool { "Bool" } else { "Int" };
+        let sort = super::sort(ty);
         self.definitions
             .push(format!("(declare-const {name} {sort})"));
         if ty == Type::String {
@@ -132,12 +132,12 @@ impl Encoder<'_> {
     }
 
     fn label(&mut self, n: String, b: String, prefix: Prefix, safe: String) -> Term {
-        let value = self.bind(n, false);
-        let bytes = self.bind(b, false);
+        let value = self.bind(n, Type::Int);
+        let bytes = self.bind(b, Type::Int);
         self.strings.values.insert(value.clone(), (bytes, prefix));
         Term {
             value,
-            safe: self.bind(safe, true),
+            safe: self.bind(safe, Type::Bool),
         }
     }
 
@@ -179,7 +179,7 @@ impl Encoder<'_> {
     }
 
     pub(super) fn slice(&mut self, input: Term, start: Term, count: Term) -> Result<Term, String> {
-        let end = self.bind(format!("(+ {} {})", start.value, count.value), false);
+        let end = self.bind(format!("(+ {} {})", start.value, count.value), Type::Int);
         let safe = and([
             input.safe,
             start.safe,
@@ -238,11 +238,11 @@ impl Encoder<'_> {
                 sum
             }
             Prefix::Slice(input, start, left) => {
-                let end = self.bind(format!("(+ {start} {index})"), false);
+                let end = self.bind(format!("(+ {start} {index})"), Type::Int);
                 format!("(- {} {left})", self.prefix(&input, &end)?)
             }
             Prefix::Join(a, b) => {
-                let offset = self.bind(format!("(- {index} {a})"), false);
+                let offset = self.bind(format!("(- {index} {a})"), Type::Int);
                 let left = self.prefix(&a, index)?;
                 let right = self.prefix(&b, &offset)?;
                 format!(
@@ -256,6 +256,6 @@ impl Encoder<'_> {
                 format!("(ite {c} {left} {right})")
             }
         };
-        Ok(self.bind(value, false))
+        Ok(self.bind(value, Type::Int))
     }
 }
