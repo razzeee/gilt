@@ -185,8 +185,23 @@ fits `i8`. Run `gilt prove adjust.gilt` to prove that the guard admits
 inputs and that every admitted sum fits `i8`. Remove the lower bound and
 run `gilt exhaustive adjust.gilt` again. The first failure is -128 plus
 -128. The contract can compute -256, but the body overflows on that pair.
-`int8` names the same type
-as `i8`. Compiled targets reject signed bytes and unary minus.
+`int8` names the same type as `i8`. Compiled targets reject signed integers
+and unary minus.
+
+One `i16` input also fits the exhaustive limit. For `i32` or `i64` inputs,
+use `gilt prove`. Save this example as `flip.gilt`:
+
+```gilt
+fn flip(x: int64) -> i64
+    ensures result == (if x == -9223372036854775808 { x } else { -x });
+{
+    if x == -9223372036854775808 { x } else { -x }
+}
+```
+
+`gilt prove flip.gilt` checks that the function preserves the minimum and
+negates every other input safely. Replace the body with `{ -x }` and run
+the proof again to see the overflow at -9223372036854775808.
 
 ## Verify against a reviewed revision
 
@@ -1727,6 +1742,39 @@ helpers. On failure in a timed scope, the runtime settles all child outcomes
 before reporting them. It allows 100 ms for diagnostics and buffered output
 to finish. If a pipe stays full, the program exits with status 2 and can
 lose diagnostics or output still in its buffer.
+
+### Replay a cooperative task schedule
+
+Build a separate test executable from the C file in the `timed` example:
+
+```sh
+gcc -DGILT_TASK_TRACE=256 timed/program.c -o timed-trace
+GILT_TASK_RECORD=run.trace ./timed-trace
+GILT_TASK_REPLAY=run.trace ./timed-trace
+```
+
+Use a new recording file and keep stdout and stderr open.
+The trace stores clock readings and errors,
+effective deadlines, task creation and execution order, yields, wakeups and
+terminal outcomes and runtime failure reasons. Task IDs in the trace and
+diagnostics start at zero and follow spawn order across scopes. Task
+arguments and results stay out of the file.
+
+Recording writes to stdout and saves the success or failure of each
+stdout check, write and flush. Replay uses those outcomes and the recorded
+clock without writing to stdout. Diagnostics still go to stderr. Supply
+the same arguments. The trace omits output bytes, so it cannot detect a
+change in the value printed by the same operation.
+
+Tracing requires a task scope. Before running any statements, recording and
+replay reject programs that read files or documents or use `read_lists`
+or `write_lists`, even outside a task scope.
+Replay checks each scheduling decision and reports the first
+mismatch by event number, starting at one. Trace errors exit with status 3.
+On a timed failure, the runtime saves the trace before printing diagnostics.
+Both share the 100 ms limit. A slow recording can leave an incomplete file.
+Reaching the 256-event limit marks this trace incomplete. Replay rejects
+incomplete files, including files missing the final `complete` line.
 
 ### Run a numeric loop without GCC
 

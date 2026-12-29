@@ -6,7 +6,7 @@
 
 **Blocked by:** 11: Check signed division and remainder
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Exhaust i16 in ascending order. Wider inputs report incomplete enumeration and receive symbolic checks instead.
-- [ ] Both spellings accept each minimum and maximum. Reject adjacent invalid literals and replay exact i64 values without rounding.
+- [x] Exhaust i16 in ascending order. Wider inputs report incomplete enumeration and receive symbolic checks instead.
+- [x] Both spellings accept each minimum and maximum. Reject adjacent invalid literals and replay exact i64 values without rounding.
