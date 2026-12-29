@@ -858,6 +858,23 @@ index `0`. The program prints `255`, `0` and `0` on separate lines.
 Replace the body in `packet.gilt` with `{ convert<u8>(length) }` and rerun
 `check`. The first failing length is 256.
 
+For signed adjustments, build the [temperature example](https://github.com/razzeee/gilt/blob/main/tests/fixtures/adjust.gilt)
+with the installed C backend:
+
+```sh
+cp tests/fixtures/adjust.gilt adjust.gilt
+second/gilt check adjust.gilt
+second/gilt build adjust.gilt --baseline tests/fixtures/adjust.gilt --target native --backend c --out adjust-app
+printf '0 -120 -8\n0 -120 -9\n0 127 1\n' | adjust-app/program
+```
+
+`check` tries all 65,536 pairs. The program prints `-128`, `-120` and `127`.
+It keeps the original reading when the sum falls outside the signed byte
+range. Replace the first guard with `false` in `adjust.gilt` and run
+`second/gilt prove adjust.gilt --baseline tests/fixtures/adjust.gilt --json`.
+The report points to `reading + delta` and gives a pair whose sum is below
+`-128`.
+
 To check a Unicode label policy, keep the reviewed file separate from the
 copy you edit:
 
@@ -865,13 +882,45 @@ copy you edit:
 cp tests/fixtures/label-slice.gilt candidate.gilt
 second/gilt prove candidate.gilt --baseline tests/fixtures/label-slice.gilt --json
 second/gilt samples candidate.gilt
+second/gilt build candidate.gilt --baseline tests/fixtures/label-slice.gilt --target native --out labels
 ```
 
 The proof checks that every admitted slice has the requested scalar count
 and fits in 32 UTF-8 bytes. It assumes enough memory for the result.
 The examples check concrete values, including an empty label and a slice
-containing an emoji. The standalone stage supports these strings in inline
-proofs and examples. It cannot build an executable for this policy.
+containing an emoji. The installed C backend runs the examples when it
+starts `labels/program`. To call the policy from C, compile the published
+source with `GILT_LIBRARY` to omit the example runner:
+
+```sh
+cat > caller.c <<'EOF'
+#include <stdint.h>
+#include <stdio.h>
+typedef struct { const uint8_t *data; uint64_t len; } gilt_utf8;
+int32_t gilt_c_v1_label(gilt_utf8, uint64_t, uint64_t, gilt_utf8 *);
+void gilt_utf8_release(gilt_utf8 *);
+
+int main(void) {
+    const uint8_t bytes[] = "a😀é";
+    gilt_utf8 input = {bytes, sizeof bytes - 1}, out = {0};
+    int status = gilt_c_v1_label(input, 1, 2, &out);
+    if (status) return status;
+    fwrite(out.data, 1, out.len, stdout);
+    gilt_utf8_release(&out);
+}
+EOF
+cc -std=c11 -DGILT_LIBRARY labels/program.c caller.c -o caller
+./caller
+```
+
+The caller prints `😀é`. Keep the input bytes readable until the call
+returns. Start and count use Unicode scalars. The returned bytes remain
+valid after you free the input. Release each successful result once.
+The output stays unchanged on failure. Status 1 means invalid arguments
+or malformed UTF-8, 2 means allocation failed or exceeded the 1 MiB call
+budget, and 3 means a precondition or slice bounds check failed.
+The installed stage exports string results with `string` and `u64`
+parameters. Use addition for arithmetic in label preconditions.
 
 To try an edition 1 project, use a new directory:
 
@@ -1844,23 +1893,42 @@ at the destination. Both `build` and `runtime` look up `sha256sum` on
 the destination's `PATH`.
 
 Standalone `build` and `runtime` write `build.json` with the source,
-baseline and artifact digests. `compiler_sha256` hashes the stage's
-component checksum list.
+baseline and artifact digests. When present, `compiler_sha256` hashes the
+stage's component checksum list.
 `source_proof.status: passed` covers the source under the reviewed contracts.
 Single-file builds include named examples in the source proof.
 `startup: passed` means the native program accepted empty input or Node
 loaded the module. C and web startup run the named examples. Direct startup
 does not execute them. Wasm and `runtime` artifacts skip
-startup. `runtime` also skips source proof. Standalone builds run no
-external application requests or independent translation checks, so `execution` and
-`translation_validation` both read `not-run`. The standalone compiler
-rejects `--require-translation-validation` before publication.
+startup. `runtime` also skips source proof. By default, `execution` and
+`translation_validation` both read `not-run`.
+
+To require independent validation, set `GILT_TRANSLATION_CHECKER` to the
+absolute path of a reviewed production gilt executable. The installed
+driver calls its `validate-translation` command on the staged source and
+executable. The destination needs no Rust toolchain.
 
 ```sh
 echo 'fn echo(x: u8) -> u8 ensures result == x; { x }' > reviewed.gilt
 cp reviewed.gilt single.gilt
-second/gilt build single.gilt --baseline reviewed.gilt --backend direct --out standalone-app
+export GILT_TRANSLATION_CHECKER="$(command -v gilt)"
+second/gilt build single.gilt --baseline reviewed.gilt --backend direct \
+  --require-translation-validation --translation-timeout-ms 10000 --out standalone-app
 ```
+
+This check supports one Linux x86-64 direct executable with one function,
+one `u8` parameter, no preconditions and a `u8` or `bool` result. The driver
+accepts the canonical `linux-x86-64-u8-v1` report only when both digests
+match and all 256 inputs pass without arithmetic traps. The checker simulates
+one decimal request per process, `0 <u8>` followed by LF and EOF. It trusts
+the source parser, type checker, evaluator, instruction decoder and fixed
+I/O routines with successful reads and full writes. See `protocol` and
+`translation_trust` in the artifact. `execution` stays `not-run`.
+
+The timeout defaults to 10000 ms and accepts 0 through 60000. Zero expires
+immediately. A missing checker, timeout, mismatch, incomplete report or
+unsupported target combination blocks publication. For a failed check,
+`--json` includes the checker's output in `checker_output`.
 
 Keep a trusted copy of `standalone-app/build.json`. Copy the `sha256`
 value for `program` into `digest` when prompted. Check the bytes before
@@ -2091,6 +2159,17 @@ the four-byte limit. An empty file succeeds even with a limit of zero.
 The argument index must be a positive integer literal. A missing argument
 or path returns `missing`. A limit larger than the fixed byte array returns
 `size_limit` before the runtime opens the file.
+
+Run `gilt runtime config.gilt --emit module --out web-config` to check
+the target restriction. Expect `runtime-target` at `file.read` and no
+output directory. `gilt build --target web` also rejects native file
+calls. The editor checks imports without selecting a target. Removing
+`import std.v1.file;` makes `gilt lsp` flag the first file call.
+
+The `examples/reading` application shares a policy and JSON schemas
+between a browser and a native host. The browser supplies bytes to the
+policy adapter. Use the Cargo compiler for both builds because the
+installed self-hosted compiler lacks `--view`.
 
 The `file_read` service opens one regular file read-only, fills at most
 the requested number of bytes and checks for one extra byte at the limit.

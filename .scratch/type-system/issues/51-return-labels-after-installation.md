@@ -6,7 +6,7 @@
 
 **Blocked by:** 43: Return owned native strings; 46: Check labels after installation
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] An independent caller uses and releases an installed-stage label result after freeing its input.
-- [ ] Malformed UTF-8 and constrained storage fail without partial text. Repeated calls leave no retained result allocations after release.
+- [x] An independent caller uses and releases an installed-stage label result after freeing its input.
+- [x] Malformed UTF-8 and constrained storage fail without partial text. Repeated calls leave no retained result allocations after release.

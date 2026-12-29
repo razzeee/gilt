@@ -1,0 +1,6 @@
+fn adjust(reading: i8, delta: int8) -> i8
+    ensures result == (if reading + delta < -128 || reading + delta > 127 { reading } else { reading + delta });
+{
+    if delta < 0 && reading < -128 - delta { reading }
+    else { if delta > 0 && reading > 127 - delta { reading } else { reading + delta } }
+}
