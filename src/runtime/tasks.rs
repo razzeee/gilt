@@ -81,15 +81,47 @@ impl Pattern<usize> {
 
 #[derive(Default)]
 struct Inputs {
-    values: Vec<String>,
-    kinds: Vec<Kind>,
+    fields: Vec<(String, Kind)>,
     clear: String,
+}
+
+impl Inputs {
+    fn emit(self) -> (String, Vec<Kind>, String) {
+        let (values, kinds): (Vec<_>, Vec<_>) = self.fields.into_iter().unzip();
+        let init = format!(
+            ".inputs=(TaskInput[]){{{}}},.count={}",
+            values.join(","),
+            values.len()
+        );
+        (init, kinds, self.clear)
+    }
+}
+
+fn transferred_buffer(source: &str) -> (String, String) {
+    (
+        format!(".data=v_{source},.len=len_{source},.cap=cap_{source},.budget=&remaining"),
+        format!("v_{source}=NULL; len_{source}=cap_{source}=0;"),
+    )
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum TaskKind {
+    Scalar,
+    Send,
+    Get,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Handle {
+    slot: usize,
+    kind: TaskKind,
+    joined: bool,
 }
 
 #[derive(Default)]
 pub(super) struct Tasks {
     pub(super) functions: String,
-    pub(super) handles: BTreeMap<String, (usize, bool)>,
+    pub(super) handles: BTreeMap<String, Handle>,
     pending: BTreeMap<usize, Vec<SharedInput>>,
     pub(super) records: BTreeMap<String, BTreeMap<String, String>>,
     variants: BTreeMap<String, (String, String)>,
@@ -97,12 +129,23 @@ pub(super) struct Tasks {
     pub(super) live_payloads: BTreeSet<String>,
     building: Vec<SharedInput>,
     pub(super) channels: BTreeMap<String, usize>,
-    senders: BTreeSet<usize>,
-    gets: BTreeSet<usize>,
     depth: Option<usize>,
     base: usize,
     pub(super) timed: bool,
     pub(super) used: bool,
+}
+
+impl Tasks {
+    fn register(&mut self, name: String, slot: usize, kind: TaskKind) {
+        self.handles.insert(
+            name,
+            Handle {
+                slot,
+                kind,
+                joined: false,
+            },
+        );
+    }
 }
 
 impl Parser<'_> {
@@ -131,12 +174,10 @@ impl Parser<'_> {
         let required = u8::from(self.tasks.timed);
         let body = self.block()?;
         self.tasks.channels.retain(|_, d| *d <= self.depth);
-        self.tasks.senders.retain(|slot| *slot < self.tasks.base);
-        self.tasks.gets.retain(|slot| *slot < self.tasks.base);
         self.tasks.depth = depth;
         self.tasks
             .handles
-            .retain(|_, (slot, _)| *slot < self.tasks.base);
+            .retain(|_, handle| handle.slot < self.tasks.base);
         self.tasks.base = base;
         self.tasks.timed = timed;
         Ok((
@@ -484,21 +525,12 @@ impl Parser<'_> {
         self.tasks.building.clear();
         self.vars.insert(name.clone(), 0);
         self.tasks.live_payloads.insert(name.clone());
-        self.tasks.payloads.insert(
-            name.clone(),
-            Payload {
-                ty,
-                shape,
-                kinds: inputs.kinds,
-            },
-        );
+        let (input, kinds, clear) = inputs.emit();
+        self.tasks
+            .payloads
+            .insert(name.clone(), Payload { ty, shape, kinds });
         Ok((
-            format!(
-                "Task payload_{name}={{.inputs=(TaskInput[]){{{}}},.count={}}}; {}",
-                inputs.values.join(","),
-                inputs.values.len(),
-                inputs.clear
-            ),
+            format!("Task payload_{name}={{{input}}}; {clear}"),
             Step::Task,
         ))
     }
@@ -597,53 +629,45 @@ impl Parser<'_> {
             self.expect(")")?;
             let payload = &self.tasks.payloads[&source];
             let mut shape = payload.shape.clone();
-            if !shape.offset(inputs.values.len(), self.depth) {
+            if !shape.offset(inputs.fields.len(), self.depth) {
                 return Err(self.error("nesting limit exceeded"));
             }
             for (index, kind) in payload.kinds.iter().enumerate() {
                 if let Kind::Shared(input) = kind {
                     self.tasks.building.push(input.clone());
                 }
-                inputs.kinds.push(kind.clone());
                 inputs
-                    .values
-                    .push(format!("payload_{source}.inputs[{index}]"));
+                    .fields
+                    .push((format!("payload_{source}.inputs[{index}]"), kind.clone()));
             }
             inputs.clear += &format!("payload_{source}.count=0;");
             (payload.ty.clone(), shape)
         } else {
-            let (ty, kind, value) = if matches!(name.as_str(), "move" | "share")
-                && next == Some("(")
-            {
-                self.i += 2;
-                let leaf = if name == "share" {
-                    let (input, capture) = self.shared_input()?;
-                    self.tasks.building.push(capture.clone());
-                    ("shared", Kind::Shared(capture), input)
+            let (ty, kind, value) =
+                if matches!(name.as_str(), "move" | "share") && next == Some("(") {
+                    self.i += 2;
+                    let leaf = if name == "share" {
+                        let (input, capture) = self.shared_input()?;
+                        self.tasks.building.push(capture.clone());
+                        ("shared", Kind::Shared(capture), input)
+                    } else {
+                        let source = self.moved_input()?;
+                        let (value, clear) = transferred_buffer(&source);
+                        inputs.clear += &clear;
+                        ("buffer", Kind::Owned, value)
+                    };
+                    self.expect(")")?;
+                    leaf
                 } else {
-                    let source = self.moved_input()?;
-                    inputs.clear += &format!("v_{source}=NULL; len_{source}=cap_{source}=0;");
-                    (
-                        "buffer",
-                        Kind::Owned,
-                        format!(
-                            ".data=v_{source},.len=len_{source},.cap=cap_{source},.budget=&remaining"
-                        ),
-                    )
+                    let expr = self.expr(1)?;
+                    if expected == Some("u8") {
+                        ("u8", Kind::Scalar, format!(".scalar=checked({expr},256)"))
+                    } else {
+                        ("u64", Kind::Scalar, format!(".scalar={expr}"))
+                    }
                 };
-                self.expect(")")?;
-                leaf
-            } else {
-                let expr = self.expr(1)?;
-                if expected == Some("u8") {
-                    ("u8", Kind::Scalar, format!(".scalar=checked({expr},256)"))
-                } else {
-                    ("u64", Kind::Scalar, format!(".scalar={expr}"))
-                }
-            };
-            let index = inputs.values.len();
-            inputs.values.push(format!("{{{value}}}"));
-            inputs.kinds.push(kind);
+            let index = inputs.fields.len();
+            inputs.fields.push((format!("{{{value}}}"), kind));
             (ty.to_owned(), Pattern::Bind(index))
         };
         if let Some(expected) = expected
@@ -685,12 +709,8 @@ impl Parser<'_> {
         self.expect("=")?;
         let mut inputs = Inputs::default();
         let (_, shape) = self.task_input(None, Some(&pattern), &mut inputs)?;
-        let Inputs {
-            values,
-            kinds,
-            clear,
-        } = inputs;
-        let mut params = vec![String::new(); values.len()];
+        let (mut input, kinds, clear) = inputs.emit();
+        let mut params = vec![String::new(); kinds.len()];
         if let Err(message) = shape.bindings(pattern, &mut params) {
             return Err(Diagnostic::new("runtime", message, start, end));
         }
@@ -781,12 +801,7 @@ impl Parser<'_> {
         self.tasks.functions.push_str(&format!(
             "static U child_{id}(Task *task) {{ FILE *sink=stdout; {bind} {body} return {result}; }}\n"
         ));
-        self.tasks.handles.insert(handle, (slot, false));
-        let mut input = format!(
-            ".inputs=(TaskInput[]){{{}}},.count={}",
-            values.join(","),
-            values.len()
-        );
+        self.tasks.register(handle, slot, TaskKind::Scalar);
         if positions > 0 {
             input += &format!(
                 ",.arguments=&(RangeInputs){{.positions=(U[{positions}]){{0}},.capacity={positions}}}"
@@ -836,13 +851,10 @@ impl Parser<'_> {
         self.expect(")")?;
         self.expect(")")?;
         self.expect(";")?;
-        self.tasks.handles.insert(handle, (slot, false));
-        self.tasks.senders.insert(slot);
+        self.tasks.register(handle, slot, TaskKind::Send);
+        let (value, clear) = transferred_buffer(&source);
         Ok((
-            format!(
-                "send_buffer(&channel_{channel},&(TaskInput){{.data=v_{source},.len=len_{source},.cap=cap_{source},.budget=&remaining}});
-v_{source}=NULL; len_{source}=cap_{source}=0;"
-            ),
+            format!("send_buffer(&channel_{channel},&(TaskInput){{{value}}}); {clear}"),
             Step::Task,
         ))
     }
@@ -878,13 +890,12 @@ v_{source}=NULL; len_{source}=cap_{source}=0;"
         let end = self.deadline_name()?;
         self.expect(")")?;
         self.expect(";")?;
-        self.tasks.handles.insert(handle, (slot, false));
-        self.tasks.gets.insert(slot);
+        self.tasks.register(handle, slot, TaskKind::Get);
+        let (value, clear) = transferred_buffer(&source);
         self.tasks.pending.entry(slot).or_default();
         Ok((
             format!(
-                "start_get(&(TaskInput){{.data=v_{source},.len=len_{source},.cap=cap_{source},.budget=&remaining}},{index}ULL,{body},{headers},{connect},v_{end});
-v_{source}=NULL; len_{source}=cap_{source}=0;"
+                "start_get(&(TaskInput){{{value}}},{index}ULL,{body},{headers},{connect},v_{end}); {clear}"
             ),
             Step::Task,
         ))
@@ -917,18 +928,18 @@ v_{source}=NULL; len_{source}=cap_{source}=0;"
             let dest = self.destination()?;
             format!("receive_buffer(&channel_{channel},{dest})")
         } else if self.peek() == "poll" {
-            let slot = self.task_handle("poll")?;
-            if self.tasks.gets.contains(&slot) {
+            let Handle { slot, kind, .. } = self.task_handle("poll")?;
+            if kind == TaskKind::Get {
                 format!("poll_get({slot})")
             } else {
                 format!("poll_send({slot})")
             }
         } else {
-            let slot = self.task_handle("join")?;
-            if self.tasks.gets.contains(&slot) {
+            let Handle { slot, kind, .. } = self.task_handle("join")?;
+            if kind == TaskKind::Get {
                 let dest = self.destination()?;
                 format!("join_get({slot},{dest})")
-            } else if self.tasks.senders.contains(&slot) {
+            } else if kind == TaskKind::Send {
                 let dest = self.destination()?;
                 format!("join_send({slot},{dest})")
             } else {
@@ -941,7 +952,7 @@ v_{source}=NULL; len_{source}=cap_{source}=0;"
         Ok((format!("U v_{name}={value};"), Step::Task))
     }
 
-    fn task_handle(&mut self, operation: &str) -> Parsed<usize> {
+    fn task_handle(&mut self, operation: &str) -> Parsed<Handle> {
         let token = self.i;
         self.i += 2;
         let handle = self.peek().to_owned();
@@ -950,33 +961,33 @@ v_{source}=NULL; len_{source}=cap_{source}=0;"
                 "{operation} must appear directly inside the handle's task scope"
             )));
         }
-        let slot = match self.tasks.handles.get_mut(&handle) {
+        let task = match self.tasks.handles.get_mut(&handle) {
             None => return Err(self.error("expected a task handle in this scope")),
-            Some((slot, _)) if *slot < self.tasks.base => {
+            Some(task) if task.slot < self.tasks.base => {
                 return Err(self.error("expected a task handle in this scope"));
             }
-            Some((_, true)) => return Err(self.error("task handle already joined")),
-            Some((slot, joined)) => {
-                *joined = operation == "join";
-                *slot
+            Some(task) if task.joined => return Err(self.error("task handle already joined")),
+            Some(task) => {
+                task.joined = operation == "join";
+                *task
             }
         };
-        let get = self.tasks.gets.contains(&slot);
-        if operation == "poll" && !self.tasks.senders.contains(&slot) && !get {
+        let slot = task.slot;
+        if operation == "poll" && task.kind == TaskKind::Scalar {
             return Err(self.error("expected a send handle or HTTP request"));
         }
         self.i += 1;
         if self.tasks.pending.contains_key(&slot) && operation == "join" {
             self.suspend(token)?;
         }
-        if !get || operation == "join" {
+        if task.kind != TaskKind::Get || operation == "join" {
             self.tasks.pending.remove(&slot);
         }
-        Ok(slot)
+        Ok(task)
     }
 
     pub(super) fn cancel_task(&mut self) -> Parsed<(String, Step)> {
-        let slot = self.task_handle("cancel")?;
+        let slot = self.task_handle("cancel")?.slot;
         self.expect(")")?;
         self.expect(";")?;
         Ok((
