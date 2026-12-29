@@ -1474,7 +1474,7 @@ program {
                     if diagnose {
                         write(first[left[n]]); emit(32); write(last[right[n]-1]);
                         if file_error { print(" expression does not match its required type"); }
-                        else { if n == 0 && arg_is(3,"workspace") { print(" required type"); } else { print(" type mismatch"); } }
+                        else { print(" type mismatch"); }
                     }
                     let op = operator[n];
                     let base = child[n];
@@ -1497,8 +1497,58 @@ program {
                         }
                     }
                     if want[n] != 0 {
-                        assert(t == want[n] || (t == 0 && (want[n] == small || want[n] == short || want[n] == wide ||
-                               (want[n] >= 16 && want[n] <= 20))));
+                        let matches = t == want[n] || (t == 0 && (want[n] == small || want[n] == short || want[n] == wide ||
+                                      (want[n] >= 16 && want[n] <= 20)));
+                        if diagnose && n == 0 && matches == 0 {
+                            write(first[left[n]]); emit(32); write(last[right[n]-1]);
+                            write(" expected `");
+                            let side = 0;
+                            let hint = 1;
+                            while side < 2+hint {
+                                let kind = want[n];
+                                if side == 1 { write("`, found `"); kind = t; }
+                                if side == 2 { write("`; use `convert<"); }
+                                if kind != small && kind != short && kind != wide && (kind < 16 || kind > 20) {
+                                    hint = 0;
+                                }
+                                if kind == 0 { write("int"); }
+                                if kind > 0 && kind < 4 { write("Option<"); }
+                                if kind >= 4 && kind < 16 { write("Result<"); }
+                                let part = kind;
+                                if kind > 0 && kind < 4 { part = scalar[kind]; }
+                                if kind >= 4 && kind < 16 { part = scalar[kind/4]; }
+                                while part {
+                                    if part == boolean { write("bool"); }
+                                    if part == small { write("u8"); }
+                                    if part == short { write("u16"); }
+                                    if part == wide { write("u64"); }
+                                    if part == string_type { write("string"); }
+                                    if part == f32 { write("f32"); }
+                                    if part == f64 { write("f64"); }
+                                    if part >= 16 && part <= 20 {
+                                        if part == 20 { write("u"); } else { write("i"); }
+                                        write(widths[part]);
+                                    }
+                                    part = 0;
+                                    if kind >= 4 && kind < 16 {
+                                        write(", "); kind = kind%4; part = scalar[kind];
+                                    }
+                                }
+                                if kind > 0 && kind < 4 { write(">"); }
+                                side = side+1;
+                            }
+                            if hint {
+                                write(">(value)` for values in ");
+                                let dest = want[n];
+                                let limit = maximum;
+                                if dest == small { limit = 255; }
+                                if dest == short { limit = 65535; }
+                                if dest <= 20 { limit = cap[dest]; }
+                                if dest < 20 { write("-"); write(limit+1); } else { write("0"); }
+                                write("..="); print(limit);
+                            } else { print("`"); }
+                        }
+                        assert(matches);
                     }
                     if t == 0 && spec == 0 { t = want[n]; if t == 0 { t = small; } ty[n] = t; }
                     if op == number && t == small { assert(literal[n] <= 255); }

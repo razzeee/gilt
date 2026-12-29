@@ -1510,7 +1510,7 @@ process.on('beforeExit', () => {
                     self.assertEqual(params["version"], 3)
                     error, = params["diagnostics"]
                     self.assertEqual(error["code"], "type")
-                    self.assertEqual(error["message"], "expression does not match its required type")
+                    self.assertEqual(error["message"], "expected `u8`, found `bool`")
                     send("textDocument/didChange", {
                         "textDocument": {"uri": uri, "version": 2147483647},
                         "contentChanges": [{"text": repaired}],
@@ -2648,7 +2648,7 @@ process.on('beforeExit', () => {
                 a.write_text(original + "\nfn extra()->bool { true }")
                 check([0], 2, {})
                 a.write_text("fn f(x:u8)->bool { true }")
-                check([0], 3, {"1": "expression does not match its required type", **blocked})
+                check([0], 3, {"1": "expected `u8`, found `bool`", **blocked})
                 a.write_text("fn other(x:u8)->u8 { x }")
                 check([0], 2, missing)
                 check([], 0, missing)
@@ -2805,17 +2805,26 @@ process.on('beforeExit', () => {
 
     def test_project_retry_state(self):
         self.source.write_text("test one { false }")
-        for tool in (self.tool.with_name("gilt-driver"), self.tool, self.reference()):
+        reference = self.reference()
+        for tool in (self.tool.with_name("gilt-driver"), self.tool, reference):
             command = [tool, "test", self.source, "--edition", "1", "--json"]
             state = self.work / ".gilt/failed.json"
             state.unlink(missing_ok=True)
             self.assertEqual(run(*command, "--failed", cwd=self.work).returncode, 2)
             self.assertEqual(run(*command, cwd=self.work).returncode, 1)
             self.assertEqual(json.loads(state.read_text()), ["input.gilt::one"])
+            if os.geteuid() != 0:
+                self.source.chmod(0)
+                try:
+                    incomplete = run(*command, cwd=self.work)
+                finally:
+                    self.source.chmod(0o600)
+                self.assertEqual(incomplete.returncode, 3)
+                self.assertEqual(json.loads(incomplete.stdout)["status"], "incomplete")
+                self.assertEqual(json.loads(state.read_text()), ["input.gilt::one"])
             self.source.write_bytes(b"\xff")
-            incomplete = run(*command, cwd=self.work)
-            self.assertEqual(incomplete.returncode, 3)
-            self.assertEqual(json.loads(incomplete.stdout)["status"], "incomplete")
+            malformed = run(*command, cwd=self.work)
+            self.check_invalid_utf8(malformed, 0, 1, 1, 1)
             self.assertEqual(json.loads(state.read_text()), ["input.gilt::one"])
             self.source.write_text("test one { false }")
             state.write_text("[")
@@ -3437,13 +3446,67 @@ process.on('beforeExit', () => {
             for tool in (self.tool, self.reference()):
                 self.assertEqual(run(tool, "check", cwd=nested).returncode, 2, change)
 
+    def test_project_integer_conversion_hint(self):
+        for actual, expected, bounds in [
+                ("u16", "u8", "0..=255"),
+                ("u8", "u16", "0..=65535"),
+                ("i8", "u32", "0..=4294967295"),
+                ("u8", "i64", "-9223372036854775808..=9223372036854775807"),
+                ("u8", "u64", "0..=18446744073709551615")]:
+            self.source.write_text(f"fn f(x:{actual})->{expected} {{x}}")
+            for tool in (self.tool.with_name("gilt-driver"), self.tool, self.reference()):
+                with self.subTest(tool=tool, expected=expected):
+                    result = run(tool, "check", self.source, "--edition", "1", "--json", cwd=self.work)
+                    self.assertEqual(result.returncode, 1, result)
+                    error, types = json.loads(result.stdout)["results"]
+                    self.assertEqual(error["diagnostic"], {
+                        "code": "type", "start": 17, "end": 18, "counterexample": None,
+                        "message": f"expected `{expected}`, found `{actual}`; use "
+                                   f"`convert<{expected}>(value)` for values in {bounds}"})
+                    self.assertEqual(types["status"], "failed")
+
+    def check_invalid_utf8(self, result, start, end, line, column):
+        events = [json.loads(line) for line in result.stdout.splitlines()]
+        summary = events[-1]
+        self.assertEqual((result.returncode, summary["exit"], summary["status"]), (1, 1, "failed"))
+        rows = summary["results"] if "results" in summary else [e["result"] for e in events[:-1]]
+        error, = [row for row in rows if row["phase"] == "diagnostic"]
+        self.assertEqual((error["line"], error["column"]), (line, column))
+        self.assertEqual(error["diagnostic"], {"code": "syntax", "message": "invalid UTF-8 in source",
+                                               "start": start, "end": end, "counterexample": None})
+        self.assertFalse(any(row["phase"] == "types" and row["id"] == error["id"] for row in rows))
+
+    @unittest.skipIf(os.geteuid() == 0, "root can read files without permission")
     def test_project_io_failure(self):
         nested = self.project_fixture()
-        (nested / "main.gilt").write_bytes(b"// \xff\nfn id(x:u8)->u8 {x}")
-        for tool in (self.tool, self.reference()):
+        (nested / "main.gilt").chmod(0)
+        for tool in (self.tool.with_name("gilt-driver"), self.tool, self.reference()):
             result = run(tool, "check", "--jsonl", cwd=nested)
             self.assertEqual(result.returncode, 3)
             self.assertEqual(json.loads(result.stdout.splitlines()[-1])["status"], "incomplete")
+
+    def test_project_invalid_utf8(self):
+        nested = self.project_fixture()
+        for tool in (self.tool.with_name("gilt-driver"), self.tool, self.reference()):
+            for suffix, width in [(b"\xff\nfn id(x:u8)->u8 {x}", 1), (b"\xe2\x82Z", 2),
+                                  (b"\xf0\x90\x80", 3), (b"\xed\xa0\x80", 1)]:
+                (nested / "main.gilt").write_bytes(b"// \xc3\xa9\n// " + suffix)
+                result = run(tool, "check", "--jsonl", cwd=nested)
+                self.check_invalid_utf8(result, 9, 9 + width, 2, 4)
+            (nested / "main.gilt").write_bytes(b"// \xc3\xa9\xe2\x82")
+            human = run(tool, "check", ".", cwd=nested)
+            self.assertEqual((human.returncode, human.stdout, human.stderr), (1,
+                "error[syntax]: invalid UTF-8 in source\n --> src/sub/main.gilt:1:5\n"
+                "1 | // é\n  |     ^\ncheck: failed\n", ""))
+
+    def test_project_verify_invalid_utf8(self):
+        run(self.reference(), "init", cwd=self.work, check=True)
+        (self.work / "src/main.gilt").write_bytes(b"// \xc3\xa9\xff")
+        for tool in (self.tool.with_name("gilt-driver"), self.tool, self.reference()):
+            result = run(tool, "verify", "src", "--json", cwd=self.work)
+            self.check_invalid_utf8(result, 5, 6, 1, 5)
+            self.assertEqual([row["phase"] for row in json.loads(result.stdout)["results"]],
+                             ["scope", "diagnostic"])
 
     def test_project_from_init(self):
         reference = self.reference()
@@ -4716,7 +4779,7 @@ test maximum {echo(65535)==65535}
     def test_exhaustive_invalid_file(self):
         for expression, code, message in [
                 ("", "syntax", "expected expression"),
-                ("1", "type", "expression does not match its required type")]:
+                ("1", "type", "expected `bool`, found `int`")]:
             with self.subTest(expression=expression):
                 source = f"test bad {{ {expression}}}"
                 self.source.write_text(source)
@@ -5131,7 +5194,7 @@ test maximum {echo(65535)==65535}
             self.assertEqual(selected.stdout, "passed  types  src/main.gilt\ncheck: passed\n")
             legacy.write_text("fn f(x:u8)->bool {\n    x\n}\n")
             failure = check()
-            message = "expression does not match its required type"
+            message = "expected `bool`, found `u8`"
             self.assertEqual((failure.returncode, failure.stdout, failure.stderr), (1,
                 f"passed  types  src/main.gilt\nerror[type]: {message}\n"
                 " --> tests/a.proof:2:5\n2 |     x\n  |     ^\n"

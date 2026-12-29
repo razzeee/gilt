@@ -1053,7 +1053,20 @@ project_check() {
         id=${source#"${project%/}"/}
         cp -- "$source" "$tmp/input" || check_finish 3 "cannot read $id"
         record_input "$id" "$tmp/input"
-        "$root/project" utf8 "$tmp/input" 2>/dev/null || check_finish 3 "cannot read $id as UTF-8"
+        if ! "$root/project" source-utf8 "$tmp/input" > "$tmp/trace" 2>/dev/null; then
+            [ -s "$tmp/trace" ] || check_finish 3 "cannot read $id"
+            complete=0
+            status=1
+            diagnostic=utf8-diagnostic
+            if [ "$mode" = human ]; then
+                diagnostic=utf8-context
+                printf 'utf8 context\n%s\n' "$id" >> "$tmp/rows"
+            else
+                printf 'utf8\n%s\n' "$id" >> "$tmp/rows"
+            fi
+            "$root/project" "$diagnostic" "$tmp/trace" "$tmp/input" >> "$tmp/rows"
+            continue
+        fi
         "$root/scan" "$tmp/input" 0 0 > "$tmp/events" || check_finish 3 "cannot scan $id"
         if [ "$cmd" = verify ]; then
             "$root/project" results "$tmp/input" > "$tmp/normalized" || check_finish 3 "cannot read $id"
