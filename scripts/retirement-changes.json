@@ -97,6 +97,22 @@
       "tool": "linux-x86_64",
       "need": "Replace the Rust shared library builders for verified System V v1 callers and runtime v2 word buffers. Move target listing and translation errors to the response stage to keep the driver within the seed compiler limit. Check exports and calls with a C loader and the existing ctypes transfer client.",
       "test": "scripts/test_self_host.py:test_native_sharedlib"
+    },
+    {
+      "before": "3662643530af9f3a00f933b53437c32fc1d31e10e12f3ae26988cf848599701a",
+      "after": "1e2fd1fa18d3dc8622f681ee4f0524a96b1634c0681119b27ff9c88f550cb539",
+      "kind": "feature",
+      "tool": "verification",
+      "need": "Replace Rust inline verification of reviewed record and enum contracts. Check nested layouts, distinguish integer aliases, preserve trusted examples and require Z3 admission and safety checks before saving a snapshot. Move file errors to the response stage to keep the driver within the seed compiler limit.",
+      "test": "scripts/test_self_host.py:test_named_review"
+    },
+    {
+      "before": "1e2fd1fa18d3dc8622f681ee4f0524a96b1634c0681119b27ff9c88f550cb539",
+      "after": "788fd71d948622bf2cfe1d01b2ff586f137c6178bd679e97d1ad5794a2cb539e",
+      "kind": "feature",
+      "tool": "editor",
+      "need": "Allow versioned source renames in gilt.json projects while protecting saved and unsaved trusted inputs. Resolve runtime locals and scoped slices and reject edits that change their bindings. Check exact stdio edits and refusals against hand-written ranges.",
+      "test": "scripts/test_self_host.py:test_installed_editor"
     }
   ]
 }
