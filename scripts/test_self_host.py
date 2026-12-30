@@ -2887,6 +2887,8 @@ fn button_play(state: u8) -> u8 { if (state == 3) { 9 } else { 7 } }
                     capabilities = {"general": {"positionEncodings": [encoding]}} if encoding else {}
                     if encoding == "utf-16":
                         capabilities["general"]["positionEncodings"].append("utf-8")
+                        capabilities["workspace"] = dict(workspaceEdit=dict(
+                            documentChanges=True, failureHandling="textOnlyTransactional"))
                     send("initialize", {"capabilities": capabilities}, "one")
                     reply = receive()
                     self.assertEqual(reply["id"], "one")
@@ -2995,6 +2997,8 @@ fn button_play(state: u8) -> u8 { if (state == 3) { 9 } else { 7 } }
                     })
                     if broken:
                         self.check_editor_requests(send, receive, caps, uri, encoding or "utf-16")
+                        if encoding in ("utf-16", "utf-32"):
+                            self.check_editor_workspace(send, receive, caps, encoding == "utf-16")
                     if encoding is None:
                         source = ROOT / "examples/counter/src/main.gilt"
                         text = source.read_text()
@@ -3210,6 +3214,118 @@ fn button_play(state: u8) -> u8 { if (state == 3) { 9 } else { 7 } }
             path = self.source.with_suffix(Path(uri).suffix)
             path.write_text(output)
             run(self.tool, "fmt", path, "--check", check=True)
+
+    def check_editor_workspace(self, send, receive, caps, transactional):
+        root = self.work / ("modules " + str(transactional))
+        root.mkdir()
+        provider, caller, unrelated = [root / name for name in ("lib.gilt", "use.gilt", "other.gilt")]
+        (root / "modules.json").write_text(json.dumps([
+            dict(file=provider.name), dict(file=caller.name, imports=[0]), dict(file=unrelated.name)
+        ]))
+        saved = "fn size()->u8{1}"
+        provider.write_text(saved)
+        unrelated.write_text(saved)
+        source = "fn read(size:u8)->u8{size()+size}"
+        caller.write_text("fn old()->u8{0}")
+
+        def update(path, text, version=1):
+            doc = dict(uri=path.as_uri(), version=version)
+            if version == 1:
+                send("textDocument/didOpen", dict(textDocument=dict(doc, text=text)))
+            else:
+                send("textDocument/didChange", dict(textDocument=doc, contentChanges=[dict(text=text)]))
+            self.assertEqual(receive()["params"]["uri"], doc["uri"])
+
+        def request(method, path=caller, line=0, column=21, **params):
+            send("textDocument/" + method, dict(textDocument=dict(uri=path.as_uri()),
+                 position=dict(line=line, character=column), **params), method)
+            reply = receive()
+            if reply.get("method") == "window/showMessage":
+                self.assertEqual(method, "rename")
+                self.assertIn("contract", reply["params"]["message"])
+                reply = receive()
+            elif method == "rename" and path in (caller, provider) and column != 29:
+                self.assertIsNone(reply["result"])
+            self.assertEqual(reply["id"], method)
+            return reply["result"]
+
+        def span(line, start, end):
+            return dict(start=dict(line=line, character=start), end=dict(line=line, character=end))
+
+        update(caller, source)
+        definition = dict(uri=provider.as_uri(), range=span(0, 3, 7))
+        self.assertEqual(request("definition"), definition)
+        self.assertEqual(caps["renameProvider"], dict(prepareProvider=True))
+        self.assertIsNone(request("prepareRename"))
+        self.assertIsNone(request("rename", newName="width"))
+        update(provider, saved)
+        update(provider, "// 📦\r\n" + saved, 2)
+        definition["range"] = span(1, 3, 7)
+        self.assertEqual(request("definition"), definition)
+        call = dict(uri=caller.as_uri(), range=span(0, 21, 25))
+        self.assertEqual(request("references", context=dict(includeDeclaration=True)), [definition, call])
+        self.assertEqual(request("references", provider, 1, 4), [call])
+        self.assertEqual(request("definition", column=29), dict(uri=caller.as_uri(), range=span(0, 8, 12)))
+        self.assertEqual(request("prepareRename"), call["range"] if transactional else None)
+        edits = [dict(textDocument=dict(uri=loc["uri"], version=version),
+                      edits=[dict(range=loc["range"], newText="width")])
+                 for loc, version in ((definition, 2), (call, 1))]
+        self.assertEqual(request("rename", newName="width"),
+                         dict(documentChanges=edits) if transactional else None)
+        for name in ("", "2x", "bad-name", "fn", "Some", "read"):
+            self.assertIsNone(request("rename", newName=name), name)
+        self.assertEqual(request("rename", column=29, newName="count"), dict(documentChanges=[
+            dict(textDocument=dict(uri=caller.as_uri(), version=1),
+                 edits=[dict(range=span(0, i, i+4), newText="count") for i in (8, 28)])
+        ]))
+        update(caller, source + "\nfn unfinished(", 2)
+        self.assertEqual(request("definition"), definition)
+        self.assertIsNone(request("prepareRename"))
+        self.assertIsNone(request("rename", provider, 1, 4, newName="width"))
+        update(caller, source.replace("u8{", "bool{"), 3)
+        self.assertIsNone(request("rename", newName="width"))
+        update(caller, source, 4)
+        self.assertEqual(request("definition"), definition)
+        if transactional:
+            edits[1]["textDocument"]["version"] = 4
+            unrelated.unlink()
+            self.assertEqual(request("rename", newName="width"), dict(documentChanges=edits))
+            unrelated.write_text(saved)
+            caller.chmod(0o400)
+            self.assertIsNone(request("rename", newName="width"))
+            caller.chmod(0o600)
+        manifest = root / "modules.json"
+        ambiguous = [dict(file=provider.name), dict(file=unrelated.name),
+                     dict(file=caller.name, imports=[0, 1])]
+        update(manifest, json.dumps(ambiguous))
+        self.assertIsNone(request("definition"))
+        self.assertEqual(request("references", provider, 1, 4), [])
+        self.assertIsNone(request("rename", provider, 1, 4, newName="width"))
+        duplicate = [dict(file=provider.name), dict(file=caller.name, imports=[0])]
+        update(manifest, json.dumps(duplicate + [duplicate[1]]), 2)
+        self.assertIsNone(request("rename", provider, 1, 4, newName="width"))
+        update(manifest, manifest.read_text(), 3)
+        self.assertEqual(request("definition"), definition)
+        send("textDocument/didClose", dict(textDocument=dict(uri=provider.as_uri())))
+        self.assertEqual(receive()["params"], dict(uri=provider.as_uri(), diagnostics=[]))
+        self.assertEqual(request("definition"), dict(uri=provider.as_uri(), range=span(0, 3, 7)))
+        self.assertEqual(provider.read_text(), saved)
+        self.assertEqual(caller.read_text(), "fn old()->u8{0}")
+        local = self.work / (root.name + ".gilt")
+        update(local, "fn pick(r:Result<u8,u8>)->u8{match r {\nOk(n) => n,\nErr(n) => n }}")
+        self.assertEqual(request("definition", local, 2, 10),
+                         dict(uri=local.as_uri(), range=span(2, 4, 5)))
+        self.assertEqual(request("rename", local, 1, 3, newName="value"), dict(documentChanges=[
+            dict(textDocument=dict(uri=local.as_uri(), version=1),
+                 edits=[dict(range=span(1, i, i+1), newText="value") for i in (3, 9)])
+        ]))
+        for name in ("_", "r", "result", "decreases"):
+            self.assertIsNone(request("rename", local, 1, 3, newName=name))
+        self.assertEqual(request("rename", local, 0, 4, newName="choose"),
+                         dict(changes={local.as_uri(): [dict(range=span(0, 3, 7), newText="choose")]}))
+        update(self.work / "gilt.json", json.dumps(dict(
+            edition=1, sources=["src"], verify=dict(contracts=local.name, proof="required"))))
+        self.assertIsNone(request("rename", local, 0, 4, newName="choose"))
 
     def build(self, targets=NATIVE_WEB, **kwargs):
         result = run(self.tool, "build", self.source, "--baseline", self.trusted,
