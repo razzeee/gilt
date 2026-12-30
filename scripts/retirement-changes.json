@@ -61,8 +61,15 @@
       "after": "a960f64981f7e52172dd6059a99bbf5858c4d2b20067d3e457cb891c7efe76c2"
     },
     {
+      "kind": "correctness",
+      "need": "Allocate named type tables outside the input loop so the direct backend can rebuild the stage and run record and enum examples.",
+      "test": "scripts/test_self_host.py:test_direct_stage",
       "before": "a960f64981f7e52172dd6059a99bbf5858c4d2b20067d3e457cb891c7efe76c2",
-      "after": "7c46ea9837c4019949e3be1c879831b61642a4b90328e1aed203a80c12daf12c",
+      "after": "2d04692a8016f07c4bfc9982b3c0b5eec9d17ae476d0eaef9c7fe8d6b321b55d"
+    },
+    {
+      "before": "2d04692a8016f07c4bfc9982b3c0b5eec9d17ae476d0eaef9c7fe8d6b321b55d",
+      "after": "e6f74054488ba744db5c1a7cb74d23668f578f9df7e948a7e0dc50cc88409d86",
       "kind": "feature",
       "tool": "linux-x86_64",
       "need": "Replace the Rust staticlib builder so C callers can link individual verified functions from an indexed archive with the System V v1 ABI.",
