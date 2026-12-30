@@ -12,7 +12,16 @@ class ReleasePolicy(unittest.TestCase):
                                    "1" * 64, "2" * 64, "3" * 64, "4" * 64)
         self.review = Review("reviewer", "approved", "4" * 64)
         self.checks = {name: Result(name, self.candidate, self.build, "passed")
-                       for name in ("inventory", "matching_source")}
+                       for name in ("inventory", "matching_source", "privacy")}
+
+    def test_even_temporary_transfers_require_privacy_for_this_build(self):
+        privacy = self.checks.pop("privacy")
+        for result in (None, replace(privacy, status="skipped"),
+                       replace(privacy, workflow=replace(self.build, publisher="other")),
+                       replace(privacy, candidate=replace(self.candidate, source_sha256="5" * 64))):
+            with self.assertRaisesRegex(ValueError, "privacy"):
+                self.policy.require_distribution(self.candidate, self.review,
+                                                 self.checks | {"privacy": result})
 
     def test_review_allows_verification_transfer_only(self):
         self.policy.require_distribution(self.candidate, self.review, self.checks)
