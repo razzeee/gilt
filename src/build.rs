@@ -60,9 +60,11 @@ pub fn runtime(
         .unwrap_or(Path::new("."));
     let tmp = tempfile::tempdir_in(parent)?;
     let dir = tmp.path().canonicalize()?;
+    let simultaneous_store =
+        program.binding.is_some() && program.required_services.contains(&"store");
     let limits = std::collections::BTreeMap::from([
         ("handles", 2),
-        ("allocations", 1),
+        ("allocations", 1 + u64::from(simultaneous_store)),
         ("pending_bytes", u64::MAX),
         ("transfers", 1),
     ]);
@@ -81,6 +83,7 @@ pub fn runtime(
             &log,
             &limits,
             program.required_services.contains(&"http"),
+            program.binding.as_ref(),
         )
         .map_err(|e| format!("{e}: {}", fs::read_to_string(log).unwrap_or_default()))?;
         evidence::native(&dir)?

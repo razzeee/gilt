@@ -35,6 +35,9 @@ struct Manifest {
     package: Option<Package>,
     #[serde(default)]
     dependencies: Vec<Dependency>,
+    #[serde(default)]
+    trusted_native: BTreeMap<String, String>,
+    native: Option<super::binding::Declaration>,
 }
 
 fn identifier(text: &str) -> bool {
@@ -62,6 +65,8 @@ fn module_name(module: &str) -> bool {
 
 #[derive(Default)]
 struct Graph {
+    trusted_native: BTreeMap<String, String>,
+    binding: Option<super::NativeLibrary>,
     active: BTreeSet<PathBuf>,
     roots: BTreeMap<String, PathBuf>,
     packages: BTreeMap<String, Value>,
@@ -79,6 +84,7 @@ enum Symbol {
 type Imports = BTreeMap<String, Symbol>;
 
 struct RuntimeBlock {
+    native: bool,
     params: Vec<String>,
     body: String,
     start: usize,
@@ -110,6 +116,24 @@ impl Graph {
             && manifest.package.as_ref().map(|p| p.name.as_str()) != Some(name)
         {
             return Err(format!("gilt.json package.name: expected `{name}`"));
+        }
+        if expected.is_none() {
+            self.trusted_native = manifest.trusted_native;
+        }
+        let digest = hash(text);
+        let mut node = json!({"manifest_sha256":digest,"dependencies":manifest.dependencies,"package":manifest.package});
+        if let Some(declaration) = &manifest.native {
+            let name = expected.ok_or("gilt.json: native bindings require a dependency package")?;
+            if self.trusted_native.get(name) != Some(&digest) {
+                return Err(format!(
+                    "gilt.json: expected trusted_native approval for `{name}` and its manifest SHA-256"
+                ));
+            }
+            if self.binding.is_some() {
+                return Err("only one native library is supported per program".into());
+            }
+            self.binding = Some(declaration.load(root)?);
+            node["native"] = declaration.evidence();
         }
         let mut names = BTreeSet::new();
         for (i, d) in manifest.dependencies.iter().enumerate() {
@@ -143,7 +167,6 @@ impl Graph {
             self.roots.insert(name.clone(), path);
             self.packages.insert(name.clone(), node);
         }
-        let mut node = json!({"manifest_sha256":hash(text),"dependencies":manifest.dependencies,"package":manifest.package});
         if let (Some(name), Some(package)) = (expected, &manifest.package) {
             if package.exports.is_empty() {
                 return Err("gilt.json package.exports: expected at least one module".into());
@@ -203,6 +226,7 @@ impl Graph {
                         &manifest.dependencies,
                         &format!("{name}.{module}"),
                         export,
+                        manifest.native.is_some(),
                     )
                     .map_err(|e| format!("{label} -> {}: {e}", file.display()))?;
                 modules.insert(
@@ -270,6 +294,7 @@ impl Graph {
         deps: &[Dependency],
         prefix: &str,
         export: &Export,
+        native: bool,
     ) -> Result<Value, String> {
         let all = tokenize(source, false, true).map_err(|d| d.message)?;
         let mut tokens = all.as_slice();
@@ -316,6 +341,7 @@ impl Graph {
                 self.exports
                     .insert(path.clone(), Symbol::Block(self.blocks.len()));
                 self.blocks.push(RuntimeBlock {
+                    native,
                     params,
                     body,
                     start,
@@ -329,6 +355,12 @@ impl Graph {
                 return Err("expected one runtime block per public symbol".into());
             }
             return Ok(json!({"imports":paths,"runtime":public}));
+        }
+        if tokens
+            .windows(2)
+            .any(|p| p[0].text == "native" && p[1].text == ".")
+        {
+            return Err("pure modules cannot call native bindings".into());
         }
         if paths.iter().any(|p| p.starts_with("std.")) {
             return Err("pure modules cannot import runtime services".into());
@@ -433,6 +465,9 @@ impl Graph {
             definitions +=
                 &format!("static U package_{id}({args}) {{ return f{id}({values}); }}\n");
         }
+        if let Some(binding) = &self.binding {
+            definitions += &binding.definitions();
+        }
         let program = parse_linked(&source, false, Some(&calls), definitions).map_err(|d| {
             let at = d.start.saturating_sub(offset);
             let index = expanded
@@ -452,6 +487,9 @@ impl Graph {
             )
         })?;
         Ok(Compilation {
+            binding: self
+                .binding
+                .filter(|_| program.services.transfers.contains_key("native")),
             required_services: program.required_services(),
             code: program.code,
             imports: program.services.imports,
@@ -525,7 +563,10 @@ impl Expansion {
                 .push((self.body.len(), block_id, tokens[i].start, text.into()));
             let field = i > 0 && tokens[i - 1].text == ".";
             let next = tokens[i + 1].text;
-            if text.starts_with("pkgcall") || text.starts_with("pkglocal") || text == "pkgblock" {
+            if text.starts_with("pkgcall")
+                || text.starts_with("pkglocal")
+                || matches!(text, "pkgblock" | "pkgnative")
+            {
                 return Err(format!("reserved package identifier `{text}`"));
             }
             if !field
@@ -580,6 +621,14 @@ impl Expansion {
                 }
             }
             let service = next == "." && tokens.get(i + 3).is_some_and(|t| t.text == "(");
+            if service && text == "native" {
+                if !block_id.is_some_and(|id| graph.blocks[id].native) {
+                    return Err("native calls require a trusted package binding".into());
+                }
+                self.body += "pkgnative ";
+                i += 1;
+                continue;
+            }
             if service && !paths.iter().any(|p| p == &format!("std.v1.{text}")) {
                 return Err(format!("declare `import std.v1.{text};` in this module"));
             }

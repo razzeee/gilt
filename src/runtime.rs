@@ -6,6 +6,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Display};
 use std::rc::Rc;
 
+mod binding;
+pub use binding::NativeLibrary;
 pub mod bounded;
 mod emitter;
 mod lists;
@@ -590,6 +592,7 @@ pub fn emit(source: &str) -> Parsed<String> {
 }
 
 pub struct Compilation {
+    pub binding: Option<NativeLibrary>,
     pub code: String,
     pub imports: Vec<&'static str>,
     pub required_services: Vec<&'static str>,
@@ -677,6 +680,7 @@ pub fn compile(source: &str, verify: bool, reviewed: Option<&str>) -> Parsed<Com
         (parse(source)?, None)
     };
     Ok(Compilation {
+        binding: None,
         required_services: program.required_services(),
         code: program.code,
         imports: program.services.imports,
@@ -2000,6 +2004,9 @@ if(refusal_{at}==STORAGE_OK) {{
                 )
             } else {
                 self.expect("=")?;
+                if self.package_calls.is_some() && self.peek() == "pkgnative" {
+                    return self.native_binding(name);
+                }
                 if self.transfer_call() {
                     return self.transfer_binding(name);
                 }
@@ -2923,6 +2930,10 @@ if(refusal_{at}==STORAGE_OK) {{
             self.expect(".")?;
             let field = self.peek().to_owned();
             let valid = match field.as_str() {
+                _ if module == "native owner" => matches!(field.as_str(), "ok" | "status"),
+                _ if module == "native" => {
+                    matches!(field.as_str(), "ok" | "status" | "count" | "value")
+                }
                 _ if module == "store owner" => {
                     matches!(field.as_str(), "ok" | "host_error" | "size_limit")
                 }

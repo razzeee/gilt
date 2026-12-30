@@ -1316,6 +1316,102 @@ that calls them. These builds provide runtime checks only. The installed
 compiler, verified execution, task tracing and other backends do not support
 local imports.
 
+### Wrap a trusted native library
+
+The Cargo compiler supports one `bytes-v1` binding per Linux C program.
+Review the adapter and the shared library before approving the package.
+Both run with the privileges of the program. The runtime cannot prove that
+C respects its memory bounds, borrowed lifetimes or declared effects.
+
+Try this example in an empty directory with GCC and `readelf` installed:
+
+```sh
+mkdir shift
+echo 'unsigned char shift(unsigned char x) { return x+1; }' > shift/shift.c
+gcc -shared -fPIC shift/shift.c -o shift/libshift.so
+cat > shift/adapter.c <<'EOF'
+extern uint8_t shift(uint8_t);
+GiltStatus gilt_open(void *arena, uint64_t size) { return GILT_OK; }
+GiltResult gilt_step(void *arena, uint32_t op, const uint8_t *input,
+                     uint64_t n, uint8_t *output, uint64_t cap) {
+    if (n > cap) return (GiltResult){GILT_SHORT};
+    for (uint64_t i=0; i<n; i++) output[i]=shift(input[i]);
+    return (GiltResult){GILT_OK,n,0};
+}
+void gilt_close(void *arena) {}
+EOF
+cat > shift/bytes.gilt <<'EOF'
+runtime transform(src,dst) {
+    let h = native.open(64);
+    assert(h.ok);
+    let r = native.step(h,0,src,0,1,dst,0,1);
+    assert(r.ok && r.count==1);
+    let done = native.close(h);
+    assert(done.ok);
+}
+EOF
+digest() { sha256sum "$1" | cut -d' ' -f1; }
+cat > shift/gilt.json <<EOF
+{
+  "edition":1, "sources":["."],
+  "package":{"name":"shift","version":"1.0.0",
+    "exports":[{"module":"bytes","symbols":["transform"]}]},
+  "native":{"target":"linux-c","services":["native"],"abi":"bytes-v1",
+    "max_bytes":64,
+    "adapter":"adapter.c","adapter_sha256":"$(digest shift/adapter.c)",
+    "library":"libshift.so","library_sha256":"$(digest shift/libshift.so)"}
+}
+EOF
+cat > gilt.json <<EOF
+{
+  "edition":1, "sources":["main.gilt"],
+  "dependencies":[{"name":"shift","path":"shift"}],
+  "trusted_native":{"shift":"$(digest shift/gilt.json)"}
+}
+EOF
+cat > main.gilt <<'EOF'
+program {
+    import shift.bytes.transform;
+    bytes a[1]; bytes b[1]; a[0]=41;
+    transform(a,b);
+    print(b[0]);
+}
+EOF
+gilt runtime main.gilt --out first
+first/program
+gilt runtime main.gilt --review first/build.json --out second
+```
+
+The program prints `42`. The application pins the package manifest by
+SHA-256. The manifest pins both files in the package directory. Use the
+library's SONAME as the file name if it has one. The build copies the
+library next to `program`. Keep them together and protect that directory
+and the dynamic loader environment. System headers and transitive system
+libraries remain host dependencies. `--check` checks the declarations and
+hashes. Build to check the C signatures and link the library. Inspect
+`dependency_graph.packages.shift.native` in `build.json` before using it
+for review. Never regenerate pins automatically during a build.
+
+Only package runtime blocks can bind these operations with `let`:
+
+- `native.open(size)` reserves one handle and one zeroed allocation of
+  `size` bytes, up to `max_bytes`. Use the arena for all adapter state.
+  Only one native owner can be live at once. Programs using both a store
+  and a native arena get two allocation slots in `io_limits`, one more
+  than the usual limit.
+- `native.step(owner,op,input,start,n,output,offset,cap)` checks the `u32`
+  operation and both ranges in distinct fixed `bytes` arrays. The adapter
+  borrows them for this call only. On success, `.count` is the number of
+  bytes written, at most `cap`, and `.value` is an adapter-defined `u64`.
+  Ignore the output on failure. A failed step closes the owner.
+- `native.close(owner)` releases the arena. Scope exit and runtime errors
+  also release it. `gilt_close` must handle partially initialized state if
+  `gilt_open` fails.
+
+Each result has `.ok` and `.status`. The compiler supplies the C declarations
+and these status codes: `GILT_OK` 0, `GILT_INVALID` 1, `GILT_UNSUPPORTED` 2,
+`GILT_LIMIT` 3, `GILT_SHORT` 4, `GILT_CLOSED` 5 and `GILT_HOST` 6.
+
 ### Preview package documentation
 
 Run these commands in the package above:
