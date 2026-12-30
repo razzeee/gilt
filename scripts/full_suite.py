@@ -10,7 +10,7 @@ REQUIRED = {"test_" + name for name in """
     compare_linux compare_solvers compiler_version dev frame_assist install_linux install_trial
     ledger_experiment linux_default linux_manifest linux_notices model_transport package_trial
     package_workflow pending_kernel reference_suite reference_workflow release_fixtures release_init
-    release_inventory release_policy release_rehearsal release_web reproduce_trial self_host
+    release_inventory release_policy release_rehearsal release_web reproduce_trial retirement_inventory self_host
     solver_diagnostics stage_source suite_qualification suite_standalone support tickets transport_failures
     trial_capabilities trial_comparison trial_host trial_review trial_source verify_release
 """.split()}
