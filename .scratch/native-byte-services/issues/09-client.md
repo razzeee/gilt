@@ -4,10 +4,10 @@
 
 **Blocked by:** 03: Replay buffers over TCP; 07: Decode PNG images in an external package; 08: Encode Pixelflut commands as a reusable package
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Requirements:** REQ-client, REQ-evidence
 
-- [ ] Compare exact receiver bytes for one and multiple passes on a single connection. Test a controlled stop for continuous mode and a fresh deadline per pass.
-- [ ] Observe a local listener to confirm empty frames, late PNG errors and exhausted storage never connect. Exit with a diagnostic on transport failure.
-- [ ] Run with the ordinary buffer implementation. Document installation, sample commands, server alpha requirements and when to use the existing Python client.
+- [x] Compare exact receiver bytes for one and multiple passes on a single connection. Test a controlled stop for continuous mode and a fresh deadline per pass.
+- [x] Observe a local listener to confirm empty frames, late PNG errors and exhausted storage never connect. Exit with a diagnostic on transport failure.
+- [x] Run with the ordinary buffer implementation. Document installation, sample commands, server alpha requirements and when to use the existing Python client.
