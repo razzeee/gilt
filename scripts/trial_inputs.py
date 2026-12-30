@@ -9,7 +9,7 @@ from linux_manifest import BOOTSTRAP_SOURCES, check_archive, output, runtime
 
 GLIBC_MIN = "2.44"
 TOOLS = set("""
-gilt gilt-driver compiler project scan rules tables pure elf lower baseline samples
+gilt gilt-driver compiler project scan rules tables pure named elf lower baseline samples
 response report projects imperative preview editor rebuild modular driver
 """.split())
 EXTRAS = {"LICENSE", "examples/transfer.gilt", "examples/transfer.contracts.json",

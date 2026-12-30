@@ -129,8 +129,8 @@ class TrialCapabilities(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "wasm module wasm"):
             trial.check(self.inventory)
 
-    def test_versioned_check_needs_its_own_rejection(self):
-        self.inventory["unsupported"]["unsupported-command"].remove("--cli-version 2 check")
+    def test_versioned_check_needs_its_own_scope(self):
+        del self.inventory["operations"]["--cli-version 2 check [PATH]"]
         with self.assertRaisesRegex(ValueError, "--cli-version 2 check"):
             trial.check(self.inventory)
 

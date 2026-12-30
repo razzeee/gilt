@@ -18,7 +18,51 @@
     },
     {
       "before": "01bd2f536c05dc49c1147fb87ef9975822a5b817de90489f56a9f0d6bc9fcd87",
-      "after": "694dd466820892287a0b8ead1e5ec78082fd3f291a8063a5e80e2e677f06ebb4",
+      "after": "5dbe4eff8d0ad631610b7ad4e6ee0b80d84692a52e7c78bff0d3ead04628cb78",
+      "kind": "compatibility",
+      "need": "Match the reference exhaustive checker for None and every Some byte and report the failing case and payload.",
+      "test": "scripts/test_self_host.py:test_exhaustive_optional_byte_identity"
+    },
+    {
+      "before": "5dbe4eff8d0ad631610b7ad4e6ee0b80d84692a52e7c78bff0d3ead04628cb78",
+      "after": "38d23e3bbe71085cdb116824608d05da7bb3b33fc8ae9cc3a7a775ef627fb85f",
+      "kind": "compatibility",
+      "need": "Include the optional byte domain in the standalone compiler's offline guidance.",
+      "test": "scripts/test_self_host.py:test_driver_help_and_targets"
+    },
+    {
+      "kind": "feature",
+      "tool": "language",
+      "need": "Replace the Rust parser, formatter and interpreter for named records. Build the named stage on both routes and run record examples through the file and project drivers.",
+      "test": "scripts/test_self_host.py:test_record_layouts",
+      "before": "38d23e3bbe71085cdb116824608d05da7bb3b33fc8ae9cc3a7a775ef627fb85f",
+      "after": "bb857e87f56ac3f56a839ff1c27785e21fdd951f61d057197f5f42b94c399c80"
+    },
+    {
+      "kind": "compatibility",
+      "need": "Run trusted project examples against record declarations without changing their source spans. Reject an incorrect update even when the candidate changes its own expected count.",
+      "test": "scripts/test_self_host.py:test_record_project",
+      "before": "bb857e87f56ac3f56a839ff1c27785e21fdd951f61d057197f5f42b94c399c80",
+      "after": "e66466261a99fade2e67a6235940e843400e461b3306c148fefa602894dc6fbd"
+    },
+    {
+      "kind": "feature",
+      "tool": "language",
+      "need": "Replace the Rust parser, formatter and interpreter for named enums. Resolve constructors in context, preserve nested payload layouts and evaluate only the selected match arm in file and project examples.",
+      "test": "scripts/test_self_host.py:test_enum_layouts",
+      "before": "e66466261a99fade2e67a6235940e843400e461b3306c148fefa602894dc6fbd",
+      "after": "eaae099bd3d22ff177902c826fa2b1f49af25b6e3265b9d64fb3952407009817"
+    },
+    {
+      "kind": "compatibility",
+      "need": "Match CLI version 2 check for files and projects. Report the scope, skipped checks and original arguments. Explain invalid versions, conflicting flags and failing expressions. Distinguish exhaustive JSON from types-only JSONL in offline guidance.",
+      "test": "scripts/test_self_host.py:test_versioned_check_scope",
+      "before": "eaae099bd3d22ff177902c826fa2b1f49af25b6e3265b9d64fb3952407009817",
+      "after": "a960f64981f7e52172dd6059a99bbf5858c4d2b20067d3e457cb891c7efe76c2"
+    },
+    {
+      "before": "a960f64981f7e52172dd6059a99bbf5858c4d2b20067d3e457cb891c7efe76c2",
+      "after": "23538cdb32bfa2722753a34f0b8866d52df16b744d2c485f4fc4abb12d8ce19b",
       "kind": "compatibility",
       "need": "Preserve the Wasm integer ABI and checked conversions for verified builds and publish both runtime modules without claiming a source proof.",
       "test": "scripts/test_self_host.py:test_runtime_wasm_module"

@@ -7,6 +7,17 @@ set -- \
     scripts.test_trial_capabilities \
     scripts.test_solver_diagnostics \
     scripts.test_self_host.SelfHost.test_fixed_point_and_runtime \
+    scripts.test_self_host.SelfHost.test_record_examples \
+    scripts.test_self_host.SelfHost.test_record_round_trip \
+    scripts.test_self_host.SelfHost.test_record_layouts \
+    scripts.test_self_host.SelfHost.test_record_diagnostics \
+    scripts.test_self_host.SelfHost.test_record_project \
+    scripts.test_self_host.SelfHost.test_record_boundaries \
+    scripts.test_self_host.SelfHost.test_enum_round_trip \
+    scripts.test_self_host.SelfHost.test_enum_layouts \
+    scripts.test_self_host.SelfHost.test_enum_diagnostics \
+    scripts.test_self_host.SelfHost.test_enum_project \
+    scripts.test_self_host.SelfHost.test_enum_scope \
     scripts.test_self_host.SelfHost.test_runtime_library \
     scripts.test_self_host.SelfHost.test_runtime_library_arguments \
     scripts.test_self_host.SelfHost.test_runtime_library_rejections \
@@ -24,6 +35,7 @@ set -- \
     scripts.test_self_host.SelfHost.test_driver_failed_compiler_does_not_retry_seed \
     scripts.test_self_host.SelfHost.test_driver_interrupt_after_native_startup \
     scripts.test_self_host.SelfHost.test_exhaustive_signed_identity \
+    scripts.test_self_host.SelfHost.test_exhaustive_optional_byte_identity \
     scripts.test_self_host.SelfHost.test_exhaustive_incomplete \
     scripts.test_self_host.SelfHost.test_hash_dependency_refusals \
     scripts.test_self_host.SelfHost.test_unsupported_replay_function \
