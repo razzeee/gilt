@@ -166,7 +166,12 @@ def save(directory, report):
             Path(summary.name).unlink(missing_ok=True)
 
 
-PROFILES = {"full": full}
+def reference(log):
+    from scripts.reference_suite import run
+    return run(log, run_tests, BENCHMARK)
+
+
+PROFILES = {"full": full, "reference": reference}
 
 
 def main():
