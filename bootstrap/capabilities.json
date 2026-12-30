@@ -121,6 +121,12 @@
       "proof": "format, types, lint, examples and inline proof against the contract map",
       "limits": "Edition 1 only. A file or subdirectory verifies a selection. Require project scope for the whole project. No modular verification. The only supported verify.proof policy is required."
     },
+    "docs [PROJECT]": {
+      "formats": ["human", "json"],
+      "requires": ["Node.js", "Z3 for proofs", "xdg-open for --open"],
+      "proof": "inline proof of current source contracts",
+      "limits": "Edition 1 package exports only. Preview generation can succeed with failed or incomplete proofs."
+    },
     "package api [PROJECT]": {
       "formats": ["human", "json"],
       "requires": ["Node.js"],

@@ -282,6 +282,13 @@ under exactly one source root. Read public functions from `exports` and
 contract helpers from `definitions`. Inspection checks types without proving
 the contracts.
 
+Use `gilt docs` to write `.gilt/docs/index.html` or `gilt docs --open`
+to preview it with xdg-open. `gilt docs --json` returns the public API,
+leading `//!` module prose and `///` lines attached to exported functions.
+Read `exports[id].proof.status` for each function. A successful preview
+can include failed or incomplete proofs. Inline proofs use the current
+contracts and require Z3.
+
 Use `second/gilt-driver prove examples/broken.gilt --json` to inspect a failure.
 Standalone `prove` and single-file `build` report source errors with `source`, `start`,
 `end` and `expression`. Slice the original bytes at `[start,end)`. Read

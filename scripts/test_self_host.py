@@ -1816,6 +1816,121 @@ process.on('beforeExit', () => {
         self.assertNotIn("prices.compute", human)
         run(self.tool, "check", cwd=self.work, check=True)
 
+    def docs_project(self):
+        source = self.work / "src" / "prices.gilt"
+        source.parent.mkdir()
+        source.write_text(
+            "//! Café prices.\n"
+            "/// Private sentinel.\nfn secret(x:u8)->u8 {x}\n"
+            "/// Keep \"<script>\" & </script>.\n"
+            "/// Accept up to 50.\n"
+            "fn discount(x:u8)->u8 requires x <= 50; ensures result == x; {x}\n")
+        (self.work / "gilt.json").write_text(json.dumps({
+            "edition": 1, "sources": ["src"],
+            "package": {"name": "shop", "version": "1.2.3",
+                        "exports": [{"module": "prices", "symbols": ["discount"]}]},
+            "verify": {"contracts": "contracts.json", "proof": "required"}}))
+        return source
+
+    def test_installed_public_docs(self):
+        source = self.docs_project()
+        result = run(self.tool, "docs", "--json", cwd=source.parent, check=True)
+        docs = json.loads(result.stdout)
+        self.assertEqual((docs["schema_version"], docs["name"], docs["version"]), (1, "shop", "1.2.3"))
+        self.assertEqual(docs["modules"]["prices"]["overview"], "Café prices.")
+        self.assertEqual(list(docs["exports"]), ["prices.discount"])
+        symbol = docs["exports"]["prices.discount"]
+        self.assertEqual(symbol["description"], 'Keep "<script>" & </script>.\nAccept up to 50.')
+        self.assertEqual(symbol["parameters"], [["x", "u8"]])
+        self.assertEqual(symbol["returns"], "u8")
+        self.assertEqual(docs["types"]["u8"], {"kind": "integer", "min": "0", "max": "255"})
+        self.assertEqual(symbol["requires"], ["(x <= 50)"])
+        self.assertEqual(symbol["ensures"], ["(result == x)"])
+        self.assertEqual(symbol["file"], "src/prices.gilt")
+        self.assertEqual(source.read_bytes()[symbol["start"]:symbol["end"]],
+                         b"fn discount(x:u8)->u8 requires x <= 50; ensures result == x; {x}")
+        self.assertNotIn("secret", result.stdout)
+        self.assertNotIn("Private sentinel", result.stdout)
+        self.assertFalse((self.work / ".gilt/docs").exists())
+
+    def test_docs_keep_module_boundaries(self):
+        source = self.docs_project()
+        other = source.with_name("offers.gilt")
+        other.write_text(
+            "//! Special offers.\n"
+            "/// Private condition.\nfn allowed(x:u8)->bool {x <= 30}\n"
+            "/// Return the offer.\nfn discount(x:u8)->u8 requires allowed(x); {x}\n")
+        manifest = self.work / "gilt.json"
+        project = json.loads(manifest.read_text())
+        project["package"]["exports"].append({"module": "offers", "symbols": ["discount"]})
+        manifest.write_text(json.dumps(project))
+        result = run(self.tool, "docs", "--json", cwd=self.work, check=True)
+        docs = json.loads(result.stdout)
+        self.assertEqual(docs["modules"]["offers"]["overview"], "Special offers.")
+        offer = docs["exports"]["offers.discount"]
+        self.assertEqual(offer["description"], "Return the offer.")
+        self.assertEqual(offer["requires"], ["allowed(x)"])
+        self.assertNotIn("offers.allowed", result.stdout)
+        self.assertNotIn("Private condition", result.stdout)
+        self.assertNotIn("x <= 30", result.stdout)
+        singular = run(self.tool, "doc", "--json", cwd=self.work)
+        self.assertEqual(singular.returncode, 2)
+        self.assertEqual(json.loads(singular.stdout)["diagnostics"][0]["code"], "unsupported-command")
+
+    def test_docs_proof_scope(self):
+        source = self.docs_project()
+
+        def proof(**env):
+            result = run(self.tool, "docs", self.work, "--json", env=dict(os.environ, **env), check=True)
+            return json.loads(result.stdout)["exports"]["prices.discount"]["proof"]
+
+        verified = proof()
+        self.assertEqual(verified["status"], "verified")
+        self.assertEqual(verified["mode"], "inline")
+        self.assertEqual(verified["domain"], "Declared parameter types and requires clauses")
+        self.assertEqual(proof(GILT_Z3="missing-z3")["status"], "incomplete")
+        original = source.read_text()
+        source.write_text(original.replace("secret(x:u8)->u8 {x}", "secret(x:u8)->u8 ensures result == x; {0}"))
+        self.assertEqual(proof()["status"], "verified")
+        run(self.tool, "docs", self.work, check=True)
+        self.assertIn("Module verification failed", (self.work / ".gilt/docs/index.html").read_text())
+        source.write_text(original.replace("ensures result == x; {x}", "ensures result == x; {0}"))
+        failed = proof()
+        self.assertEqual(failed["status"], "failed")
+        self.assertIn("result", failed["diagnostic"]["expression"])
+        self.assertIn(int(failed["diagnostic"]["counterexample"]["x"]), range(1, 51))
+
+    def test_docs_offline_preview(self):
+        source = self.docs_project()
+        opener = self.work / "xdg-open"
+        opener.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$OPENED"\n')
+        opener.chmod(0o700)
+        env = dict(os.environ, PATH=f"{self.work}:{os.environ['PATH']}", OPENED=str(self.out))
+        args = (self.tool, "docs", self.work)
+        page = self.work / ".gilt/docs/index.html"
+        preview = run(*args, "--open", env=env, check=True)
+        self.assertIn(str(page), preview.stdout)
+        self.assertEqual(self.out.read_text(), f"{page}\n")
+        html = page.read_text()
+        for expected in ("shop 1.2.3", "Café prices.", "prices.discount(x: u8) -&gt; u8",
+                         "requires (x &lt;= 50)", "ensures (result == x)", "u8: 0..=255",
+                         "src/prices.gilt", "Proof verified", "Declared parameter types and requires clauses",
+                         "Keep &quot;&lt;script&gt;&quot; &amp; &lt;/script&gt;.", "Accept up to 50."):
+            self.assertIn(expected, html)
+        for unexpected in ("<script>", "</script>", "Private sentinel", "secret"):
+            self.assertNotIn(unexpected, html)
+        run(*args, env=dict(env, GILT_Z3="missing-z3"), check=True)
+        self.assertIn("Proof incomplete", page.read_text())
+        self.assertNotIn("Proof verified", page.read_text())
+        source.write_text(source.read_text().replace("{x}\n", "{0}\n"))
+        run(*args, check=True)
+        self.assertIn("Proof failed", page.read_text())
+        self.assertIn("Counterexample", page.read_text())
+        self.assertNotIn("Proof verified", page.read_text())
+        bad = run(*args, "--open", "--json")
+        self.assertEqual(bad.returncode, 2)
+        self.assertEqual(json.loads(bad.stdout)["status"], "invalid")
+
     def test_package_source_paths(self):
         source = self.work / "src" / "lookup.gilt"
         source.parent.mkdir()

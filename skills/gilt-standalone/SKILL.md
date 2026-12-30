@@ -12,6 +12,9 @@ These commands and this guide need no solver or development tools.
 For a project with package metadata, run `gilt package api --json` with Node.js.
 Read public functions from `exports` and contract helpers from `definitions`.
 Inspection checks types without proving the contracts.
+Run `gilt docs` to write `.gilt/docs/index.html` or `gilt docs --open` to
+open it with xdg-open. Use `gilt docs --json` for the public API and prose.
+Check each export's proof status. Missing Z3 leaves proofs incomplete.
 
 ## Try a file offline
 

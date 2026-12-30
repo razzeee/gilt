@@ -153,6 +153,7 @@ def check_guidance(data, response):
         "init counter --app counter",
         "replay counter increment increment",
         "package api --json",
+        "docs", "docs --json", "docs --open",
         "init checklist --app checklist",
         "init catalog --app catalog",
         "replay checklist checks__tests_passed",
@@ -182,7 +183,9 @@ def check_operations(data):
         if not row["proof"] or not row["limits"] or not isinstance(row["requires"], list):
             raise ValueError(f"{name}: missing proof scope, limits or dependencies")
         formats = ["human"]
-        if name in ("init [PATH]", "check [PATH]", "test [PATH]", "verify [PATH]"):
+        if name == "docs [PROJECT]":
+            formats += ["json"]
+        elif name in ("init [PATH]", "check [PATH]", "test [PATH]", "verify [PATH]"):
             formats += ["json", "jsonl"]
         elif name.startswith(("package api ", "check ", "test ", "prove ", "obligation ", "build PROJECT", "build SOURCE", "build --source",
                               "runtime SOURCE --verify")):
@@ -201,6 +204,7 @@ def check_operations(data):
         "skills": "none",
         "init [PATH]": "none",
         "init DIR --app counter|checklist|catalog": "none",
+        "docs [PROJECT]": "inline proof of current source contracts",
         "package api [PROJECT]": "types only",
         "test [PATH]": "examples only",
         "verify [PATH]": "format, types, lint, examples and inline proof against the contract map",
@@ -250,6 +254,7 @@ def check_limits(data):
         "init [PATH]": "Create an edition 1 project with sample contracts and trusted examples.",
         "init DIR --app counter|checklist|catalog":
             "Create a new directory with the selected application and reviewed contracts.",
+        "docs [PROJECT]": "Edition 1 package exports only. Preview generation can succeed with failed or incomplete proofs.",
         "package api [PROJECT]": "Inspect explicit function exports of an edition 1 package with a stable semantic version.",
         "check FILE": "Put the file first. Skip named examples.",
         "test FILE": "Put the file first. Passing examples cannot complete an inconclusive check.",
@@ -351,6 +356,7 @@ def check_requirements(data):
     requirements = {
         "verify [PATH]": ["Z3", git],
         "init DIR --app counter|checklist|catalog": ["Node.js"],
+        "docs [PROJECT]": ["Node.js", "Z3 for proofs", "xdg-open for --open"],
         "package api [PROJECT]": ["Node.js"],
         "lsp": ["Node.js for application bindings"],
         "replay PROJECT [BUTTON ...]": ["Node.js", "Z3 and sha256sum for live search"],
@@ -387,7 +393,7 @@ def check_unsupported(data):
                 if entry != "(no arguments)"}
     commands.update(entry.split()[0] for entry in compare_installed.STANDALONE
                     if entry.startswith(("bootstrap ", "rebuild ")))
-    commands.update(("replay", "package"))
+    commands.update(("replay", "package", "docs"))
     supported = {entry.split()[0] for entry in data["operations"]}
     commands.update(f"--cli-version 2 {name}" for name in compare_installed.VERSIONED)
     exact("installed commands", [*supported, *data["unsupported"]["unsupported-command"]], commands)

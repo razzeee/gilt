@@ -701,9 +701,11 @@ int main(int argc, char **argv) {
         !stat(argv[2], &project) && S_ISDIR(project.st_mode);
     int starter = argc > 3 && !strcmp(argv[1], "init") && !strcmp(argv[3], "--app");
     int package = argc > 1 && !strcmp(argv[1], "package");
-    if (package || application || starter || (argc > 1 && !strcmp(argv[1], "replay"))) {
+    int docs = argc > 1 && !strcmp(argv[1], "docs");
+    if (docs || package || application || starter || (argc > 1 && !strcmp(argv[1], "replay"))) {
         char runner[PATH_MAX];
-        if (snprintf(runner, sizeof runner, "%s/%s.mjs", root, package ? "package" : "application") >= (int)sizeof runner)
+        const char *module = docs ? "docs" : package ? "package" : "application";
+        if (snprintf(runner, sizeof runner, "%s/%s.mjs", root, module) >= (int)sizeof runner)
             fail("cannot locate command runner");
         char **args = calloc(argc + 2, sizeof *args);
         if (!args) fail("cannot allocate command arguments");
@@ -711,7 +713,7 @@ int main(int argc, char **argv) {
         args[1] = runner;
         memcpy(args + 2, argv + 1, (argc - 1) * sizeof *args);
         execvp(args[0], args);
-        fail(package ? "cannot launch package runner: install Node.js" : "cannot launch application runner: install Node.js");
+        fail(package || docs ? "cannot launch package runner: install Node.js" : "cannot launch application runner: install Node.js");
     }
     enum { buffers = 35 };
     int files[buffers];
