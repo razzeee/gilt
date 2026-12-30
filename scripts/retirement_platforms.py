@@ -1,8 +1,12 @@
+import argparse
+from pathlib import Path
 import re
+import sys
 
 
 LINUX = {
-    "linux-x86_64": ("exe-c", "exe-direct", "runtime", "runtime-verified", "object",
+    "linux-x86_64": ("exe-c", "exe-llvm", "exe-direct", "runtime", "runtime-verified",
+                     "runtime-direct", "runtime-direct-verified", "object",
                      "staticlib", "sharedlib", "sharedlib-llvm", "sharedlib-c", "runtime-sharedlib"),
     "linux-arm64": ("exe-direct", "object", "sharedlib"),
 }
@@ -55,3 +59,20 @@ def validate_platforms(records, revision, artifacts, requirements):
                 errors.append(f"{target}/{name}: expected passing consumer for SHA-256 {digest}")
     errors.extend(f"{target}: missing native record" for target in requirements if target not in seen)
     return errors
+
+
+if __name__ == "__main__":
+    from linux_default import parse_json
+
+    parser = argparse.ArgumentParser(description="Check Linux consumer records against independent pins")
+    parser.add_argument("revision")
+    parser.add_argument("artifacts", type=Path)
+    parser.add_argument("records", type=Path)
+    args = parser.parse_args()
+    try:
+        errors = validate_linux(parse_json(args.records.read_bytes()), args.revision,
+                                parse_json(args.artifacts.read_bytes()))
+    except (OSError, ValueError, RecursionError) as error:
+        sys.exit(str(error))
+    if errors:
+        sys.exit("\n".join(errors))
