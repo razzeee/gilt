@@ -214,6 +214,166 @@ int main(void) {
             self.assertIn(expected, failed.stderr)
             self.assertFalse(result.exists())
 
+    def test_named_review(self):
+        source = """record Item { count: u8, active: bool }
+enum Reply { Missing, Found(Item) }
+fn copy(x: Reply) -> Reply ensures result == x; { x }
+test expected { copy(Missing) == Missing }
+"""
+        expected = {"schema_version": 1, "semantics": "proof-pure-unsigned-v2", "functions": {
+            "copy": {"parameters": [["x", "Reply"]], "returns": "Reply",
+                     "layouts": {"Reply": {"enum": ["Missing", "Found(Item)"]},
+                                 "Item": {"record": ["count: u8", "active: bool"]}},
+                     "requires": [], "ensures": ["(result == x)"]}}}
+        self.source.write_text(source)
+        run(self.tool, "baseline", self.source, "--out", self.out, check=True)
+        self.assertEqual(json.loads(self.out.read_text()), expected)
+        reviewed = self.work / "review.json"
+        reviewed.write_text(json.dumps(expected, sort_keys=True))
+        self.trusted.write_text(source)
+        edit = source.replace("{ x }", "{ match x { Found(i) => Found(i), Missing => Missing } }")
+        for path in (reviewed, self.trusted):
+            original = path.read_bytes()
+            for candidate in (source, edit, source.replace("count: u8", "count: uint8")):
+                self.source.write_text(candidate)
+                run(self.tool, "prove", self.source, "--baseline", path, check=True)
+            for candidate in (
+                source.replace("result == x", "true"),
+                source.replace("count: u8", "count: u16"),
+                source.replace("Missing, Found(Item)", "Found(Item), Missing"),
+                source.replace("count: u8, active: bool", "active: bool, count: u8"),
+            ):
+                self.source.write_text(candidate)
+                result = run(self.tool, "prove", self.source, "--baseline", path, "--json",
+                             env=dict(os.environ, GILT_Z3="/missing"))
+                self.assertEqual(result.returncode, 1, result)
+                self.assertEqual(json.loads(result.stdout)["status"], "failed")
+                if path == reviewed and "count: u16" in candidate:
+                    issue = json.loads(result.stdout)["diagnostics"][0]
+                    self.assertEqual(candidate[issue["start"]:issue["end"]], "count: u16")
+            self.assertEqual(path.read_bytes(), original)
+        faulty = source.replace("{ x }", "{ Missing }")
+        self.source.write_text(faulty)
+        result = run(self.tool, "prove", self.source, "--baseline", reviewed, "--json")
+        self.assertEqual(result.returncode, 1, result)
+        self.assertEqual(json.loads(result.stdout)["status"], "failed")
+        self.assertEqual(json.loads(result.stdout)["functions"][0]["status"], "failed")
+        self.source.write_text(source.replace("== Missing", "!= Missing"))
+        result = run(self.tool, "prove", self.source, "--baseline", self.trusted)
+        self.assertEqual(result.returncode, 1, result)
+        self.assertIn("contract or test changed", result.stderr)
+        self.source.write_text(source)
+        missing = dict(os.environ, GILT_Z3="/missing")
+        unavailable = run(self.tool, "baseline", self.source, "--out", self.work / "missing.json", env=missing)
+        self.assertNotEqual(unavailable.returncode, 0)
+        self.assertFalse((self.work / "missing.json").exists())
+        for candidate in (faulty, source.replace("== Missing", "!= Missing"),
+                          source.replace("ensures", "requires false; ensures")):
+            self.source.write_text(candidate)
+            output = self.work / "invalid.json"
+            result = run(self.tool, "baseline", self.source, "--out", output)
+            self.assertEqual(result.returncode, 1, result)
+            self.assertFalse(output.exists())
+
+    def test_inventory_review(self):
+        source = ROOT / "examples/inventory-adjust.gilt"
+        baseline = source.with_suffix(".contracts.json")
+        original = baseline.read_bytes()
+        result = run(self.tool, "prove", source, "--baseline", baseline, "--json", check=True)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["solver_checks"], 6)
+        self.assertEqual(report["baseline_sha256"], hashlib.sha256(original).hexdigest())
+        self.assertEqual(baseline.read_bytes(), original)
+
+    def test_named_review_distinguishes_integer_aliases(self):
+        source = "record u16 { x: uint16 }\nfn same(a: u16) -> u16 ensures result == a; { a }\n"
+        self.source.write_text(source)
+        path = self.work / "review.json"
+        run(self.tool, "baseline", self.source, "--out", path, check=True)
+        snapshot = json.loads(path.read_text())
+        self.assertEqual(snapshot["functions"]["same"]["layouts"], {"u16": {"record": ["x: uint16"]}})
+        self.assertIs(snapshot.pop("distinct_integer_types"), True)
+        run(self.tool, "prove", self.source, "--baseline", path, check=True)
+        old = self.work / "ambiguous.json"
+        old.write_text(json.dumps(snapshot))
+        self.assertEqual(run(self.tool, "prove", self.source, "--baseline", old).returncode, 1)
+
+    def test_named_snapshot_requires_complete_proof(self):
+        self.source.write_text("enum Flag { Off, On }\nfn same(x: Flag) -> Flag ensures result == x; { x }\n")
+        solver = self.work / "solver"
+        solver.write_text('#!/bin/sh\nif [ "$1" = -version ]; then echo "Z3 version fixture"; exit; fi\n'
+                          'cat >/dev/null\nprintf "sat\\nunknown\\n"\n')
+        solver.chmod(0o700)
+        env = dict(os.environ, GILT_Z3=str(solver))
+        result = run(self.tool, "prove", self.source, "--json", env=env)
+        self.assertEqual(result.returncode, 2, result)
+        self.assertEqual(json.loads(result.stdout)["status"], "incomplete")
+        result = run(self.tool, "baseline", self.source, "--out", self.out, env=env)
+        self.assertEqual(result.returncode, 2, result)
+        self.assertFalse(self.out.exists())
+
+    def test_nested_review_covers_payloads(self):
+        source = """record Item { count: u8 }
+enum Failure { Missing, Full(Item) }
+record Reply { outcome: Option<Result<Item, Failure>> }
+fn copy(r: Reply) -> Reply ensures result == r; {
+    Reply { outcome: match r.outcome {
+        None => None, Some(x) => Some(match x {
+            Ok(i) => Ok(i), Err(e) => Err(match e {
+                Full(old) => Full(old), Missing => Missing
+            })
+        })
+    } }
+}
+test empty { copy(Reply { outcome: None }).outcome == None }
+"""
+        self.trusted.write_text(source)
+        for text, status in ((source, 0), (source.replace("=> Full(old)", "=> Missing"), 1)):
+            self.source.write_text(text)
+            run(self.tool, "samples", self.source, check=True)
+            result = run(self.tool, "prove", self.source, "--baseline", self.trusted, "--json")
+            self.assertEqual(result.returncode, status, result)
+            report = json.loads(result.stdout)
+            self.assertEqual(report["functions"][0]["counterexample_query"], "sat" if status else "unsat")
+            self.assertFalse(report["functions"][0]["counterexample_replayed"])
+
+    def test_named_project_review(self):
+        run(self.tool, "init", cwd=self.work, check=True)
+        path = self.work / "src/main.gilt"
+        trusted = self.work / "expected.gilt"
+        trusted.write_text("test reviewed { code(Found(Item { count: 7 })) == 7 }\n")
+        source = """record Item { count: u8 }
+enum Reply { Missing, Found(Item) }
+fn code(x: Reply) -> u8 ensures x != Missing || result == 0;
+{ match x { Missing => 0, Found(i) => i.count } }
+test local { code(Found(Item { count: 7 })) == 7 }
+"""
+        contracts = self.work / "contracts.json"
+        contracts.write_text(json.dumps({"src/main.gilt": {
+            "schema_version": 1, "semantics": "proof-pure-unsigned-v2", "functions": {
+                "code": {"parameters": [["x", "Reply"]], "returns": "u8",
+                         "layouts": {"Reply": {"enum": ["Missing", "Found(Item)"]},
+                                     "Item": {"record": ["count: u8"]}},
+                         "requires": [], "ensures": ["((x != Missing) || (result == 0))"]}}}}))
+        original = contracts.read_bytes(), trusted.read_bytes()
+        for text, status in ((source, 0), (source.replace("=> i.count", "=> 8").replace("== 7", "== 8"), 1)):
+            path.write_text(text)
+            run(self.tool, "fmt", path, check=True)
+            result = run(self.tool, "verify", "--json", cwd=self.work)
+            self.assertEqual(result.returncode, status, result)
+            rows = json.loads(result.stdout)["results"]
+            self.assertIn({"phase": "proof", "id": "src/main.gilt", "status": "passed"}, rows)
+            example = next(r for r in rows if r["phase"] == "trusted-example")
+            self.assertEqual(example["id"], "src/main.gilt::reviewed")
+            self.assertEqual(example["status"], "failed" if status else "passed")
+            self.assertEqual((contracts.read_bytes(), trusted.read_bytes()), original)
+        path.write_text(source.replace("Missing => 0", "Missing => 1"))
+        run(self.tool, "fmt", path, check=True)
+        result = run(self.tool, "verify", "--json", cwd=self.work)
+        self.assertEqual(result.returncode, 1, result)
+        self.assertIn({"phase": "proof", "id": "src/main.gilt", "status": "failed"},
+                      json.loads(result.stdout)["results"])
+
     def test_enum_round_trip(self):
         source = (ROOT / "examples/inventory-error.gilt").read_text()
         self.source.write_text(" ".join(source.split()))
