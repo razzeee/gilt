@@ -20,8 +20,10 @@ Use `gilt docs --store DIR` to preview a new version with release history.
 Read `exports[id].introduced` and `exports[id].history` with `--json`.
 Check each export's proof status. Missing Z3 leaves proofs incomplete.
 Use `package.examples` to map exports to exact same-file test IDs.
-Write `test boundary { discount(50) == 50 }` with literal arguments and
-result. Check `exports[id].examples` separately from the proof.
+Leave one blank line after the `//!` overview and put `///` directly above
+the function. In a test, indent `(discount(50) == 50)` by four spaces on
+its own line. Use literal arguments and result. Check `exports[id].examples`
+separately from the proof.
 Run `gilt docs --check` to check public prose, selected examples and
 internal links without writing a preview. Add `--json` for diagnostics.
 

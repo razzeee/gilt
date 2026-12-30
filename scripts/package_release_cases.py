@@ -53,6 +53,35 @@ class PackageRelease:
         self.assertIn("x=", human.stderr)
         self.assertEqual(list(self.history.parent.iterdir()), [self.history])
 
+    def test_documented_package_candidate(self):
+        source = self.release_project()
+        text = ("//! Quantities for shop orders.\n\n"
+                "/// Keep the quantity.\n" + installed_builds.IDENTITY +
+                "\ntest boundary {\n    (identity(255) == 255)\n}\n")
+        manifest = json.loads(self.manifest.read_text())
+        manifest["package"]["examples"] = {"main.identity": ["src/main.gilt::boundary"]}
+        self.manifest.write_text(json.dumps(manifest))
+        source.write_text(text.replace("\n\n///", "\n///"))
+        failure = self.inspect_release(1)
+        self.assertIn("fmt", [row["code"] for row in failure["diagnostics"]])
+        source.write_text(text)
+        candidate = self.inspect_release()["candidate"]
+        self.assertEqual(candidate["inputs"]["src/main.gilt"], text)
+        preview = subprocess.run([self.tool, "docs", self.manifest.parent, "--json"],
+                                 cwd=self.work, text=True, capture_output=True, timeout=60)
+        self.assertEqual(preview.returncode, 0, preview)
+        docs = json.loads(preview.stdout)
+        self.assertEqual(docs["modules"]["main"]["overview"], "Quantities for shop orders.")
+        symbol = docs["exports"]["main.identity"]
+        self.assertEqual(symbol["description"], "Keep the quantity.")
+        self.assertEqual(symbol["proof"]["status"], "verified")
+        example, = symbol["examples"]
+        self.assertEqual(example["expression"], "(identity(255) == 255)")
+        self.assertEqual((example["inputs"], example["expected"], example["status"]), (["255"], "255", "passed"))
+        self.assertEqual(source.read_bytes(), text.encode())
+        source.write_text(text.replace("    x\n", "    255\n"))
+        self.assertTrue(any(row.get("counterexample") for row in self.inspect_release(1)["diagnostics"]))
+
     def set_release_version(self, version):
         manifest = json.loads(self.manifest.read_text())
         manifest["package"]["version"] = version

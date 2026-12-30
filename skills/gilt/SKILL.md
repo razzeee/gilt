@@ -285,6 +285,8 @@ the contracts.
 Use `gilt docs` to write `.gilt/docs/index.html` or `gilt docs --open`
 to preview it with xdg-open. `gilt docs --json` returns the public API,
 leading `//!` module prose and `///` lines attached to exported functions.
+Leave one blank line after the module overview and none between `///`
+and the function it describes.
 Read `exports[id].proof.status` for each function. A successful preview
 can include failed or incomplete proofs. Inline proofs use the current
 contracts and require Z3.
@@ -301,8 +303,9 @@ returns the original guide text under `guides`, keyed by project path.
 
 Map public symbols to exact test IDs in `package.examples`, for example
 `{"prices.discount":["src/prices.gilt::boundary"]}`. Use a same-file test
-such as `test boundary { discount(50) == 50 }` with numeric or Boolean
-literals. Inspect `exports[id].examples` separately from the proof. A failed
+with numeric or Boolean literals. For release verification, indent
+`(discount(50) == 50)` by four spaces on its own line inside the test.
+Inspect `exports[id].examples` separately from the proof. A failed
 example leaves its expectation intact and the preview exits with status 1.
 
 Run `gilt docs --check` before release. It checks each exported module's

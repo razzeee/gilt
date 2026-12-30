@@ -106,8 +106,9 @@ function selectedExamples(exports, sources, selection = {}) {
             }
             const {name, start, end} = spans.get(id);
             const expression = source.toString("utf8", start, end);
+            const equality = expression.replace(/^\((.*)\)$/s, "$1").trim();
             const [, call, callee, args, expected] =
-                expression.match(/^((\w+)\s*\(([^()]*)\))\s*==\s*(.+)$/s) ?? [];
+                equality.match(/^((\w+)\s*\(([^()]*)\))\s*==\s*(.+)$/s) ?? [];
             const inputs = args?.trim() ? args.split(",").map(x => x.trim()) : [];
             if (callee !== symbol.name || ![...inputs, expected].every(x => /^(?:true|false|-?\d+(?:\.\d+)?)$/.test(x))) {
                 diagnostics.push({file, start, end, expression, code: "example-shape",
