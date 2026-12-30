@@ -1982,6 +1982,60 @@ process.on('beforeExit', () => {
         self.assertIn("result", failed["diagnostic"]["expression"])
         self.assertIn(int(failed["diagnostic"]["counterexample"]["x"]), range(1, 51))
 
+    def check_docs(self, status, *args):
+        def snapshot():
+            return {p: (p.stat().st_mtime_ns, p.read_bytes() if p.is_file() else None)
+                    for p in self.work.rglob("*")}
+
+        before = snapshot()
+        result = run(self.tool, "docs", "--check", *args, cwd=self.work)
+        self.assertEqual(snapshot(), before)
+        self.assertEqual(result.returncode, status, result)
+        return result
+
+    def test_docs_check(self):
+        source = self.docs_examples("boundary")
+        self.check_docs(0)
+        preview = self.work / ".gilt/docs/index.html"
+        preview.parent.mkdir(parents=True)
+        preview.write_text("existing preview")
+        self.check_docs(0)
+        original = source.read_text()
+        for text, reason, token in (
+            (original.split("\n", 1)[1], "module overview", b""),
+            (original.replace("/// Accept up to 50.", ""), "description", b"fn discount"),
+            (original.replace("== 50 }", "== 49 }"), "failed", b"discount(50) == 49"),
+        ):
+            with self.subTest(reason=reason):
+                source.write_text(text)
+                result = self.check_docs(1)
+                self.assertIn(f"src/prices.gilt: bytes {text.encode().index(token)}..", result.stderr)
+                self.assertIn(reason, result.stderr)
+                self.assertIn("prices", result.stderr)
+                issue, = json.loads(self.check_docs(1, "--json").stdout)["diagnostics"]
+                self.assertEqual(issue["start"], text.encode().index(token))
+                self.assertIn(reason, issue["message"])
+        self.check_docs(2, "--open")
+
+    def test_docs_check_guide_links(self):
+        self.docs_project()
+        guide = self.work / "guides/start.md"
+        guide.parent.mkdir()
+        prefix = "# Café\r\n\r\n`[ignore](#missing)` [API](#prices.discount) [types](#types)\r\n\r\n"
+        guide.write_text(prefix + "[module](#module-prices) [home](./index.html#prices.discount)")
+        self.check_docs(0)
+        run(self.tool, "docs", cwd=self.work, check=True)
+        for target in ("#prices.secret", "missing.html", "index.html#bad", "../index.html", "javascript:void"):
+            with self.subTest(target=target):
+                guide.write_text(prefix + f"See [this]({target}).")
+                result = self.check_docs(1, "--json")
+                issue, = json.loads(result.stdout)["diagnostics"]
+                self.assertEqual(issue["file"], "guides/start.md")
+                self.assertEqual(guide.read_bytes()[issue["start"]:issue["end"]], target.encode())
+                self.assertIn(target, issue["message"])
+                self.assertEqual(issue["code"], "broken-link")
+        self.assertIn("guides/start.md: bytes", self.check_docs(1).stderr)
+
     def test_docs_guides(self):
         self.docs_project()
         guide = self.work / "guides/start.md"

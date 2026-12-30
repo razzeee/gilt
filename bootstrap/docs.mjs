@@ -240,16 +240,29 @@ nav { margin-block-end:2rem }
 function guidePages({name, version, guides}) {
     return Object.entries(guides).map(([file, text], i) => {
         const heading = /^# ([^\r\n]+)\r?\n?/.exec(text);
-        return {page: `${name}-${version}-guide-${i+1}.html`, title: heading?.[1] ?? file.slice(7, -3),
+        return {file, page: `${name}-${version}-guide-${i+1}.html`, title: heading?.[1] ?? file.slice(7, -3),
             body: text.slice(heading?.[0].length ?? 0)};
     });
+}
+
+const inline = /`([^`\n]+)`|\[([^\]\n]+)\]\(([^)\r\n]*)\)/g;
+
+function guideTarget(api, target) {
+    return target.startsWith("#") ? api + target : target;
+}
+
+function localLink(target) {
+    return /^[\w.#/-]+$/.test(target) && !target.startsWith("/") && !target.split("/").includes("..");
 }
 
 function renderGuide({title, body}, api) {
     const blocks = body.trim().split(/\r?\n\r?\n/).map(block => {
         if (block.startsWith("## ")) return `<h3>${escape(block.slice(3))}</h3>`;
-        const prose = escape(block).replace(/`([^`\n]+)`|\[([^\]\n]+)\]\(#([\w./-]+)\)/g,
-            (_, code, label, id) => code ? `<code>${code}</code>` : `<a href="${api}#${id}">${label}</a>`);
+        const prose = escape(block).replace(inline, (text, code, label, target) => {
+            if (code) return `<code>${code}</code>`;
+            if (!localLink(target)) return text;
+            return `<a href="${guideTarget(api, target)}">${label}</a>`;
+        });
         return `<p class="prose">${prose}</p>`;
     });
     return `<h2>${escape(title)}</h2>${blocks.join("\n")}`;
@@ -266,7 +279,7 @@ ${symbols.filter(s => s.module === module).map(s =>
 <pre><code>${escape(Object.entries(types).map(layout).join("\n"))}</code></pre></section>`;
 }
 
-function searchScript(packages) {
+function searchIndex(packages) {
     const entries = [];
     for (const {docs, page, guides, label} of packages) {
         function add(title, href, text) {
@@ -282,6 +295,10 @@ function searchScript(packages) {
     const catalog = packages.map(({docs, page}) => ({
         name: docs.name, version: docs.version, page, symbols: Object.keys(docs.exports)
     }));
+    return {catalog, entries};
+}
+
+function searchScript({catalog, entries}) {
     return `const catalog = ${JSON.stringify(catalog).replaceAll("<", "\\u003c")};
 function versionsFor(name, id) {
     return catalog.filter(pkg => pkg.name === name).map(({version, page, symbols}) =>
@@ -366,11 +383,12 @@ ${packages.length > 1 ? '<strong class="packages">Packages</strong>' + packages.
 </main></div></body></html>\n`;
 }
 
-export function renderSite(records, current = records.at(-1)) {
+function site(records, current) {
     const packages = records.map(docs => ({
         docs, label: `${docs.name} ${docs.version}`, guides: guidePages(docs),
         page: `${docs.name}-${docs.version}.html`
     }));
+    const index = searchIndex(packages);
     const files = new Map();
     for (const pkg of packages) {
         const {docs} = pkg;
@@ -380,8 +398,78 @@ export function renderSite(records, current = records.at(-1)) {
         files.set(pkg.page, renderPage(pkg, []));
     }
     files.set("index.html", renderPage(packages.find(pkg => pkg.docs === current), packages));
-    files.set("search.js", searchScript(packages));
-    return files;
+    files.set("search.js", searchScript(index));
+    return {files, packages, index};
+}
+
+export function renderSite(records, current = records.at(-1)) {
+    return site(records, current).files;
+}
+
+function coverage(docs) {
+    const diagnostics = [...docs.diagnostics];
+    for (const [module, {file, overview}] of Object.entries(docs.modules)) {
+        if (!overview) diagnostics.push({file, start: 0, end: 0, code: "missing-overview",
+            message: `Missing //! module overview for ${module}`});
+    }
+    for (const {file, start, end, id, description} of Object.values(docs.exports)) {
+        if (!description) diagnostics.push({file, start, end, code: "missing-description",
+            message: `Missing /// description for ${id}`});
+    }
+    return diagnostics;
+}
+
+export function validateDocumentation(records, current = records.at(-1)) {
+    const {files, packages, index} = site(records, current);
+    const diagnostics = [];
+    const anchors = new Map();
+    for (const [file, text] of files) {
+        if (file.endsWith(".html"))
+            anchors.set(file, new Set(Array.from(text.matchAll(/<[^>]*\sid="([^"]+)"/g), m => m[1])));
+    }
+    function failure(page, href) {
+        if (!localLink(href)) return "Unsafe or invalid link";
+        const url = new URL(href, `file:///${page}`);
+        const file = url.pathname.slice(1);
+        if (!files.has(file)) return "Missing documentation file";
+        if (href.includes("#") && !anchors.get(file)?.has(url.hash.slice(1))) return "Missing anchor";
+    }
+    const broken = new Set();
+    for (const {docs, page, guides} of packages) {
+        const {name, version} = docs;
+        for (const issue of coverage(docs)) diagnostics.push({name, version, ...issue});
+        for (const guide of guides) {
+            const {file, body} = guide;
+            const text = docs.guides[file];
+            for (const match of body.matchAll(inline)) {
+                const target = match[3];
+                if (target === undefined || /^https?:\/\//i.test(target)) continue;
+                const href = guideTarget(page, target);
+                const reason = failure(guide.page, href);
+                if (!reason) continue;
+                const offset = text.length - body.length + match.index + match[0].length - target.length - 1;
+                const start = Buffer.byteLength(text.slice(0, offset));
+                diagnostics.push({name, version, file, start, end: start + Buffer.byteLength(target),
+                    code: "broken-link", message: `${reason}: ${target}`});
+                broken.add(`${guide.page}:${href}`);
+            }
+        }
+    }
+    function generated(file, href) {
+        const reason = failure(file, href);
+        if (reason && !broken.has(`${file}:${href}`))
+            diagnostics.push({file, field: href, code: "broken-link", message: `${reason}: ${href}`});
+    }
+    for (const page of anchors.keys()) {
+        for (const [, href] of files.get(page).matchAll(/<[^>]*\s(?:href|src)="([^"]*)"/g))
+            generated(page, href);
+    }
+    for (const {href} of index.entries) generated("search.js", href);
+    for (const {page, symbols} of index.catalog) {
+        generated("search.js", page);
+        for (const id of symbols) generated("search.js", `${page}#${id}`);
+    }
+    return diagnostics;
 }
 
 function preview(root, files, open) {
@@ -453,14 +541,17 @@ if (process.argv[1] && resolve(process.argv[1]) === runner) {
             }
         }
         const open = positional.includes("--open");
+        const check = positional.includes("--check");
+        if (check) positional.splice(positional.indexOf("--check"), 1);
         if (json) positional.splice(positional.indexOf("--json"), 1);
         if (open) positional.splice(positional.indexOf("--open"), 1);
-        if ((json && (open || include.length)) || positional.length > 1 || positional[0]?.startsWith("-"))
-            throw Error("usage: gilt docs [PROJECT] [--store DIR] [--include PROJECT ...] [--open] or gilt docs [PROJECT] [--store DIR] --json");
+        if ((json && (open || include.length)) || (check && open) || positional.length > 1 || positional[0]?.startsWith("-"))
+            throw Error("usage: gilt docs [PROJECT] [--store DIR] [--include PROJECT ...] [--open | --check] or gilt docs [PROJECT] [--store DIR] --json [--check]");
         const project = resolvePackage(positional[0]);
         const releases = projectDocs(project, store);
         const docs = releases.at(-1);
         if (json) {
+            if (check) docs.diagnostics = validateDocumentation(releases, docs);
             console.log(JSON.stringify(docs));
             if (docs.diagnostics.length) process.exitCode = 1;
         } else {
@@ -471,14 +562,14 @@ if (process.argv[1] && resolve(process.argv[1]) === runner) {
                 if (seen.has(key)) throw Error(`duplicate package: ${key}`);
                 seen.add(key);
             }
-            preview(project.root, renderSite(records, docs), open);
-            for (const {name, version, diagnostics} of records) {
-                if (diagnostics.length) process.exitCode = 1;
-                for (const issue of diagnostics) {
-                    const location = issue.field ?? `bytes ${issue.start}..${issue.end}`;
-                    const prefix = include.length ? `${name} ${version}: ` : "";
-                    console.error(`${prefix}${issue.file}: ${location}: ${issue.message}`);
-                }
+            if (!check) preview(project.root, renderSite(records, docs), open);
+            const diagnostics = check ? validateDocumentation(records, docs) :
+                records.flatMap(({name, version, diagnostics}) => diagnostics.map(issue => ({name, version, ...issue})));
+            if (diagnostics.length) process.exitCode = 1;
+            for (const issue of diagnostics) {
+                const location = issue.field ?? `bytes ${issue.start}..${issue.end}`;
+                const prefix = records.length > 1 && issue.name ? `${issue.name} ${issue.version}: ` : "";
+                console.error(`${prefix}${issue.file}: ${location}: ${issue.message}`);
             }
         }
     } catch (error) {

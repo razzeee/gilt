@@ -24,6 +24,8 @@ Leave one blank line after the `//!` overview and put `///` directly above
 the function. In a test, indent `(discount(50) == 50)` by four spaces on
 its own line. Use literal arguments and result. Check `exports[id].examples`
 separately from the proof.
+Run `gilt docs --check` to check public prose, selected examples and
+internal links without writing a preview. Add `--json` for diagnostics.
 
 Run `gilt package baseline --store DIR --json` with Node.js and Z3 to verify
 the candidate against its own contract map and read the last release.

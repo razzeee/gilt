@@ -154,7 +154,7 @@ def check_guidance(data, response):
         "replay counter increment increment",
         "package consumer --store DIR --workspace modules.json --locked 1.0.0 --baseline trusted.gilt --json",
         "package api --json",
-        "docs", "docs --json", "docs --open", "docs --store DIR",
+        "docs", "docs --json", "docs --open", "docs --store DIR", "docs --check",
         "package baseline --store DIR --json",
         "package diff --store DIR --json",
         "package bump --store DIR --json",
