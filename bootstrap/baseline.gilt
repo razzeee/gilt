@@ -8,7 +8,8 @@ program {
     let workspace = arg_is(2,"workspace");
     let changes = arg_is(2,"changes");
     let references = arg_is(2,"references");
-    let manifest = arg_is(2,"manifest") || references || mappings || failed || policy || workspace;
+    let trusted = arg_is(2,"trusted");
+    let manifest = arg_is(2,"manifest") || references || mappings || failed || policy || workspace || trusted;
     let decode = arg_is(2,"decode");
     let refusal = arg_is(2,"refusal");
     let map = arg_is(2,"map") || refusal;
@@ -543,13 +544,14 @@ program {
                             let item = child[field];
                             while item != 0 {
                                 assert(byte(value[item]) == quote);
-                                if references {
-                                    if section == 1 {
+                                if references || (trusted && section == 1) {
+                                    if section == 1 && references {
                                         p = key[item];
                                         while byte(p) { emit(byte(p)); p = p+1; }
                                         emit(10);
                                     }
                                     p = value[item]+1;
+                                    if trusted { assert(byte(p) && byte(p) != 47); }
                                     while byte(p) { emit(byte(p)); p = p+1; }
                                     emit(10);
                                 }
@@ -578,7 +580,12 @@ program {
                     }
                     emit(10);
                 }
-                while sources != 0 && mappings == 0 && policy == 0 && references == 0 {
+                if trusted {
+                    assert(byte(contracts) && byte(contracts) != 47);
+                    while byte(contracts) { emit(byte(contracts)); contracts = contracts+1; }
+                    emit(10);
+                }
+                while sources != 0 && mappings == 0 && policy == 0 && references == 0 && trusted == 0 {
                     let p = value[sources]+1;
                     while byte(p) != 0 { emit(byte(p)); p = p+1; }
                     emit(10);

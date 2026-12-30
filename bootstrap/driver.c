@@ -797,7 +797,6 @@ static int editor_root(int request, int *files, char *file, char *root) {
     if (!editor_path(uri, file) || strlen(file) < 6 || strcmp(file+strlen(file)-5, ".gilt")) return 2;
     strcpy(parent, file);
     *root = 0;
-    int editable = 1;
     for (char *slash; (slash = strrchr(parent, '/')); ) {
         *slash = 0;
         if (!realpath(*parent ? parent : "/", resolved) || (*parent && strcmp(parent, resolved)))
@@ -810,12 +809,20 @@ static int editor_root(int request, int *files, char *file, char *root) {
             else if (status != 3) return 2;
         }
         strcpy(path + strlen(parent), "/gilt.json");
-        if (editor_input(path, files[11], -1, -1, 0, 0) != 3) { editable = 0; break; }
+        int project = editor_input(path, files[11], -1, -1, 0, 0);
+        if (project != 3) {
+            if (project || !*parent || *root || ftruncate(files[13], 0) ||
+                ftruncate(files[27], 0) || editor_input(path, files[11], files[13], -1, 0, 0))
+                return 2;
+            strcpy(root, parent);
+            int saved = editor_input(path, files[14], files[27], -1, 0, 0);
+            return saved == 3 ? 5 : saved ? 2 : 4;
+        }
         strcpy(path + strlen(parent), "/.git");
         if (!access(path, F_OK)) break;
     }
-    if (editable && *root) return 0;
-    if (ftruncate(files[15], 0) || editor_input(file, files[11], files[15], files[14], 1, editable))
+    if (*root) return 0;
+    if (ftruncate(files[15], 0) || editor_input(file, files[11], files[15], files[14], 1, 1))
         return 2;
     return 3;
 }
@@ -1007,6 +1014,10 @@ int main(int argc, char **argv) {
             code = 0;
         } else if (sscanf(line, "editorRoot %31s", state) == 1) {
             code = editor_root(request, files, selection, dir);
+        } else if (sscanf(line, "editorSource %31s", state) == 1) {
+            code = protected_path(dir, selection, paths[28]) ||
+                   protected_path(dir, selection, paths[29]) || ftruncate(files[15], 0) ||
+                   editor_input(selection, files[11], files[15], files[14], 1, 1);
         } else if (sscanf(line, "editorFiles %31s", state) == 1) {
             code = editor_files(selection, dir, files);
         } else if (sscanf(line, "receive %31s %d", state, &index) == 2) {
