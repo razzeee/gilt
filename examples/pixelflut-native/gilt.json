@@ -1,0 +1,11 @@
+{
+  "edition": 1,
+  "sources": ["main.gilt"],
+  "dependencies": [
+    {"name": "png", "path": "png"},
+    {"name": "pixelflut", "path": "pixelflut"}
+  ],
+  "trusted_native": {
+    "png": "fd551e890abf3619128fb9104ace7d0b83ebb4ed285f63052f4857d32f0fb134"
+  }
+}

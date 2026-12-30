@@ -1,0 +1,95 @@
+program {
+    import png.image.decode;
+    import png.image.block;
+    import pixelflut.frame.encode;
+    import std.v1.store;
+    import std.v1.tcp;
+    import std.v1.clock;
+    budget(67108864);
+    let port = arg(3);
+    let left = arg(4);
+    let top = arg(5);
+    let passes = arg(6);
+    if port == 0 || port > 65535 {
+        print("Choose a TCP port from 1 to 65535.");
+        assert(0);
+    }
+    let timeout = 10000000000;
+    buffer pixels[67108864,67108864] {
+        let width = 0;
+        let height = 0;
+        let status = 0;
+        decode(pixels, width, height, status);
+        if status == 1 { print("Cannot send an invalid PNG. Check the file and its checksums."); }
+        if status == 2 { print("Use a static, noninterlaced PNG with at most 8 bits per sample."); }
+        if status == 3 { print("PNG exceeds the decoder limits. Try a smaller image."); }
+        if status == 6 { print("Cannot decode the PNG. Check the file path and permissions."); }
+        assert(status == 0);
+        let limit = 18446744073709551615;
+        if left > limit - (width - 1) || top > limit - (height - 1) {
+            print("Pixel coordinates overflow. Reduce the offsets.");
+            assert(0);
+        }
+        let frame = store.create(67108864);
+        if frame.ok == 0 { print("Cannot allocate the 64 MiB command buffer."); }
+        assert(frame.ok);
+        bytes rgba[65536];
+        let pos = 0;
+        let size = 0;
+        let count = 0;
+        let last = 0;
+        let ok = 0;
+        let written = 0;
+        let total = width * height * 4;
+        while pos < total {
+            block(pixels, width, height, pos, rgba, size);
+            assert(size > 0);
+            pos = pos + size;
+            last = pos == total;
+            encode(frame, rgba, size, width, height, left, top, count, last, ok, written);
+            if ok == 0 { print("The frame exceeds 64 MiB. Try a smaller image."); }
+            assert(ok);
+        }
+        let success = 1;
+        if written > 0 {
+            let end = clock.deadline_ns(timeout);
+            let peer = tcp.connect(2, port, end);
+            if peer.ok {
+                let remaining = passes;
+                while success && (passes == 0 || remaining > 0) {
+                    let until = clock.deadline_ns(timeout);
+                    let sent = tcp.write(peer, frame, 0, written, until);
+                    if sent.ok {
+                        if remaining > 0 { remaining = remaining - 1; }
+                    } else {
+                        success = 0;
+                        if sent.timeout { write("TCP write timed out. "); }
+                        else { write("TCP write failed. "); }
+                        write(sent.count);
+                        print(" bytes accepted locally in this pass.");
+                    }
+                }
+                let closed = tcp.close(peer);
+                if closed.ok == 0 {
+                    print("TCP close failed.");
+                    success = 0;
+                }
+            } else {
+                success = 0;
+                if peer.invalid_data { print("Use a numeric IPv4 or IPv6 address."); }
+                else {
+                    if peer.refused { print("Connection refused. Check the server and port."); }
+                    else {
+                        if peer.timeout { print("TCP connection timed out."); }
+                        else { print("Cannot connect. Check the address and network."); }
+                    }
+                }
+            }
+        }
+        let released = store.release(frame);
+        assert(released.ok && success);
+    } else {
+        print("Cannot allocate the 64 MiB pixel buffer.");
+        assert(0);
+    }
+}

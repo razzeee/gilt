@@ -4,7 +4,7 @@ use gilt::baseline::hash;
 use serde_json::json;
 use std::{fs, path::Path, process::Command};
 
-fn consumer(root: &Path) {
+fn install_png(root: &Path) -> String {
     let package = root.join("png");
     fs::create_dir_all(package.join("src")).unwrap();
     for file in ["src/image.gilt", "adapter.c", "gilt.json"] {
@@ -25,7 +25,11 @@ fn consumer(root: &Path) {
         serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
     fixture["native"]["library_sha256"] = json!(hash(fs::read(package.join(library)).unwrap()));
     fs::write(&manifest, fixture.to_string()).unwrap();
-    let pin = hash(fs::read(manifest).unwrap());
+    hash(fs::read(manifest).unwrap())
+}
+
+fn consumer(root: &Path) {
+    let pin = install_png(root);
     fs::write(
         root.join("gilt.json"),
         json!({
@@ -69,12 +73,48 @@ fn consumer(root: &Path) {
     }"#,
     )
     .unwrap();
+    build(root);
+}
+
+fn build(root: &Path) {
     let build = Command::new(env!("CARGO_BIN_EXE_gilt"))
         .current_dir(root)
         .args(["runtime", "main.gilt", "--out", "build"])
         .output()
         .unwrap();
     assert!(build.status.success(), "{build:?}");
+}
+
+#[test]
+#[ignore = "requires libpng16 development files and Python 3.9+"]
+fn pixelflut_client() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let example = Path::new("examples/pixelflut-native");
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(example.join("gilt.json")).unwrap()).unwrap();
+    assert_eq!(
+        manifest["trusted_native"]["png"],
+        hash(fs::read("packages/png/gilt.json").unwrap())
+    );
+    manifest["trusted_native"]["png"] = json!(install_png(root));
+    fs::write(root.join("gilt.json"), manifest.to_string()).unwrap();
+    fs::copy(example.join("main.gilt"), root.join("main.gilt")).unwrap();
+    fs::create_dir_all(root.join("pixelflut/src")).unwrap();
+    for file in ["gilt.json", "src/frame.gilt"] {
+        fs::copy(
+            format!("packages/pixelflut/{file}"),
+            root.join("pixelflut").join(file),
+        )
+        .unwrap();
+    }
+    build(root);
+    let run = Command::new("python3")
+        .current_dir(root)
+        .args(["-I", "-c", include_str!("pixelflut_client.py")])
+        .status()
+        .unwrap();
+    assert!(run.success());
 }
 
 #[test]
