@@ -48,6 +48,10 @@ case ${1-doctor} in
         if (($# > 1)); then echo 'usage: scripts/dev test' >&2; exit 2; fi
         cd "$root"
         exec sh scripts/check-bootstrap.sh ;;
+    suite)
+        shift
+        cd "$root"
+        exec python3 -m scripts.suite "$@" ;;
     smoke)
         shift
         exec python3 "$root/scripts/smoke.py" "$@" ;;

@@ -1,8 +1,8 @@
 #!/bin/sh
 set -eu
 
-python3 bootstrap/generate.py --from-c-seed --check
-PYTHONPATH="$PWD/scripts${PYTHONPATH:+:$PYTHONPATH}" GILT_REQUIRE_WASM=1 python3 -m unittest -v \
+mode=${1-}
+set -- \
     scripts.test_bootstrap_cycle \
     scripts.test_trial_capabilities \
     scripts.test_solver_diagnostics \
@@ -50,3 +50,10 @@ PYTHONPATH="$PWD/scripts${PYTHONPATH:+:$PYTHONPATH}" GILT_REQUIRE_WASM=1 python3
     scripts.test_self_host.SelfHost.test_installed_reading_rejects_float_measure \
     scripts.test_self_host.SelfHost.test_installed_rounded_threshold_unsupported \
     scripts.test_self_host.SelfHost.test_backend_coverage
+
+if [ "$mode" = --list ]; then
+    printf '%s\n' "$@"
+    exit
+fi
+python3 bootstrap/generate.py --from-c-seed --check
+PYTHONPATH="$PWD/scripts${PYTHONPATH:+:$PYTHONPATH}" GILT_REQUIRE_WASM=1 python3 -m unittest -v "$@"
