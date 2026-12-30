@@ -142,6 +142,43 @@ class Qualification(unittest.TestCase):
         shutil.rmtree(self.root / "direct")
         self.blocked("direct")
 
+    def test_retirement_rechecks_local_artifacts_without_granting_hosted_credit(self):
+        record = self.candidate()
+        pin = digest(self.receipt)
+
+        def report():
+            run = self.dev("retirement", "--archive", self.archive, "--receipt", self.receipt,
+                           "--revision", self.revision, "--receipt-sha256", pin)
+            self.assertEqual(run.returncode, 1, run)
+            self.assertNotIn(str(self.root), run.stdout)
+            data = json.loads(run.stdout)
+            self.assertFalse(data["ready"])
+            results = data["requirements"]
+            self.assertEqual(results["inventory"]["status"], "failed")
+            for name in ("hosted-reproduction", "minimum-host", "public-release"):
+                self.assertEqual(results[name]["status"], "missing")
+            return data
+
+        initial = report()
+        self.assertEqual(initial["requirements"]["candidate"]["status"], "passed")
+        self.assertEqual(initial["artifacts_sha256"]["archive"], record["archive_sha256"])
+        (self.root / "direct/compiler").write_text("changed")
+        changed = report()["requirements"]["candidate"]
+        self.assertEqual(changed["status"], "stale")
+        self.assertIn("direct", changed["reason"])
+        self.assertIn("stale", changed["reason"])
+        self.revision = "a" * 40
+        stale = report()
+        self.assertEqual(stale["revision"], self.revision)
+        self.assertEqual(stale["requirements"]["revision"]["status"], "stale")
+        self.assertEqual(stale["requirements"]["candidate"]["status"], "stale")
+        self.archive.unlink()
+        (self.root / "c/compiler").write_text("changed")
+        results = report()["requirements"]
+        self.assertEqual(results["archive"]["status"], "missing")
+        for route in ("c", "direct"):
+            self.assertEqual(results[f"stage/{route}"]["status"], "stale")
+
     def test_changed_archive(self):
         self.candidate()
         self.archive.write_bytes(b"changed")

@@ -231,6 +231,31 @@ class Dev(unittest.TestCase):
             self.assertEqual(list(path.parents[1].glob("*/summary.json")), [path])
             (self.root / "ran").unlink()
 
+    def test_retirement_requires_exact_full_revision_and_compiler(self):
+        self.install_tools()
+        for path in Path(__file__).parent.glob("*.py"):
+            if not path.name.startswith("test_"):
+                shutil.copy2(path, self.main / "scripts")
+        compiler = self.executable(self.root / "compiler", "exit 0")
+        self.env["GILT_REFERENCE"] = str(compiler)
+        path, git = self.clean_run(self.main, "    def test_once(self): pass\n")
+
+        def discovery():
+            run = self.dev(self.main, "suite", "retirement", "--full-summary", path, check=False)
+            self.assertEqual(run.returncode, 1, run)
+            results = json.loads(run.stdout)["requirements"]
+            self.assertEqual(results["reference"]["status"], "missing")
+            return results["full"]
+
+        self.assertEqual(discovery()["status"], "passed")
+        git("commit", "--allow-empty", "-m", "Same tree")
+        self.assertIn("revision", discovery()["reason"])
+        self.executable(compiler, "exit 1")
+        stale = discovery()
+        self.assertEqual(stale["status"], "stale")
+        self.assertIn("revision", stale["reason"])
+        self.assertIn("inputs.reference", stale["reason"])
+
     def test_full_reuse_requires_reviewed_revision_independence(self):
         self.install_tools()
         (self.main / "scripts/test_release_inventory.py").write_text("""

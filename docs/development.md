@@ -159,6 +159,30 @@ discovery. A focused run or a profile below cannot replace it.
 Keep all required compiler checks, hosted CI, independent host evidence,
 redistribution review, promotion and release checks separate.
 
+### Check Rust retirement readiness
+
+Run `scripts/dev suite retirement` to list the blockers for `HEAD` as JSON.
+The report includes the frozen production scope and a result for each
+requirement. The command exits with status 1 while any requirement remains
+failed, missing, stale or incomplete.
+
+To check local evidence, supply the directory of a full run and the same
+trial inputs you used for qualification:
+
+```sh
+scripts/dev suite retirement --revision "$revision" \
+  --full-summary "$run/summary.json" \
+  --archive "$archive" --receipt "$receipt" --receipt-sha256 "$pin"
+```
+
+Read `requirements` for the reasons and `artifacts_sha256` for the observed
+digests. A different commit makes the full result stale even if the tree
+matches. Replacing a compiler at the same path changes its digest.
+The command checks local files without running the candidate. Keep running
+the reference checks. Local results cannot establish native platform coverage,
+hosted reproducibility, a public release or a verified Rust-free replacement.
+Those requirements stay missing until their evidence can be verified.
+
 ### Prepare a compiler version
 
 Choose the release month when preparing the first alpha. Write

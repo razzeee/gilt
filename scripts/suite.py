@@ -272,8 +272,9 @@ def local_record(path, output, reasons):
     return json.loads(raw)
 
 
-def compare(args, output):
+def comparison(args, output):
     reasons = []
+    report = {}
     try:
         report = local_record(args.reuse, output, reasons)
         current = identity(args.profile)
@@ -329,6 +330,11 @@ def compare(args, output):
     except (OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError, RecursionError,
             subprocess.CalledProcessError):
         reasons.append("invalid worktree record or unknown identity")
+    return report, reasons
+
+
+def compare(args, output):
+    report, reasons = comparison(args, output)
     if reasons:
         print("rerun required: " + ", ".join(reasons), file=sys.stderr)
         return 1
@@ -344,17 +350,25 @@ def main():
     if sys.version_info < (3, 11):
         parser.error("suite requires Python 3.11 or later")
     profiles = parser.add_subparsers(dest="profile", required=True)
-    for name in PROFILES:
+    for name in (*PROFILES, "retirement"):
         profile = profiles.add_parser(name)
+        if name == "retirement":
+            profile.add_argument("--full-summary", type=Path)
         if name in ("full", "qualification"):
             profile.add_argument("--reuse", type=Path, metavar="SUMMARY")
-        if name == "qualification":
-            profile.add_argument("--archive", required=True, type=Path)
-            profile.add_argument("--revision", required=True)
-            profile.add_argument("--receipt", required=True, type=Path)
-            profile.add_argument("--receipt-sha256", required=True)
+        if name in ("qualification", "retirement"):
+            required = name == "qualification"
+            profile.add_argument("--archive", required=required, type=Path)
+            profile.add_argument("--revision", required=required)
+            profile.add_argument("--receipt", required=required, type=Path)
+            profile.add_argument("--receipt-sha256", required=required)
     args = parser.parse_args()
     output = Path(os.environ["CARGO_TARGET_DIR"]) / "verification"
+    if args.profile == "retirement":
+        from scripts.suite_retirement import readiness
+        report = readiness(args, output, comparison)
+        print(json.dumps(report, indent=2))
+        return 0 if report["ready"] else 1
     if getattr(args, "reuse", None):
         return compare(args, output)
     try:
