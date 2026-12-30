@@ -3593,7 +3593,7 @@ fn button_play(state: u8) -> u8 { if (state == 3) { 9 } else { 7 } }
         for name in ("b", "longer"):
             for ty, flags in (("int16", ("--backend", "direct")),
                               ("string", ("--target", "web")),
-                              ("int16", ("--target", "wasm")),
+                              ("f32", ("--target", "wasm")),
                               ("string", ("--target", "wasm")),
                               ("uint32", ("--emit", "object")),
                               ("string", ("--emit", "object"))):
@@ -6361,6 +6361,117 @@ test one {previous(1)==0}
         shutil.rmtree(self.out)
         built = run(*args, "--emit", "module", cwd=self.work, check=True)
         self.assertIn("startup: not-run", built.stdout)
+
+    @unittest.skipIf(MISSING, "missing " + ", ".join(MISSING))
+    def test_wasm_integer_exports(self):
+        reviewed = """fn widen(x:u32)->u64 {0}
+fn signed(x:i32)->i64 {0}
+fn byte(x:i8)->i8 {0}
+fn word(x:int16)->int16 {0}
+fn narrow(x:u16)->i8 {0}
+fn reflect(x:i64)->i64 {0}
+fn unsigned(x:u64)->u64 {0}
+fn twice(x:i32)->i64 {0}
+fn remainder(x:i64)->i64 {0}
+"""
+        self.trusted.write_text(reviewed)
+        self.source.write_text("""fn widen(x:u32)->u64 {convert<u64>(x)}
+fn signed(x:i32)->i64 {convert<i64>(x)}
+fn byte(x:i8)->i8 {x/2}
+fn word(x:int16)->int16 {x%3}
+fn narrow(x:u16)->i8 {if x<=127 {convert<i8>(x)} else {-128}}
+fn reflect(x:i64)->i64 {if x == -9223372036854775808 {x} else {-x}}
+fn unsigned(x:u64)->u64 {x}
+fn twice(x:i32)->i64 {convert<i64>(x)*2}
+fn remainder(x:i64)->i64 {x % -1}
+""")
+        run(self.tool, "build", self.source, "--baseline", self.trusted,
+            "--target", "wasm", "--out", self.out, check=True)
+        run("node", "-e", """
+            const a = require('node:assert/strict');
+            const bytes = require('node:fs').readFileSync('program.wasm');
+            const p = new WebAssembly.Instance(new WebAssembly.Module(bytes)).exports;
+            a.deepEqual(Object.keys(p).filter(k => typeof p[k] === 'function').sort(),
+                ['byte','narrow','reflect','remainder','signed','twice','unsigned','widen','word']);
+            for (const x of [0, 2147483648, 4294967295]) a.equal(p.widen(x), BigInt(x));
+            a.equal(p.signed(-2147483648), -2147483648n);
+            a.equal(p.twice(-2147483648), -4294967296n);
+            a.equal(p.twice(2147483647), 4294967294n);
+            for (let x = -128; x <= 127; ++x) a.equal(p.byte(x), Math.trunc(x/2) || 0);
+            a.equal(p.word(-32768), -2);
+            a.equal(p.narrow(127), 127);
+            a.equal(p.narrow(65535), -128);
+            for (const [fn, lo, hi] of [[p.byte,-128,127],[p.word,-32768,32767],[p.narrow,0,65535]])
+                for (const x of [lo-1, hi+1]) a.throws(() => fn(x), WebAssembly.RuntimeError);
+            const min = -(1n << 63n);
+            a.equal(p.remainder(min), 0n);
+            for (const x of [min, min+1n, -1n, 0n, -min-1n])
+                a.equal(p.reflect(x), x === min ? min : -x);
+            for (const x of [0n, 9007199254740993n, 1n<<63n, (1n<<64n)-1n])
+                a.equal(BigInt.asUintN(64, p.unsigned(x)), x);
+        """, cwd=self.out, check=True)
+        shutil.rmtree(self.out)
+        self.source.write_text(self.source.read_text().replace("x<=127", "x<=128"))
+        failed = run(self.tool, "build", self.source, "--baseline", self.trusted,
+                     "--target", "wasm", "--out", self.out, "--json")
+        self.assertEqual(failed.returncode, 1, failed)
+        self.assertIn("128", failed.stdout)
+        self.assertFalse(self.out.exists())
+
+    @unittest.skipIf(MISSING, "missing " + ", ".join(MISSING))
+    def test_runtime_wasm_module(self):
+        self.source.write_text("""fn narrow(x:u16)->u8 {convert<u8>(x)}
+fn increment(x:u64)->u64 {x+1}
+fn quotient(x:u64,y:u64)->u64 {x/y}
+fn maybe(x:Option<u8>)->Option<u8> {x}
+""")
+        command = (self.tool, "runtime", self.source, "--emit", "module", "--out", self.out)
+        report = json.loads(run(*command, check=True).stdout)
+        self.assertEqual(report, json.loads((self.out / "build.json").read_bytes()))
+        self.assertIsNone(report["source_proof"])
+        self.assertIsNone(report["baseline_sha256"])
+        self.assertEqual(report["evidence_kind"], "runtime-checks-only")
+        self.assertEqual(report["source_sha256"], hashlib.sha256(self.source.read_bytes()).hexdigest())
+        self.assertEqual([(a["target"], a["abi"]) for a in report["artifacts"]],
+                         [("web", "gilt-js-v2"), ("wasm", "gilt-wasm-v1")])
+        for artifact in report["artifacts"]:
+            self.assertEqual(artifact["sha256"], hashlib.sha256((self.out / artifact["path"]).read_bytes()).hexdigest())
+        run("node", "--input-type=module", "-e", """
+            import assert from 'node:assert/strict';
+            import {readFileSync} from 'node:fs';
+            import * as js from './program.mjs';
+            const {instance} = await WebAssembly.instantiate(readFileSync('program.wasm'));
+            for (const [p, trap] of [[js, RangeError], [instance.exports, WebAssembly.RuntimeError]]) {
+                for (let x = 0; x < 256; ++x) assert.equal(p.narrow(x), x);
+                for (const x of [-1, 256, 65535, 65536]) assert.throws(() => p.narrow(x), trap);
+                assert.throws(() => p.increment((1n<<64n)-1n), trap);
+                assert.throws(() => p.quotient(9n,0n), trap);
+                assert.equal(p.quotient(9n,2n), 4n);
+            }
+            const {maybe} = instance.exports;
+            assert.deepEqual(maybe(1,255), [1,255]);
+            for (const args of [[0,1],[2,0],[1,256]])
+                assert.throws(() => maybe(...args), WebAssembly.RuntimeError);
+        """, cwd=self.out, check=True)
+        before = {p.name: p.read_bytes() for p in self.out.iterdir()}
+        self.assertEqual(run(*command).returncode, 2)
+        self.assertEqual({p.name: p.read_bytes() for p in self.out.iterdir()}, before)
+
+    def test_runtime_wasm_rejections(self):
+        for source in ("program {print(1);}", "fn f(x:u8)->u8 ensures result==x; {x}",
+                       "fn f(x:u8)->u8 requires x>0; {x}", "fn f<T>(x:T)->T {x}",
+                       "fn f(x:u8)->u8 decreases x; {if x==0 {0} else {f(x-1)}}",
+                       "fn f(x:string)->string {x}"):
+            self.source.write_text(source)
+            result = run(self.tool, "runtime", self.source, "--out", self.out, "--emit", "module")
+            self.assertEqual(result.returncode, 2, result)
+            self.assertIn("module", result.stderr)
+            self.assertFalse(self.out.exists())
+        self.source.write_text("fn f(x:u8)->u8 {x}")
+        for flags in (("--verify",), ("--backend", "c"), ("--backend", "direct")):
+            result = run(self.tool, "runtime", self.source, "--emit", "module", *flags, "--out", self.out)
+            self.assertEqual(result.returncode, 2, result)
+            self.assertFalse(self.out.exists())
 
     def test_driver_wasm_rejections(self):
         params = ",".join(f"x{i}:Option<u8>" for i in range(500))

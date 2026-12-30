@@ -37,6 +37,7 @@ program {
         print("gilt build --source FILE [--trusted-ref REF] --out DIR [OPTIONS]");
         print("gilt runtime SOURCE [--verify [--baseline FILE] | --library FILE] [--backend c|direct] --out OUTPUT");
         print("gilt runtime SOURCE --verify [--baseline FILE]");
+        print("gilt runtime SOURCE --emit module --out DIR");
         print("Build options: [--target native|web|wasm|all]... [--emit exe|object|staticlib|module] [--backend c|direct] [--json]");
         print("Use --require-replay FILE [--replay-timeout-ms N] for a file or single-source project.");
         print("Use --require-translation-validation [--translation-timeout-ms N] for native direct executables.");
@@ -133,6 +134,16 @@ program {
             print("The first command runs one example. The second checks the contract for");
             print("all 256 inputs. Change the body to `if n == 255 { 0 } else { n }` and");
             print("repeat both commands. Both should fail at 255.");
+            print("");
+            print("## Export JavaScript and Wasm");
+            print("");
+            print("Save `fn narrow(x:u16)->u8 {convert<u8>(x)}` as `narrow.gilt`.");
+            print("Run `gilt runtime narrow.gilt --emit module --out modules` with Node.js,");
+            print("Clang with Wasm multivalue support and `wasm-ld`. The command writes");
+            print("`program.mjs`, `program.wasm` and `build.json` together. Both modules");
+            print("return 255 for `narrow(255)` and reject `narrow(256)`. This mode checks");
+            print("values at runtime. It accepts pure functions without contracts, generics");
+            print("or recursion and provides no source proof.");
             print("");
             print("## Call a native library");
             print("");

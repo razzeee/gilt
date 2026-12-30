@@ -69,7 +69,14 @@
     },
     {
       "before": "2d04692a8016f07c4bfc9982b3c0b5eec9d17ae476d0eaef9c7fe8d6b321b55d",
-      "after": "e6f74054488ba744db5c1a7cb74d23668f578f9df7e948a7e0dc50cc88409d86",
+      "after": "37db51c19689307d3333c6ccdccb6894f6dadf334c07269d658ad34062dfe4b8",
+      "kind": "compatibility",
+      "need": "Preserve the Wasm integer ABI and checked conversions for verified builds and publish both runtime modules without claiming a source proof.",
+      "test": "scripts/test_self_host.py:test_runtime_wasm_module"
+    },
+    {
+      "before": "37db51c19689307d3333c6ccdccb6894f6dadf334c07269d658ad34062dfe4b8",
+      "after": "f27f0b997a606509750c41665e19f4909b8ded94faab79e37529e46a9944512f",
       "kind": "feature",
       "tool": "linux-x86_64",
       "need": "Replace the Rust staticlib builder so C callers can link individual verified functions from an indexed archive with the System V v1 ABI.",

@@ -21,7 +21,6 @@ class Support(unittest.TestCase):
         errors = {
             "--target web --emit exe": ("emit", module),
             "--target all --emit sharedlib": ("emit", build),
-            "--emit module": ("emit", runtime),
             "--emit sharedlib": ("emit", runtime),
             "--target web --target wasm --backend c": ("backend", module),
             "--target native --require-translation-validation": (
