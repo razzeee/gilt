@@ -84,7 +84,8 @@ class TrialPackage(unittest.TestCase):
             trap.chmod(0o755)
 
             def run(*args, status=0):
-                result = subprocess.run([trial / "gilt", *args], cwd=work, env={"PATH": directory},
+                result = subprocess.run([trial / "gilt", *args], cwd=work,
+                                        env={"PATH": directory, "TMPDIR": directory},
                                         capture_output=True, text=True)
                 self.assertFalse((work / "called").exists())
                 self.assertEqual(result.returncode, status, result)
