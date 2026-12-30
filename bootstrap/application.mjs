@@ -98,11 +98,11 @@ function bindings(functions, bodies, file, source, root, targets, inputs) {
         return [name, [+start, +end]];
     }));
     function invalid(name, message) {
-        if (!spans.has(name)) throw Error(`${file}: ${message}`);
-        throw diagnostic(file, source, ...spans.get(name), message);
+        const [start, end] = spans.get(name) ?? [source.length, source.length];
+        throw diagnostic(file, source, start, end, message);
     }
-    function expect(name, inputs, outputs) {
-        if (!Object.hasOwn(functions, name)) throw Error(`${file}: missing function ${name}`);
+    function expect(name, inputs, outputs, owner) {
+        if (!Object.hasOwn(functions, name)) invalid(owner, `missing function ${name}`);
         const {parameters, returns} = functions[name];
         if (parameters.length !== inputs.length || parameters.some(([, type], i) => type !== inputs[i])
             || !outputs.includes(returns)) {
@@ -112,6 +112,7 @@ function bindings(functions, bodies, file, source, root, targets, inputs) {
     }
     const scalars = ["bool", "u8", "u16", "u64"];
     const state = expect("initial", [], scalars);
+    if (!Object.hasOwn(functions, "update")) invalid("update", "missing function update");
     const message = functions.update?.parameters[1]?.[1];
     if (!scalars.includes(message)) invalid("update", "expected update(state, message) with a scalar message");
     expect("update", [state, message], [state]);
@@ -143,22 +144,23 @@ function bindings(functions, bodies, file, source, root, targets, inputs) {
         if (role === "button" && Object.hasOwn(functions, `enabled_${id}`)) control.enabled = `enabled_${id}`;
         if (Object.hasOwn(functions, `emphasis_${id}`)) control.emphasis = `emphasis_${id}`;
         for (const prop of ["enabled", "checked", "max", "emphasis"]) {
-            if (control[prop]) expect(control[prop], [state], [prop === "max" ? "u8" : "bool"]);
+            if (control[prop]) expect(control[prop], [state], [prop === "max" ? "u8" : "bool"], fn);
         }
         if (role === "list") {
             control.status = `status_${id}`;
-            expect(control.status, [state, "u64"], ["u8"]);
+            expect(control.status, [state, "u64"], ["u8"], fn);
             Object.assign(control, collection(root, id, inputs));
         }
         controls.push(control);
     }
-    if (!controls.length) throw Error(`${file}: expected application view functions`);
-    if (controls.some(c => ["field", "submit", "list"].includes(c.role)) &&
-        ["field", "submit"].some(role => controls.filter(c => c.role === role).length !== 1))
-        throw Error(`${file}: expected one field_ and one submit_ control`);
-    const service = controls.find(c => c.service)?.service;
+    if (!controls.length) invalid(undefined, "expected application view functions");
+    const search = controls.find(c => ["field", "submit", "list"].includes(c.role));
+    if (search && ["field", "submit"].some(role => controls.filter(c => c.role === role).length !== 1))
+        invalid(search.fn, "expected one field_ and one submit_ control");
+    const live = controls.find(c => c.service);
+    const service = live?.service;
     if (service && controls.filter(c => c.role === "list").length !== 1)
-        throw Error(`${file}: a live service requires one list`);
+        invalid(live.fn, "a live service requires one list");
     let preference;
     for (const list of controls.filter(c => c.compact !== undefined)) {
         const toggle = controls.find(c => c.role === "switch" && c.id === list.compact);

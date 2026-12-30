@@ -1906,6 +1906,14 @@ process.on('beforeExit', () => {
              "file.read", "web"),
             (original.replace("-> u8\n    ensures (result == 1);\n{\n    1", "-> bool { true"),
              "true", "button_increment"),
+            ("// café\n" + original + "\nfn switch_extra(state: u16) -> u8 { 42 }\n",
+             "42", "missing function checked_extra"),
+            (original + "\nfn progress_extra(state: u16) -> u8 { 42 }\n",
+             "42", "missing function maximum_extra"),
+            (original + "\nfn list_extra(state: u16, key: u64, contains: bool) -> bool { true }\n",
+             "true", "missing function status_extra"),
+            (original + "\nfn field_query(state: u16) -> bool { false }\n",
+             "false", "expected one field_ and one submit_ control"),
         ]:
             source.write_text(text)
             start = text.encode().index(expression.encode())
@@ -2595,6 +2603,20 @@ fn button_play(state: u8) -> u8 { if (state == 3) { 9 } else { 7 } }
                             "contentChanges": [{"text": text}],
                         })
                         self.assertEqual(receive()["params"], dict(uri=source.as_uri(), version=4, diagnostics=[]))
+                        missing = "// café\n" + text + "\nfn switch_extra(state: u16) -> u8 { 42 }\n"
+                        send("textDocument/didChange", {
+                            "textDocument": {"uri": source.as_uri(), "version": 5},
+                            "contentChanges": [{"text": missing}],
+                        })
+                        issue, = receive()["params"]["diagnostics"]
+                        self.assertIn("missing function checked_extra", issue["message"])
+                        start = missing.encode().index(b"42")
+                        self.assertEqual((issue["data"]["start"], issue["data"]["end"]), (start, start + 2))
+                        send("textDocument/didChange", {
+                            "textDocument": {"uri": source.as_uri(), "version": 6},
+                            "contentChanges": [{"text": missing + "fn checked_extra(state: u16) -> bool { false }\n"}],
+                        })
+                        self.assertEqual(receive()["params"], dict(uri=source.as_uri(), version=6, diagnostics=[]))
                     send("shutdown", request=0)
                     self.assertEqual(receive(), {"jsonrpc": "2.0", "id": 0, "result": None})
                     send("textDocument/didClose", {"textDocument": {"uri": uri}})
