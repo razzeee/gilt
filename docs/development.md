@@ -665,8 +665,11 @@ For a single file, `gilt-driver check FILE --edition 1` and
 example passes the type check and fails exhaustive verification at 255.
 Run `gilt-driver --cli-version 2 check PATH` for a types-only report that
 lists the scope, selected files and skipped checks. Unknown editions and
-CLI versions exit 2 and report the supported value. The installed driver
-still rejects other CLI version 2 commands with `unsupported-command`.
+CLI versions exit 2 and report the supported value. Use `gilt-driver
+--cli-version 2 prove PATH` to prove contracts without running examples, or
+`gilt-driver exhaustive PATH` to enumerate inputs. Both exit 3 if verification
+is incomplete. See the [trial capabilities](trial-capabilities.md) for the
+limits on protected verification and builds.
 
 Add `--builds` to include the build matrix. The comparison checks the
 published files against the requested targets and runs byte identity on

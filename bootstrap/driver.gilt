@@ -43,50 +43,13 @@ program {
         version = arg_is(version_index,"--cli-version");
         version_index = version_index+1;
     }
-    let project_command = 4;
-    if arg_is(4,"--cli-version") && arg(3) >= 4 { project_command = 42; }
-    let project = arg_is(4,"init") || arg_is(project_command,"check") || arg_is(project_command,"test") || arg_is(4,"verify") ||
-        arg_is(project_command,"exhaustive") || (version && arg_is(project_command,"prove"));
-    let build = arg_is(4,"build");
+    let project = arg_is(4,"init") || arg_is(4,"check") || test || arg_is(4,"verify") || arg_is(4,"exhaustive") ||
+        (version && (arg_is(4,"prove") || arg_is(4,"build") || (arg_is(4,"--cli-version") && arg(3) >= 4)));
+    let build = arg_is(4,"build") && version == 0;
     let help = (arg(3) == 2 && (arg_is(4,"-h") || arg_is(4,"--help"))) ||
         (arg(3) == 3 && arg_is(41,"--help") && (project || build || arg_is(4,"workspace")));
     let listing = build && arg(3) == 3 && arg_is(41,"--list-targets");
-    if invalid == 0 && listing {
-        if begin {
-            print("tools listed 9");
-            print("GILT_Z3 z3");
-            print("CC gcc");
-            print("- node");
-            print("- clang");
-            print("- wasm-ld");
-            print("- node");
-        } else {
-            print("exit 0");
-            let tool = 0;
-            lines(12) {
-                if tool == 0 { write("verification "); }
-                if tool == 1 {
-                    print("translation validation native exe direct linux-x86-64-u8-v1");
-                    print("JSON baseline available");
-                    write("native exe c ");
-                }
-                if tool == 2 {
-                    print("native object direct available x86_64-linux-sysv-gilt-v1");
-                    print("native staticlib direct available x86_64-linux-sysv-gilt-v1");
-                    print("native exe direct available x86_64-linux");
-                    print("native module unsupported");
-                    write("web module javascript ");
-                }
-                if tool == 3 { print("web exe unsupported"); write("wasm module c "); }
-                if byte(0) == 49 { write("available "); } else { write("missing "); }
-                let i = 1;
-                while i < length { emit(byte(i)); i = i+1; }
-                if tool == 3 || tool == 4 { write(", "); } else { emit(10); }
-                tool = tool+1;
-            }
-            print("wasm exe unsupported");
-        }
-    }
+    if invalid == 0 && listing { print("dispatch response targets"); }
     let guidance = arg(3) == 2 && (arg_is(4,"--version") || arg_is(4,"-V") || arg_is(4,"skills"));
     if invalid == 0 && guidance { print("dispatch response guidance"); }
     if invalid == 0 && help { print("dispatch response help"); }

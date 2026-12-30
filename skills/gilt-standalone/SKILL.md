@@ -175,7 +175,16 @@ The standalone formatter refuses files with comments.
   `gilt check FILE --jsonl` checks types only.
 - `gilt --cli-version 2 check PATH` checks types only. Read the selected
   scope and source files. Examples, exhaustive checks, proof and baseline
-  checks are skipped. Other CLI version 2 commands are unsupported.
+  checks are skipped.
+- `gilt --cli-version 2 prove PATH` proves contracts without running examples.
+  `gilt exhaustive PATH` enumerates inputs without running examples. Exit 3
+  means verification is incomplete.
+- `gilt --cli-version 2 test PATH` runs source and independent examples.
+  Use `--exact FILE::NAME` to select one example.
+- `gilt --cli-version 2 build PATH --out DIR` uses project contracts.
+  For a single file, supply `--baseline FILE`. Choose a new output directory.
+- `gilt --cli-version 2 verify PATH --trusted-ref HEAD` requires exact
+  contracts. Protected builds, compatibility proofs and induction are unavailable.
 - `gilt check FILE --edition 1` checks types only. For an edition 1
   project, `gilt test PATH` runs examples. Run `gilt verify` at the
   project root with Z3 and require whole-project scope.

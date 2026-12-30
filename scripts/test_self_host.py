@@ -7716,10 +7716,54 @@ fn agreed(x:i8,y:int8)->i8 requires x==y; ensures result==x; ensures y==result; 
             self.assertEqual((result.returncode, result.stderr), (2, ""))
             self.assertEqual(json.loads(result.stdout)["results"], [
                 {"phase": "command", "id": "check", "status": "error", "detail": detail}])
-        for command in ("build", "verify"):
-            result = run(self.tool, "--cli-version", "2", command, "input.gilt", "--json", cwd=self.work)
-            self.assertEqual(result.returncode, 2, result)
-            self.assertEqual(json.loads(result.stdout)["diagnostics"][0]["code"], "unsupported-command")
+
+    def test_versioned_build(self):
+        run(self.tool, "init", cwd=self.work, check=True)
+        name = "src/main.gilt"
+        contracts = json.loads((self.work / "contracts.json").read_text())
+        (self.work / "review.json").write_text(json.dumps(contracts[name]))
+        for args, product in ((("--cli-version", "2", "build", name, "--baseline", "review.json"), "file"),
+                              (("build", ".", "--cli-version", "2"), "project")):
+            invocation = (*args, "--target", "web", "--out", product, "--json")
+            result = run(self.tool, *invocation, cwd=self.work)
+            self.assertEqual(result.returncode, 0, result)
+            report = json.loads(result.stdout)
+            self.assertEqual(report["command"], "build")
+            self.assertEqual(report["rerun"], ["gilt", *invocation])
+            output = self.work / product
+            if product == "project":
+                output /= name
+            evidence = json.loads((output / "build.json").read_text())
+            artifact = output / "program.mjs"
+            original = artifact.read_bytes()
+            self.assertEqual(evidence["artifacts"][0]["sha256"], hashlib.sha256(original).hexdigest())
+            self.assertEqual(run(self.tool, *invocation, cwd=self.work).returncode, 2)
+            self.assertEqual(artifact.read_bytes(), original)
+        (self.work / name).write_text("fn matches_byte(x:u8)->bool ensures result==(x==7); {false}")
+        failed = run(self.tool, *args, "--out", "rejected", "--jsonl", cwd=self.work)
+        self.assertEqual(failed.returncode, 1, failed)
+        self.assertFalse((self.work / "rejected").exists())
+
+    def test_versioned_protected_review(self):
+        run(self.tool, "init", cwd=self.work, check=True)
+        run("git", "init", "-q", cwd=self.work, check=True)
+        run("git", "add", ".", cwd=self.work, check=True)
+        run("git", "-c", "user.name=Test", "-c", "user.email=test@example.org",
+            "-c", "commit.gpgsign=false", "commit", "-qm", "Reviewed project", cwd=self.work, check=True)
+        missing = run(self.tool, "--cli-version", "2", "verify", "--json", cwd=self.work)
+        self.assertEqual(missing.returncode, 2, missing)
+        self.assertIn("--trusted-ref", json.loads(missing.stdout)["results"][0]["detail"])
+        for args, scope in ((("--cli-version", "2", "verify"), "project"),
+                            (("verify", "src/main.gilt", "--cli-version", "2"), "file")):
+            result = run(self.tool, *args, "--trusted-ref", "HEAD", "--json", cwd=self.work)
+            self.assertEqual(result.returncode, 0, result)
+            rows = json.loads(result.stdout)["results"]
+            self.assertEqual([r["id"] for r in rows[1:3]], [scope, "protected"])
+            self.assertIn({"phase": "baseline", "status": "passed", "id": "src/main.gilt"}, rows)
+        (self.work / "expected.gilt").write_text("test changed {true}")
+        result = run(self.tool, *args, "--trusted-ref", "HEAD", "--jsonl", cwd=self.work)
+        self.assertEqual(result.returncode, 2, result)
+        self.assertIn("trusted input changed: expected.gilt", result.stdout)
 
     def test_versioned_symbolic_scope(self):
         self.source.write_text("fn keep(x:u8)->u8 ensures result==x; {x} test wrong {false}")
@@ -7738,6 +7782,14 @@ fn agreed(x:i8,y:int8)->i8 requires x==y; ensures result==x; ensures y==result; 
             self.assertEqual([(r["phase"], r["id"], r["status"]) for r in rows[-3:]],
                              [("types", "input.gilt", "passed"), ("function", "input.gilt::keep", "verified"),
                               ("proof", "input.gilt", "passed")])
+            self.assertEqual(rows[-2]["contract"], "fn keep(x:u8)->u8 ensures result==x;")
+            self.assertEqual((rows[-2]["non_vacuity"], rows[-2]["counterexample_query"]), ("sat", "unsat"))
+        self.source.write_text("fn keep(x:u8)->u8 ensures result==x; {0}")
+        failed = run(self.tool, *args, "--jsonl", cwd=self.work)
+        self.assertEqual(failed.returncode, 1, failed)
+        *events, summary = map(json.loads, failed.stdout.splitlines())
+        self.assertEqual(summary["exit"], 1)
+        self.assertTrue(next(e["result"] for e in events if e["result"]["phase"] == "function")["counterexample_replayed"])
 
     def test_versioned_exhaustive_scope(self):
         (self.work / "gilt.json").write_text('{"edition":1,"sources":["input.gilt"]}')

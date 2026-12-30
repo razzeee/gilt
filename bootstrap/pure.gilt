@@ -16,7 +16,8 @@ program {
     let locate = arg_is(3,"locate");
     let baseline = arg_is(3,"baseline");
     let bodies = arg_is(3,"bodies");
-    let review = arg_is(3,"review");
+    let headers = arg_is(3,"headers");
+    let review = arg_is(3,"review") || headers;
     let declarations = arg_is(3,"declarations");
     let contracts = declarations || arg_is(3,"contracts");
     let format = arg_is(3,"fmt");
@@ -798,7 +799,19 @@ program {
             let measure = measures[id];
             let j = 0;
             pos = body_at[id];
-            if review {
+            if headers && test == 0 {
+                j = text[label];
+                while j < text[label+1] { emit(byte(j)); j = j+1; }
+                emit(32); write(first[header]); emit(32); write(last[pos-1]);
+                j = pre;
+                let dependency = 0;
+                while j < pos {
+                    if calls[j] { dependency = 1; }
+                    j = j+1;
+                }
+                emit(32); print(dependency);
+            }
+            if review && headers == 0 {
                 write(next); write(" ");
                 j = text[label];
                 while j < text[label+1] { emit(byte(j)); j = j+1; }

@@ -7,7 +7,8 @@ program {
     let enumerate = arg_is(3,"exhaustive");
     let init = arg_is(3,"init");
     let test = arg_is(3,"test");
-    let versioned = (check || symbolic || enumerate || test) && arg(6);
+    let build = arg_is(3,"build");
+    let versioned = (init == 0) && arg(6);
     let text[];
     let raw[];
     let offset[];
@@ -74,6 +75,15 @@ program {
         let kind = word[header];
         let domain = kind == 110429739247982;
         if domain { kind = issue; }
+        let function = kind == phase && word[header+1] == 7382928537577680750 && header+5 == line[row+1];
+        let contract_start = field[line[row+1]];
+        if function {
+            let p = field[header+4];
+            let count = 0;
+            while p+1 < contract_start { count = count*10+(text[p]-48); p = p+1; }
+            row = row+count;
+            assert(row+2 <= rows);
+        }
         let encoding = kind == 1970562616;
         if encoding { kind = failed; }
         let id = field[line[row+1]];
@@ -358,9 +368,9 @@ program {
                     } else {
                         if kind == error {
                             if init { write("init"); } else {
-                                if enumerate { write("exhaustive"); } else { if symbolic { write("prove"); } else {
+                                if build { write("build"); } else { if enumerate { write("exhaustive"); } else { if symbolic { write("prove"); } else {
                                     if check { write("check"); } else { if test { write("test"); } else { write("verify"); } }
-                                } }
+                                } } }
                             }
                         } else {
                             if kind == selection { write("test"); } else {
@@ -373,6 +383,42 @@ program {
                     pass_number = pass_number+1;
                 }
                 if human { emit(10); }
+                if function {
+                    let answers = text[field[header+3]]-48;
+                    if human == 0 {
+                        emit(44); emit(34); write("non_vacuity"); emit(34); emit(58); emit(34);
+                        if answers < 2 { write("un"); }
+                        write("sat"); emit(34);
+                        emit(44); emit(34); write("counterexample_query"); emit(34); emit(58); emit(34);
+                        if answers%2 == 0 { write("un"); }
+                        write("sat"); emit(34);
+                        emit(44); emit(34); write("counterexample_replayed"); emit(34); emit(58);
+                        if answers == 3 { write("true"); } else { write("false"); }
+                    }
+                    let part = human;
+                    while part < 2 {
+                        if human == 0 {
+                            emit(44); emit(34);
+                            if part { write("detail"); } else { write("contract"); }
+                            emit(34); emit(58); emit(34);
+                        }
+                        i = contract_start;
+                        while i+1 < id {
+                            if text[i] == 10 && human == 0 { emit(92); emit(110); } else { emit(text[i]); }
+                            i = i+1;
+                        }
+                        if part {
+                            if human { emit(10); } else { emit(92); emit(110); }
+                            write("Admitted input: ");
+                            if answers < 2 { write("un"); }
+                            write("sat. Safety or contract violation: ");
+                            if answers%2 == 0 { write("un"); }
+                            write("sat.");
+                        }
+                        if human { emit(10); } else { emit(34); }
+                        part = part+1;
+                    }
+                }
                 if (kind == success || kind == failure) && field[header+2] == id && human == 0 {
                     emit(44); emit(34); write("kind"); emit(34); emit(58); emit(34);
                     i = field[header+1];
@@ -426,11 +472,17 @@ program {
                     write(" admitted so far, limit 65536");
                     if human { emit(10); } else { emit(34); }
                 }
-                if kind == phase && header+4 == line[row-1] && human == 0 {
+                if build && kind == phase && header+4 == line[row-1] {
+                    if human == 0 { emit(44); emit(34); write("evidence"); emit(34); emit(58); }
+                    i = offset[row];
+                    while i < offset[row+1] { emit(raw[i]); i = i+1; }
+                    if human { emit(10); }
+                    row = row+1;
+                } else { if kind == phase && header+4 == line[row-1] && human == 0 {
                     emit(44); emit(34); write("count"); emit(34); emit(58);
                     i = field[header+3];
                     while i+1 < id { emit(text[i]); i = i+1; }
-                }
+                } }
                 if kind == selection && human == 0 {
                     emit(44); emit(34); write("selected"); emit(34); emit(58);
                     i = id;
@@ -493,9 +545,9 @@ program {
         emit(34); write("summary"); emit(34); emit(44); emit(34); write("command"); emit(34); emit(58); emit(34);
     }
     if init { write("init"); } else {
-        if enumerate { write("exhaustive"); } else { if symbolic { write("prove"); } else {
+        if build { write("build"); } else { if enumerate { write("exhaustive"); } else { if symbolic { write("prove"); } else {
             if check { write("check"); } else { if test { write("test"); } else { write("verify"); } }
-        } }
+        } } }
     }
     if human { write(": "); } else {
         emit(34); emit(44); emit(34); write("exit"); emit(34); emit(58); write(code);
@@ -509,9 +561,9 @@ program {
         emit(34); emit(44); emit(34); write("rerun"); emit(34); write(":["); emit(34); write("gilt"); emit(34); emit(44); emit(34);
         if versioned { write("--cli-version"); } else {
             if init { write("init"); } else {
-                if enumerate { write("exhaustive"); } else { if symbolic { write("prove"); } else {
+                if build { write("build"); } else { if enumerate { write("exhaustive"); } else { if symbolic { write("prove"); } else {
                     if check { write("check"); } else { if test { write("test"); } else { write("verify"); } }
-                } }
+                } } }
             }
         }
         emit(34);
