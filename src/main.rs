@@ -624,7 +624,7 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
             "\n  gilt --cli-version 2 build [path] [--baseline FILE] [--target TARGET] --out DIRECTORY [--json|--jsonl]  File builds require --baseline\n  gilt build --list-targets\n  gilt build <source> --baseline <trusted-file> [--target native|linux-x86_64|linux-arm64|macos-arm64|macos-x86_64|windows-x86_64|windows-arm64|web|wasm|all]... [--emit exe|module|object|staticlib|sharedlib] [--backend c|llvm|direct] --out <new-directory> [--view FILE] [--require-replay FILE [--replay-timeout-ms N]] [--require-translation-validation [--translation-timeout-ms N]]\n  gilt runtime <source> [--review <trusted-build.json>] [--backend c|direct] --out <new-directory>  Native, runtime checks only\n  gilt runtime <source> --verify [--baseline <reviewed-source>] [[--backend c|direct] --out <new-directory>]  Prove numeric loops and assertions\n  gilt audit <file>\n  gilt skills  Print the bundled gilt SKILL.md"
         );
         println!(
-            "  gilt runtime <source> --emit sharedlib --out <new-directory>  Linux x86-64 ABI v2, runtime checks only"
+            "  gilt runtime <source> --check  Check native C runtime code and local package imports\n  gilt runtime <source> --emit sharedlib --out <new-directory>  Linux x86-64 ABI v2, runtime checks only"
         );
         println!(
             "  gilt runtime <source> --emit module --out <new-directory>  JavaScript and Wasm, runtime checks only"
@@ -696,6 +696,7 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
         let mut flags = args[2..].iter();
         let mut emit = None;
         let mut review = None;
+        let mut check_only = false;
         let (mut verify, mut baseline, mut out, mut backend) = (false, None, None, None);
         while let Some(flag) = flags.next() {
             let mut value = || {
@@ -706,6 +707,7 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
             };
             match flag.as_str() {
                 "--verify" if !verify => verify = true,
+                "--check" if !check_only => check_only = true,
                 "--emit" if emit.is_none() => {
                     emit = Some(match value()?.as_str() {
                         kind @ ("sharedlib" | "module") => kind,
@@ -731,7 +733,12 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
         if baseline.is_some() && !verify {
             return Err("runtime --baseline requires --verify".into());
         }
-        if out.is_none() && (!verify || backend.is_some()) {
+        if check_only && (verify || emit.is_some() || out.is_some() || backend == Some(true)) {
+            return Err(
+                "runtime --check requires the C backend without --out, --verify or --emit".into(),
+            );
+        }
+        if !check_only && out.is_none() && (!verify || backend.is_some()) {
             return Err("expected runtime --out DIRECTORY".into());
         }
         if let Some(path) = baseline
@@ -751,6 +758,11 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
         let Some(source) = runtime_source(file)? else {
             return Ok(false);
         };
+        let linked = gilt::runtime::packages::resolve(
+            Path::new(file),
+            &source,
+            verify || emit.is_some() || backend == Some(true),
+        )?;
         if let Some(target) = emit.or((backend == Some(true)).then_some("direct"))
             && let Some(d) = gilt::runtime::unsupported_services(&source, target)
         {
@@ -801,20 +813,33 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
         } else {
             None
         };
-        let program = match gilt::runtime::compile(&source, verify, reviewed.as_deref()) {
-            Ok(result) => result,
-            Err(d) => {
-                show_diagnostic(file, &source, &d, "error");
-                return Ok(false);
-            }
+        let (program, graph) = if let Some((program, graph)) = linked {
+            (program, Some(graph))
+        } else {
+            (
+                match gilt::runtime::compile(&source, verify, reviewed.as_deref()) {
+                    Ok(result) => result,
+                    Err(d) => {
+                        show_diagnostic(file, &source, &d, "error");
+                        return Ok(false);
+                    }
+                },
+                None,
+            )
         };
-        if let Some(out) = out {
+        if check_only {
+            println!(
+                "{}",
+                serde_json::json!({"checked":true,"imports":program.imports,"required_services":program.required_services,"dependency_graph":graph})
+            );
+        } else if let Some(out) = out {
             build::runtime(
                 &source,
                 program,
                 Path::new(out),
                 backend.unwrap_or(false),
                 review.map(Path::new),
+                graph,
             )?;
         } else {
             println!("{}", serde_json::to_string(&program.proof)?);

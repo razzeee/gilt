@@ -49,6 +49,7 @@ pub fn runtime(
     out: &Path,
     direct: bool,
     review: Option<&Path>,
+    graph: Option<serde_json::Value>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     if out.try_exists()? {
         return Err("runtime output must be a new directory".into());
@@ -95,7 +96,10 @@ pub fn runtime(
         "baseline_sha256": proof.as_ref().and_then(|p| p.get("baseline_sha256")),
         "evidence_kind": kind, "source_proof": proof, "executables_validated": false
     });
-    if !program.imports.is_empty() {
+    if let Some(graph) = graph {
+        report["dependency_graph"] = graph;
+    }
+    if !program.imports.is_empty() || report.get("dependency_graph").is_some() {
         report["imports"] = program.imports.into();
         report["required_services"] = program.required_services.into();
         if !direct {
@@ -107,6 +111,7 @@ pub fn runtime(
         let trusted: serde_json::Value = serde_json::from_str(&text)?;
         for key in [
             "source_sha256",
+            "dependency_graph",
             "imports",
             "required_services",
             "io_limits",

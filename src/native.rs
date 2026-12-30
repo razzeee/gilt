@@ -251,7 +251,7 @@ fn export_error(d: crate::Diagnostic) -> String {
     format!("{} at bytes {}..{}", d.message, d.start, d.end)
 }
 
-fn functions(program: &Program, mut c: String) -> Result<String, String> {
+pub(crate) fn functions(program: &Program, mut c: String) -> Result<String, String> {
     if let Some(expr) = engine::unsupported_float_conversion(program)
         && let Kind::Convert(to, _, input) = &expr.kind
     {

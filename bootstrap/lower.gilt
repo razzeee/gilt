@@ -249,6 +249,12 @@ program {
                     if prefix == 7597139782324019566 && byte(k) == 116 { kind[pos] = kw_inv; }
                     if prefix == 7234297719418876773 && byte(k) == 115 { kind[pos] = kw_dec; }
                 }
+                if binding[pos] == 0 && width == 6 && value[pos] == 115918758703732 && pos+2 < tokens &&
+                    kind[pos+1] == identifier && value[pos+1] != 7566436 {
+                    write("unsupported token at bytes "); write(original[pos]); write(".."); write(original[pos]+width);
+                    print(": import: local packages require the Cargo compiler on Linux with the native C backend");
+                    assert(0);
+                }
                 if binding[pos] == 0 && kind[pos] == identifier {
                     write("unsupported token at bytes "); write(original[pos]); write(".."); write(original[pos]+width); write(": ");
                     k = begin[pos];

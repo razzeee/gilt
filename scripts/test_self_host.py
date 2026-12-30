@@ -3613,6 +3613,14 @@ fn button_play(state: u8) -> u8 { if (state == 3) { 9 } else { 7 } }
             self.assertEqual(source.encode()[error["start"]:error["end"]], escape.encode())
             self.assertIn("escape", error["message"])
 
+    def test_local_imports_are_rejected_before_publication(self):
+        self.source.write_text("program { import colors.math.inc; print(inc(41)); }")
+        result = run(self.tool, "runtime", self.source, "--out", self.out)
+        self.assertEqual(result.returncode, 2, result)
+        self.assertIn("unsupported token at bytes 10..16: import", result.stderr)
+        self.assertIn("local packages require the Cargo compiler", result.stderr)
+        self.assertFalse(self.out.exists())
+
     def test_task_scopes_are_rejected_before_publication(self):
         self.source.write_text("program { scope { spawn h(x = 1) { return x; } } }")
         backends = ["c"]

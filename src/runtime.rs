@@ -9,12 +9,14 @@ use std::rc::Rc;
 pub mod bounded;
 mod emitter;
 mod lists;
+pub mod packages;
 mod proof;
 mod review;
 mod tasks;
 pub use emitter::{DIRECT_ABI, darwin_x86_64, direct, direct_runtime};
 
 enum Expr {
+    Package(usize, Vec<Expr>),
     Transfer(String, String),
     Number(u64),
     Var(String),
@@ -72,6 +74,16 @@ impl Expr {
     ) -> fmt::Result {
         let nested = |e: &'a Expr| Recorded(e, inputs);
         match self {
+            Self::Package(id, args) => {
+                write!(f, "package_{id}(")?;
+                for (i, arg) in args.iter().enumerate() {
+                    if i != 0 {
+                        f.write_str(",")?;
+                    }
+                    write!(f, "{}", nested(arg))?;
+                }
+                f.write_str(")")
+            }
             Self::Transfer(name, field) => write!(f, "v_{name}.t_{field}"),
             Self::Number(n) => write!(f, "{n}ULL"),
             Self::Var(n) if inputs.is_some_and(|vars| vars.contains(n)) => {
@@ -519,6 +531,7 @@ enum StdinFormat {
 }
 
 struct Parser<'a> {
+    package_calls: Option<&'a BTreeMap<String, (usize, usize)>>,
     services: Services,
     stdin_format: Option<StdinFormat>,
     transfers: BTreeMap<String, &'static str>,
@@ -773,13 +786,22 @@ fn parse(source: &str) -> Parsed<Block> {
 }
 
 fn parse_program(source: &str, emitter: bool) -> Parsed<Block> {
+    parse_linked(source, emitter, None, String::new())
+}
+
+fn parse_linked(
+    source: &str,
+    emitter: bool,
+    calls: Option<&BTreeMap<String, (usize, usize)>>,
+    definitions: String,
+) -> Parsed<Block> {
     let mut tokens = tokenize(source, false, true)?;
     let mut loop_origins = BTreeMap::new();
     let mut range_ids = BTreeMap::new();
     let mut loop_bodies = BTreeMap::new();
     let mut range_uses = Vec::new();
     loop {
-        let mut p = parser(tokens, emitter);
+        let mut p = parser(tokens, emitter, calls);
         p.loop_origins = loop_origins;
         p.loop_bodies = loop_bodies;
         p.range_ids = range_ids;
@@ -791,7 +813,7 @@ fn parse_program(source: &str, emitter: bool) -> Parsed<Block> {
             if let Some(error) = p.overlap {
                 return Err(error);
             }
-            return Ok(emit_program(p, body));
+            return Ok(emit_program(p, body, definitions));
         }
         tokens = p.tokens;
         loop_origins = p.loop_origins;
@@ -801,12 +823,17 @@ fn parse_program(source: &str, emitter: bool) -> Parsed<Block> {
     }
 }
 
-fn parser(tokens: Vec<Token<'_>>, emitter: bool) -> Parser<'_> {
+fn parser<'a>(
+    tokens: Vec<Token<'a>>,
+    emitter: bool,
+    package_calls: Option<&'a BTreeMap<String, (usize, usize)>>,
+) -> Parser<'a> {
     let record_inputs = tokens
         .iter()
         .any(|t| matches!(t.text, "slice" | "buffer" | "bytes"))
         && tokens.iter().any(|t| t.text == "arg");
     Parser {
+        package_calls,
         services: Services::default(),
         stdin_format: None,
         transfers: BTreeMap::new(),
@@ -857,18 +884,18 @@ fn parser(tokens: Vec<Token<'_>>, emitter: bool) -> Parser<'_> {
     }
 }
 
-fn emit_program(mut p: Parser<'_>, mut body: Block) -> Block {
+fn emit_program(mut p: Parser<'_>, mut body: Block, mut definitions: String) -> Block {
     let regex = if p.regex { "#define GILT_REGEX\n" } else { "" };
     let mut runtime = include_str!("runtime.c").to_owned();
     let http = body.services.transfers.contains_key("http");
-    if http
+    if !definitions.is_empty()
+        || http
         || p.uses_json
         || !p.helpers.is_empty()
         || p.tasks.used
         || body.services.list_io.is_some()
         || !p.string_keys.is_empty()
     {
-        let mut definitions = String::new();
         if http {
             definitions.push_str(include_str!("runtime/http.c"));
         }
@@ -1101,6 +1128,20 @@ impl Parser<'_> {
         let mut code = String::from("{\n");
         let mut steps = Vec::new();
         while !self.eat("}") {
+            if self.package_calls.is_some() && self.eat("pkgblock") {
+                while self.peek() != "{" {
+                    if !self.vars.contains_key(self.peek()) {
+                        return Err(
+                            self.error(&format!("unknown package binding `{}`", self.peek()))
+                        );
+                    }
+                    self.i += 1;
+                }
+                let block = self.block()?;
+                code += &block.code;
+                steps.extend(block.steps);
+                continue;
+            }
             let start = self.tokens[self.i].start;
             let (statement, step) = self.statement()?;
             steps.push((start, step));
@@ -1455,7 +1496,7 @@ if(refusal_{at}==STORAGE_OK) {{
             self.output_call.get_or_insert((at, self.in_helper));
         } else if self.in_helper && !matches!(self.peek(), "assert" | "if") {
             return Err(self.error("expected output, assertion, if or a call to an earlier helper"));
-        } else if !self.services.imports.is_empty() {
+        } else if self.package_calls.is_some() || !self.services.imports.is_empty() {
             match self.peek() {
                 "files" | "lines" | "matching" | "document" => {
                     self.services.legacy.insert("file_read");
@@ -1478,10 +1519,10 @@ if(refusal_{at}==STORAGE_OK) {{
         {
             if op == "read_lists" {
                 self.select_stdin(StdinFormat::Bytes)?;
-                if !self.services.imports.is_empty() {
+                if self.package_calls.is_some() || !self.services.imports.is_empty() {
                     self.services.legacy.insert("stdin");
                 }
-            } else if !self.services.imports.is_empty() {
+            } else if self.package_calls.is_some() || !self.services.imports.is_empty() {
                 self.output_call.get_or_insert((at, false));
             }
             self.services.list_io.get_or_insert((at, at + op.len()));
@@ -2821,6 +2862,20 @@ if(refusal_{at}==STORAGE_OK) {{
     }
     fn atom(&mut self) -> Parsed<Expr> {
         let atom_start = self.tokens[self.i].start;
+        if let Some(&(id, arity)) = self.package_calls.and_then(|calls| calls.get(self.peek()))
+            && self.tokens[self.i + 1].text == "("
+        {
+            self.i += 2;
+            let mut args = Vec::new();
+            for i in 0..arity {
+                if i > 0 {
+                    self.expect(",")?;
+                }
+                args.push(self.expr(1)?);
+            }
+            self.expect(")")?;
+            return Ok(Expr::Package(id, args));
+        }
         if let Some(&module) = self.transfers.get(self.peek())
             && self.vars.contains_key(self.peek())
         {

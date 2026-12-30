@@ -275,6 +275,18 @@ trusted examples and all verified sources.
 Project builds also accept `--trusted-ref REF`.
 Use the Cargo build for other project commands and loop proofs.
 
+For offline Linux native C builds with the Cargo compiler, add
+`"dependencies":[{"name":"colors","path":"../colors"}]` to `gilt.json`.
+Paths start at the declaring manifest. Use `import colors.channel.invert;`
+inside `program` to call the public unsigned function `invert` in `channel`.
+Use unsigned functions without contracts or recursion. A runtime module
+can instead export `runtime copy(src, dest) { dest[0] = src[0]; }`.
+Pass distinct caller variables and import services in the module that uses
+them. Check with `gilt runtime app.gilt --check`. Inspect `dependency_graph`
+after `gilt runtime app.gilt --out first`. Use `--review first/build.json`
+with a new output directory to reject changes to transitive inputs.
+Local imports support runtime checks only, without task tracing.
+
 For the installed compiler with Node.js, add a `package` object to `gilt.json`:
 `{"name":"shop","version":"1.0.0","exports":[{"module":"prices","symbols":["discount"]}]}`.
 Run `gilt package api --json`. The `prices` module selects `prices.gilt`

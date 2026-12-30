@@ -339,6 +339,7 @@ impl Proof {
             | Expr::BufferSize(..)
             | Expr::Refusal(_)
             | Expr::Call(..)
+            | Expr::Package(..)
             | Expr::Length
             | Expr::Transfer(..)
             | Expr::Json(..) => Err(diagnostic(

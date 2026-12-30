@@ -1231,6 +1231,91 @@ integer ranges and the ordered variants of `Option` and `Result`. The
 Inspection checks project types. Run `gilt verify` with reviewed contracts
 to check the promises.
 
+### Use a local package in a runtime program
+
+On Linux, use the Cargo compiler with the native C backend. This example
+creates two sibling projects. Run it in an empty directory.
+
+```sh
+mkdir -p app/src colors/src
+cat > colors/gilt.json <<'EOF'
+{
+  "edition": 1,
+  "sources": ["src"],
+  "verify": {"contracts": "contracts.json", "proof": "required"},
+  "package": {
+    "name": "colors",
+    "version": "1.0.0",
+    "exports": [{"module": "channel", "symbols": ["invert"]}]
+  }
+}
+EOF
+echo 'fn invert(x:u8)->u8 { 255-x }' > colors/src/channel.gilt
+cat > app/gilt.json <<'EOF'
+{
+  "edition": 1,
+  "sources": ["src"],
+  "verify": {"contracts": "contracts.json", "proof": "required"},
+  "dependencies": [{"name": "colors", "path": "../colors"}]
+}
+EOF
+cat > app/src/main.gilt <<'EOF'
+program {
+    import colors.channel.invert;
+    print(invert(213));
+}
+EOF
+gilt runtime app/src/main.gilt --check
+gilt runtime app/src/main.gilt --out first
+first/program
+gilt runtime app/src/main.gilt --review first/build.json --out second
+```
+
+The program prints `42`. `--check` resolves imports and checks the program
+without running a C compiler. Each manifest names its direct dependencies
+and their paths relative to that manifest. The name must match `package.name`.
+A module can import a public function from its own dependencies before its
+first declaration. Resolution runs offline and executes no package scripts.
+
+Inspect `dependency_graph` in `build.json` for the imports, public signatures,
+manifest hashes and module source hashes. Move the tree together to keep the
+same graph identity. Editing a transitive module changes the identity. A build
+against the old review then fails without publishing the new directory.
+
+Use unsigned scalar functions without contracts or recursion. The runtime
+checks argument ranges and arithmetic. For a procedure that updates caller
+variables, export a runtime block in its own module. For example, export
+`copy` in `channel` and replace the contents of `channel.gilt` with:
+
+```gilt
+runtime copy(input, dest, written) {
+    let value = input[0];
+    dest[0] = value;
+    written = 1;
+}
+```
+
+The caller supplies distinct variable names for the bindings:
+
+```gilt
+program {
+    import colors.channel.copy;
+    bytes a[1];
+    bytes b[1];
+    a[0] = 42;
+    let n = 0;
+    copy(a, b, n);
+    assert(n == 1);
+    print(b[0]);
+}
+```
+
+The compiler checks each block at its call sites. Its local variables stay
+inside the block. Declare any `std.v1` services at the top of the module
+that calls them. These builds provide runtime checks only. The installed
+compiler, verified execution, task tracing and other backends do not support
+local imports.
+
 ### Preview package documentation
 
 Run these commands in the package above:
