@@ -41,6 +41,11 @@ With Node.js and the repository examples, run
 the committed state and view. Expect counts of 0, 1 and 2. Replay checks
 the selected actions. It does not prove a contract or open a window.
 
+Run `gilt build examples/counter --target web --out site-out` with a new
+output directory. Serve it with `python3 -m http.server --bind 127.0.0.1
+--directory site-out`. Open `http://127.0.0.1:8000/`. Tab to Increment and
+press Enter. Count should change from 0 to 1. Verify contracts separately.
+
 ## Choose the evidence
 
 Keep reviewed contracts and expected results separate from the edit.

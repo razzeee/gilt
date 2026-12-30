@@ -1362,6 +1362,21 @@ exits successfully, the two stages contain identical files. `diff` does
 not compare permissions. Both stages could share a compiler bug. Omit
 `--backend direct` for the independent GCC rebuild.
 
+## Open an application in a browser
+
+With the standalone compiler and Node.js, run these commands in the gilt
+repository. Choose a new output directory.
+
+```sh
+gilt build examples/counter --target web --out site-out
+python3 -m http.server --bind 127.0.0.1 --directory site-out
+```
+
+Open `http://127.0.0.1:8000/`. Tab to Increment, press Enter, press Space
+and click the button. Count should start at 0 and advance once per action
+to 3. This checks those actions in the browser. Run `gilt verify examples/counter`
+separately to check the source contracts.
+
 ## Choose a build target
 
 Both compilers default to a native executable for the host. The production

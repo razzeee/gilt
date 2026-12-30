@@ -1,3 +1,4 @@
+bootstrap/application-web.mjs
 bootstrap/application.mjs
 bootstrap/baseline.gilt
 bootstrap/byte_classes.in

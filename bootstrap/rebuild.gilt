@@ -49,6 +49,7 @@ program {
         print("copy|native_io.c");
         print("copy|driver.c");
         print("copy|application.mjs");
+        print("copy|application-web.mjs");
         print("copy|scalar.h");
         print("copy|scalar.mjs");
         print("copy|scalar.smt2");

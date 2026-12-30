@@ -150,6 +150,7 @@ def check_guidance(data, response):
         "test FILE", "check FILE --edition 1", "test PATH", "verify",
         "prove FILE --baseline TRUSTED.json", "build --list-targets",
         "replay examples/counter increment increment",
+        "build examples/counter --target web --out site-out",
     }
     for request in re.findall(r"(?:^[ \t]*|`)gilt ([^`\n]+)", SKILL.read_text(), re.M):
         if request.split()[0] not in commands or request not in reviewed:
@@ -193,6 +194,7 @@ def check_operations(data):
         "verify [PATH]": "format, types, lint, examples and inline proof against the contract map",
         "samples SOURCE": "examples only",
         "replay PROJECT [BUTTON ...]": "execution only",
+        "build PROJECT --target web --out DIR": "none",
         "fmt SOURCE": "none",
         "baseline SOURCE --out FILE": "inline",
         "prove SOURCE": "inline or --modular against callee contracts",
@@ -245,6 +247,8 @@ def check_limits(data):
             "The only supported verify.proof policy is required."
         ),
         "samples SOURCE": "Check contracts only on calls the examples make.",
+        "build PROJECT --target web --out DIR":
+            "One application source with text and buttons. Serve the new output directory over HTTP.",
         "replay PROJECT [BUTTON ...]": (
             "One application source. Emit the initial frame and each committed update. "
             "At most 65536 messages per activation."
@@ -325,6 +329,7 @@ def check_requirements(data):
     requirements = {
         "verify [PATH]": ["Z3", git],
         "replay PROJECT [BUTTON ...]": ["Node.js"],
+        "build PROJECT --target web --out DIR": ["Node.js"],
         "baseline SOURCE --out FILE": ["Z3"],
         "prove SOURCE": ["Z3", "sha256sum for inline JSON and witness hashes"],
         "obligation SOURCE --function NAME --baseline TRUSTED.json --replay PROOF.json":
