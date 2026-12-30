@@ -171,6 +171,11 @@ def standalone(log):
     return run(log, run_tests)
 
 
+def reference(log):
+    from scripts.reference_suite import run
+    return run(log, run_tests, BENCHMARK)
+
+
 def qualification(log, args):
     sys.path.append(str(Path(__file__).resolve().parent))
     from trial_comparison import candidate
@@ -225,7 +230,7 @@ def qualification(log, args):
     return dict(result, scope=scope, missing_evidence=missing, candidate=inputs)
 
 
-PROFILES = {"full": full, "standalone": standalone, "qualification": qualification}
+PROFILES = {"full": full, "standalone": standalone, "reference": reference, "qualification": qualification}
 
 
 def main():
