@@ -34,6 +34,15 @@ program {
         print("includeDeclaration");
         print("file:/");
         print("localhost");
+        print("textDocument/prepareRename");
+        print("textDocument/rename");
+        print("newName");
+        print("workspace");
+        print("workspaceEdit");
+        print("documentChanges");
+        print("failureHandling");
+        print("transactional");
+        print("textOnlyTransactional");
     }
     if arg_is(1,"ready") { print("receive frame 10"); }
     if arg_is(1,"closing") { print("receive stopped 10"); }
@@ -59,7 +68,133 @@ program {
     let updated = arg_is(1,"updated");
     let publish = arg_is(1,"publish");
     let formatted = arg_is(1,"formatted");
-    let indexed = arg_is(1,"indexed");
+    let validated = arg_is(1,"validated");
+    let refused = arg_is(1,"refused");
+    let indexed = arg_is(1,"indexed") || arg_is(1,"workspaceIndex") || validated || refused;
+    if arg_is(1,"validate") || arg_is(1,"validateWorkspace") {
+        print("store validation 26");
+        if arg_is(1,"validateWorkspace") { print(1); }
+    }
+    if arg_is(1,"validation") { print("store checkNext 19"); }
+    if arg_is(1,"checkNext") {
+        let signatures[];
+        let ends[];
+        let done = 0;
+        lines(25) {
+            let i = 0;
+            while i < length { signatures[ends[done]+i] = byte(i); i = i+1; }
+            ends[done+1] = ends[done]+length; done = done+1;
+        }
+        let index = 0;
+        lines(24) {
+            if index == done {
+                print("store checkScan 20");
+                let i = 0;
+                while i < length && byte(i) != 9 {
+                    let dep = 0;
+                    while byte(i) != 32 { dep = dep*10+byte(i)-48; i = i+1; }
+                    let j = ends[dep];
+                    while j < ends[dep+1] { emit(signatures[j]); j = j+1; }
+                    emit(10); i = i+1;
+                }
+                i = i+1;
+                while i < length { emit((byte(i)-65)*16+byte(i+1)-65); i = i+2; }
+            }
+            index = index+1;
+        }
+        if index == done {
+            let warn = 0;
+            lines(32) { warn = 1; }
+            if warn {
+                print("send warned");
+                emit(123); emit(34); write("jsonrpc"); emit(34); emit(58); emit(34); write("2.0"); emit(34);
+                emit(44); emit(34); write("method"); emit(34); emit(58); emit(34); write("window/showMessage"); emit(34);
+                emit(44); emit(34); write("params"); emit(34); write(":{"); emit(34); write("type"); emit(34);
+                write(":2,"); emit(34); write("message"); emit(34); emit(58); emit(34);
+                write("Review contracts and trusted examples before applying this rename. Trusted files will stay unchanged.");
+                emit(34); write("}}");
+            } else { print("store validated 20"); }
+        }
+    }
+    if arg_is(1,"warned") { print("store validated 20"); }
+    if arg_is(1,"checkScan") { print("run checkTokens 21 0 scan $20 0 0"); }
+    if arg_is(1,"checkTokens") { print("run checkSource 22 0 project tokens $20 $21"); }
+    if arg_is(1,"checkSource") {
+        if arg_is(2,"0") {
+            let budget = 0;
+            let field = 0;
+            lines(5) {
+                if field == 0 {
+                    let i = 0;
+                    while i < length { budget = budget*10+byte(i)-48; i = i+1; }
+                }
+                field = field+1;
+            }
+            write("run checked 23 0 pure $22 $21 check 0 "); print(budget);
+        } else { print("store refused 20"); }
+    }
+    if arg_is(1,"checked") {
+        if arg_is(2,"0") { print("run signature 23 0 project signatures $20 $21 $22"); }
+        else { print("store refused 20"); }
+    }
+    if arg_is(1,"signature") {
+        if arg_is(2,"0") {
+            print("store recorded 24");
+            let skip = 0;
+            let row = 0;
+            lines(25) { row = row+1; }
+            let index = 0;
+            let sizes[];
+            lines(25) {
+                let i = 0;
+                while i < length { if byte(i) == 125 { sizes[index] = sizes[index]+1; } i = i+1; }
+                index = index+1;
+            }
+            index = 0;
+            lines(24) {
+                if index == row {
+                    let i = 0;
+                    while byte(i) != 9 {
+                        let dep = 0;
+                        while byte(i) != 32 { dep = dep*10+byte(i)-48; i = i+1; }
+                        skip = skip+sizes[dep]; i = i+1;
+                    }
+                }
+                index = index+1;
+            }
+            lines(29) {
+                if skip { skip = skip-1; } else {
+                    let i = 0;
+                    while i < length { emit(byte(i)); i = i+1; }
+                    emit(32);
+                }
+            }
+            emit(10);
+        } else { print("store refused 20"); }
+    }
+    if arg_is(1,"recorded") { print("extend checkNext 19 24"); }
+    let discover = arg_is(1,"discover");
+    if arg_is(1,"root") {
+        if arg_is(2,"0") { print("run manifest 17 0 baseline $13 decode workspace"); }
+        else { if arg_is(2,"3") { print("store snapshot 16"); } else { print("store navigate 14"); } }
+    }
+    if arg_is(1,"manifest") {
+        if arg_is(2,"0") { print("run modules 16 0 baseline $17 workspace"); }
+        else { print("store navigate 14"); }
+    }
+    if arg_is(1,"modules") {
+        if arg_is(2,"0") { print("editorFiles snapshot"); }
+        else { print("store navigate 14"); }
+    }
+    if arg_is(1,"snapshot") {
+        if arg_is(2,"0") { print("run validFiles 17 0 project utf8 $15"); }
+        else { print("store navigate 14"); }
+    }
+    if arg_is(1,"validFiles") {
+        if arg_is(2,"0") { print("assign workspaceScan 0 15"); }
+        else { print("store navigate 14"); }
+    }
+    if arg_is(1,"workspaceScan") { print("run workspaceIndex 1 0 scan $0 0 2"); }
     if arg_is(1,"navigate") { print("run indexed 1 0 scan $0 0 2"); }
     if arg_is(1,"selected") { print("run rescanned 1 0 scan $0 0 0"); }
     if arg_is(1,"rescanned") { print("run extracted 2 0 project tokens $0 $1"); }
@@ -85,7 +220,7 @@ program {
         write("run publish 4 0 pure $2 $1 diagnose-file "); write(arg(10)); print(" 0");
     }
     let negotiated = arg_is(1,"negotiated");
-    if message || stopped || updated || publish || negotiated || formatted || indexed {
+    if message || stopped || updated || publish || negotiated || formatted || indexed || discover {
         if arg_is(2,"1") && publish == 0 && formatted == 0 { print("exit 0"); } else {
             let words[];
             let ends[];
@@ -109,7 +244,12 @@ program {
             let line = 4294967296;
             let character = 4294967296;
             let include = 0;
-            let encoding = arg(14);
+            let encoding = arg(14)%100;
+            let transactional = arg(14)/100;
+            let document_changes = 0;
+            let atomic = 0;
+            let replacement = 0;
+            let replacement_end = 0;
             let uri = 0;
             let uri_end = 0;
             let uri_finish = 0;
@@ -190,6 +330,13 @@ program {
                     if p < size && json[p] == 58 { key = word; } else {
                         if depth == 1 && key == 1 { id = start; limit = end; }
                         if depth == 1 && key == 2 { method = word; }
+                        if depth == 2 && parent[2] == 6 && key == 36 && c == 34 {
+                            replacement = start+1; replacement_end = bytes;
+                        }
+                        if depth == 5 && parent[2] == 6 && parent[3] == 16 && parent[4] == 37 && parent[5] == 38 {
+                            if key == 39 { document_changes = c == 116; }
+                            if key == 40 { atomic = word == 41 || word == 42; }
+                        }
                         if depth == 3 && parent[2] == 6 && parent[3] == 27 && (key == 28 || key == 29) {
                             let number = 0;
                             let i = start;
@@ -237,10 +384,17 @@ program {
             if method == 13 { text = opened; finish = opened_end; }
             if method == 14 && ranged == 0 { text = changed; finish = changed_end; }
             if encoding == 0 { encoding = 16; }
-            let query = method >= 22 && method <= 26 && id && stopped == 0;
+            let prepare = method == 34;
+            let rename = method == 35;
+            let query = ((method >= 22 && method <= 26) || prepare || rename) && id && stopped == 0;
             let update = (close || (version_start && text)) && uri && stopped == 0;
-            let handled = update;
-            if update || (uri && query && formatted == 0 && indexed == 0) {
+            let handled = update || discover;
+            if discover {
+                print("editorRoot root");
+                let i = uri+1;
+                while i < uri_finish { emit(decoded[i]); i = i+1; }
+            }
+            if update || (uri && query && formatted == 0 && indexed == 0 && discover == 0) {
                 let legacy = 0;
                 if update {
                     let suffix = 0;
@@ -437,7 +591,8 @@ program {
                                 while i < length && byte(i) != 9 { old = old*10+byte(i)-48; i = i+1; }
                                 if query && stale == 0 {
                                     handled = 1;
-                                    if method == 22 { print("store selected 0"); } else { print("store navigate 0"); }
+                                    if method == 22 { print("store selected 0"); }
+                                    else { if method == 23 { print("store navigate 0"); } else { print("store discover 0"); } }
                                     i = i+1;
                                     while i < length {
                                         emit((byte(i)-65)*16+byte(i+1)-65);
@@ -472,29 +627,79 @@ program {
                 }
             }
             if handled == 0 { if method == 3 && id && stopped == 0 && negotiated == 0 {
-                write("phase negotiated "); print(encoding);
+                write("phase negotiated "); print(encoding+100*(document_changes && atomic));
             } else { if method == 5 {
                 if stopped { print("exit 0"); } else { print("exit 1"); }
             } else {
                 if id {
-                    if stopped || method == 4 { print("send closing"); } else { print("send ready"); }
-                    write("{"); emit(34); write("jsonrpc"); emit(34); write(":"); emit(34); write("2.0"); emit(34);
-                    write(","); emit(34); write("id"); emit(34); write(":");
-                    while id < limit { emit(json[id]); id = id+1; }
-                    write(","); emit(34);
+                    let checking = (prepare || rename) && arg_is(1,"workspaceIndex");
+                    if checking == 0 {
+                        if stopped || method == 4 { print("send closing"); } else { print("send ready"); }
+                        write("{"); emit(34); write("jsonrpc"); emit(34); write(":"); emit(34); write("2.0"); emit(34);
+                        write(","); emit(34); write("id"); emit(34); write(":");
+                        while id < limit { emit(json[id]); id = id+1; }
+                        write(","); emit(34);
+                    }
                     if indexed {
-                        write("result"); emit(34); write(":");
+                        if checking == 0 { write("result"); emit(34); write(":"); }
                         let source[];
                         let rows[];
                         let columns[];
                         let bytes = 0;
                         let row = 0;
-                        let cursor = arg(10);
+                        let cursor = 4294967296;
+                        let starts[];
+                        let addresses[];
+                        let limits[];
+                        let docs = 0;
+                        let target = 1;
+                        let workspace = arg_is(1,"workspaceIndex") || validated || refused;
+                        let editable[];
+                        let missing[];
+                        let versions[];
+                        let manifest = 0;
+                        let imports[];
+                        let edges[];
+                        let count = 0;
+                        if workspace {
+                            lines(20) {
+                                docs = docs+1;
+                                let i = 0;
+                                while byte(i) != 32 { starts[docs] = starts[docs]*10+byte(i)-48; i = i+1; }
+                                if byte(i+1) == 49 { target = docs; }
+                                editable[docs] = byte(i+3) == 49;
+                                missing[docs] = byte(i+3) == 50;
+                                i = i+5;
+                                while byte(i) != 32 { versions[docs] = versions[docs]*10+byte(i)-48; i = i+1; }
+                                i = i+1;
+                                let n = limits[docs-1];
+                                while i < length { addresses[n] = byte(i); n = n+1; i = i+1; }
+                                limits[docs] = n;
+                            }
+                            let field = 0;
+                            lines(22) {
+                                manifest = 1;
+                                if field%2 {
+                                    let i = 0;
+                                    while i < length {
+                                        let dep = 0;
+                                        while i < length && byte(i) != 32 { dep = dep*10+byte(i)-48; i = i+1; }
+                                        edges[count] = dep+1; count = count+1; i = i+1;
+                                    }
+                                    imports[field/2+1] = count;
+                                }
+                                field = field+1;
+                            }
+                        } else { docs = 1; }
+                        let doc = 1;
+                        let file[];
                         lines(6) {
+                            if doc < docs && bytes == starts[doc+1] { doc = doc+1; row = 0; }
                             let column = 0;
                             let i = 0;
                             while i < length {
-                                if row == line && column == character { cursor = bytes; }
+                                if doc == target && row == line && column == character { cursor = bytes; }
+                                file[bytes] = doc;
                                 rows[bytes] = row; columns[bytes] = column;
                                 source[bytes] = byte(i);
                                 if encoding == 8 || byte(i) < 128 || byte(i) >= 192 { column = column+1; }
@@ -505,9 +710,11 @@ program {
                             source[bytes] = 10; bytes = bytes+1; row = row+1;
                         }
                         let first[];
+                        starts[docs+1] = bytes;
                         let last[];
                         let code[];
                         let identifier[];
+                        let module[];
                         let tokens = 0;
                         let part = 0;
                         let selected = 0;
@@ -520,6 +727,7 @@ program {
                             if part == 2 && value != 1 {
                                 tokens = tokens+1;
                                 let start = first[tokens];
+                                module[tokens] = file[start];
                                 let width = last[tokens]-start;
                                 let c = source[start];
                                 identifier[tokens] = c == 95 || (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
@@ -616,7 +824,7 @@ program {
                                         let body = i;
                                         let level = 1;
                                         i = i+1;
-                                        while i <= tokens && code[i] != fn_kw && level {
+                                        while i <= tokens && module[i] == module[start] && code[i] != fn_kw && level {
                                             if code[i] == 123 { level = level+1; }
                                             if code[i] == 125 { level = level-1; }
                                             i = i+1;
@@ -631,6 +839,10 @@ program {
                             } else { i = i+1; }
                         }
                         let matches[];
+                        let required[];
+                        let definitions[];
+                        let bindings[];
+                        let arm = 0;
                         let declaration = 0;
                         let local = 0;
                         if identifier[selected] {
@@ -649,33 +861,173 @@ program {
                                                 if i <= headers[scope] && code[i+1] == 58 {
                                                     declaration = i; declarations = declarations+1;
                                                 }
-                                                if i == declaration || i > headers[scope] { matches[i] = 1; }
+                                                if code[i-1] == 40 && code[i+1] == 41 && code[i+2] == 15678 {
+                                                    let k = i+3;
+                                                    let nesting = 0;
+                                                    while k <= bodies[scope] &&
+                                                        (nesting || (code[k] != 44 && code[k] != 125)) {
+                                                        if code[k] == 40 || code[k] == 123 { nesting = nesting+1; }
+                                                        if nesting && (code[k] == 41 || code[k] == 125) { nesting = nesting-1; }
+                                                        k = k+1;
+                                                    }
+                                                    let pos = i;
+                                                    while pos < k { bindings[pos] = i; pos = pos+1; }
+                                                }
+                                                if i == declaration || (i > headers[scope] && code[i-1] != 46 &&
+                                                    (code[i-1] != 60 || code[i+1] != 62)) { matches[i] = 1; }
                                             }
                                         } else {
-                                            if headers[i-1] { declaration = i; declarations = declarations+1; }
+                                            if headers[i-1] {
+                                                definitions[module[i]] = definitions[module[i]]+1;
+                                                let visible = module[i] == target;
+                                                let k = imports[target-1];
+                                                while k < imports[target] {
+                                                    if edges[k] == module[i] { visible = 1; }
+                                                    k = k+1;
+                                                }
+                                                if visible { declaration = i; declarations = declarations+1; }
+                                            }
                                             if code[i+1] == 40 && (owner[i] || code[i-1] != fn_kw) { matches[i] = 1; }
                                         }
                                     }
                                 }
                                 i = i+1;
                             }
+                            if local {
+                                arm = bindings[selected];
+                                if arm { declaration = arm; declarations = 1; }
+                                i = 1;
+                                while i <= tokens {
+                                    if bindings[i] != arm { matches[i] = 0; }
+                                    i = i+1;
+                                }
+                            }
                             if matches[selected] == 0 || declarations != 1 { declaration = 0; }
+                            if declaration && local == 0 {
+                                let provider = module[declaration];
+                                let ambiguous[];
+                                required[provider] = 1;
+                                doc = 1;
+                                while doc <= docs {
+                                    let candidates = definitions[doc];
+                                    let k = imports[doc-1];
+                                    while k < imports[doc] {
+                                        if edges[k] == provider { required[doc] = 1; }
+                                        candidates = candidates+definitions[edges[k]];
+                                        k = k+1;
+                                    }
+                                    ambiguous[doc] = candidates != 1;
+                                    doc = doc+1;
+                                }
+                                i = 1;
+                                while i <= tokens {
+                                    if required[module[i]] == 0 || ambiguous[module[i]] { matches[i] = 0; }
+                                    i = i+1;
+                                }
+                            }
                         }
                         let symbols = method == 23;
                         let hover = method == 24;
+                        if hover && arm { declaration = 0; }
                         let references = method == 26;
+                        let versioned = manifest || local;
+                        if local { required[target] = 1; }
+                        if checking {
+                            let safe = declaration && (local || manifest == 0 || transactional);
+                            if rename {
+                                let name = 0;
+                                let j = replacement;
+                                if j == replacement_end { safe = 0; }
+                                while j < replacement_end {
+                                    let c = decoded[j];
+                                    if (c < 65 || c > 90) && (c < 97 || c > 122) && c != 95 &&
+                                        (j == replacement || c < 48 || c > 57) { safe = 0; }
+                                    if j < replacement+8 { name = name*256+c; }
+                                    j = j+1;
+                                }
+                                if name == 1399811429 || name == 1315925605 || name == 20331 ||
+                                    name == 4551282 || name == 469786452840 { safe = 0; }
+                                if local && (name == 95 || name == result_kw || name == option_kw ||
+                                    name == result_type_kw || name == 7234297719418876773) { safe = 0; }
+                            }
+                            doc = docs;
+                            while doc {
+                                if required[doc] {
+                                    if missing[doc] { safe = 0; }
+                                    let k = imports[doc-1];
+                                    while k < imports[doc] { required[edges[k]] = 1; k = k+1; }
+                                }
+                                doc = doc-1;
+                            }
+                            let total = 0;
+                            i = 1;
+                            while i <= tokens {
+                                if matches[i] {
+                                    if editable[module[i]] == 0 { safe = 0; }
+                                    total = total+1;
+                                }
+                                i = i+1;
+                            }
+                            if total*(replacement_end-replacement) > 1048576 { safe = 0; }
+                            if safe == 0 { print("store refused 20"); } else {
+                                if rename && manifest && local == 0 { print("store validateWorkspace 18"); }
+                                else { print("store validate 18"); }
+                                let pass = 0;
+                                let order[];
+                                let index = 0;
+                                while pass <= rename {
+                                    i = 1;
+                                    doc = 1;
+                                    while doc <= docs {
+                                        while i <= tokens && module[i] < doc { i = i+1; }
+                                        if required[doc] {
+                                            order[doc] = index; index = index+1;
+                                            let k = imports[doc-1];
+                                            while k < imports[doc] { write(order[edges[k]]); emit(32); k = k+1; }
+                                            emit(9);
+                                            let pos = starts[doc];
+                                            while pos < starts[doc+1] {
+                                                while i <= tokens && first[i] < pos { i = i+1; }
+                                                if pass && i <= tokens && first[i] == pos && matches[i] {
+                                                    let j = replacement;
+                                                    while j < replacement_end {
+                                                        emit(65+decoded[j]/16); emit(65+decoded[j]%16); j = j+1;
+                                                    }
+                                                    pos = last[i];
+                                                } else {
+                                                    emit(65+source[pos]/16); emit(65+source[pos]%16); pos = pos+1;
+                                                }
+                                            }
+                                            emit(10);
+                                        }
+                                        doc = doc+1;
+                                    }
+                                    pass = pass+1;
+                                }
+                            }
+                        } else {
+                        if (rename || prepare) && validated == 0 { declaration = 0; }
                         if symbols == 0 && declaration == 0 { write("null"); } else {
                             if symbols || references { write("["); }
+                            if rename {
+                                emit(123); emit(34);
+                                if versioned { write("documentChanges"); emit(34); write(":["); }
+                                else { write("changes"); emit(34); write(":{"); }
+                            }
                             let sent = 0;
                             i = 1;
                             while i <= tokens {
                                 let output = i == declaration;
+                                if prepare { output = i == selected; }
+                                if rename { output = matches[i]; }
                                 if references { output = matches[i] && (include || i != declaration); }
                                 if symbols { output = headers[i-1]; }
                                 if output {
+                                    if sent && rename && sent != module[i] { write("]}"); }
                                     if sent { write(","); }
-                                    sent = 1;
-                                    write("{"); emit(34);
+                                    if prepare == 0 && (rename == 0 || (versioned && sent != module[i])) {
+                                        write("{"); emit(34);
+                                    }
                                     if hover || symbols {
                                         let start = first[i-1];
                                         let stop = last[headers[i-1]];
@@ -709,10 +1061,37 @@ program {
                                         }
                                         emit(34);
                                         if hover { write("}"); }
-                                    } else {
-                                        write("uri"); emit(34); write(":");
-                                        let j = uri;
-                                        while j < uri_end { emit(json[j]); j = j+1; }
+                                    } else { if prepare == 0 && (rename == 0 || sent != module[i]) {
+                                        if rename && versioned { write("textDocument"); emit(34); write(":{"); emit(34); }
+                                        if rename == 0 || versioned { write("uri"); emit(34); write(":"); }
+                                        if workspace {
+                                            emit(34);
+                                            let j = limits[module[i]-1];
+                                            while j < limits[module[i]] {
+                                                if addresses[j] == 34 || addresses[j] == 92 { emit(92); }
+                                                emit(addresses[j]); j = j+1;
+                                            }
+                                            emit(34);
+                                        } else {
+                                            let j = uri;
+                                            while j < uri_end { emit(json[j]); j = j+1; }
+                                        }
+                                        if rename {
+                                            if versioned {
+                                                write(","); emit(34); write("version"); emit(34); emit(58);
+                                                let v = versions[module[i]];
+                                                if v < 2147483648 { emit(45); write(2147483648-v); } else { write(v-2147483648); }
+                                                write("},"); emit(34); write("edits"); emit(34);
+                                            }
+                                            write(":[");
+                                        }
+                                    } }
+                                    sent = module[i];
+                                    if rename {
+                                        emit(123); emit(34); write("newText"); emit(34); emit(58); emit(34);
+                                        let j = replacement;
+                                        while j < replacement_end { emit(decoded[j]); j = j+1; }
+                                        emit(34);
                                     }
                                     if hover == 0 {
                                         let whole = symbols;
@@ -720,10 +1099,13 @@ program {
                                         while ranges {
                                             let start = first[i];
                                             let stop = last[i];
-                                            write(","); emit(34);
+                                            if prepare == 0 { write(","); emit(34); }
                                             if whole { start = first[i-1]; stop = last[bodies[i-1]]; }
-                                            if symbols && whole == 0 { write("selectionRange"); } else { write("range"); }
-                                            emit(34); write(":{");
+                                            if prepare == 0 {
+                                                if symbols && whole == 0 { write("selectionRange"); } else { write("range"); }
+                                                emit(34); emit(58);
+                                            }
+                                            emit(123);
                                             part = 0;
                                             while part < 2 {
                                                 if part { write(","); start = stop; }
@@ -735,13 +1117,17 @@ program {
                                             write("}"); whole = 0; ranges = ranges-1;
                                         }
                                     }
-                                    write("}");
+                                    if prepare == 0 { write("}"); }
                                 }
                                 i = i+1;
                             }
                             if symbols || references { write("]"); }
+                            if rename {
+                                if versioned { write("]}]}"); } else { write("]}}"); }
+                            }
                         }
                         write("}");
+                        }
                     } else { if query {
                         if formatted == 0 || arg_is(2,"0") == 0 {
                             write("error"); emit(34); write(":{"); emit(34); write("code"); emit(34);
@@ -798,7 +1184,9 @@ program {
                             write(":true,"); emit(34); write("hoverProvider"); emit(34);
                             write(":true,"); emit(34); write("definitionProvider"); emit(34);
                             write(":true,"); emit(34); write("referencesProvider"); emit(34);
-                            write(":true},"); emit(34); write("serverInfo"); emit(34); write(":{");
+                            write(":true,"); emit(34); write("renameProvider"); emit(34);
+                            write(":{"); emit(34); write("prepareProvider"); emit(34);
+                            write(":true}},"); emit(34); write("serverInfo"); emit(34); write(":{");
                             emit(34); write("name"); emit(34); write(":"); emit(34); write("gilt"); emit(34); write("}}}");
                         }
                     } } }
