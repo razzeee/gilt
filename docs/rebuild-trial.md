@@ -10,7 +10,7 @@ under `LICENSE`. It has no package manager dependencies. `trial.json`
 locks the input hashes, tool versions and binary archive digest. The
 Rust reference and its Cargo dependencies play no part in this build.
 
-In a checkout with the trial commit available locally, keep the private
+In a clean checkout of the trial commit, keep the private
 binary and its `.json` file together. Set `trial` to the absolute path
 of the binary archive and `work` to a private directory outside the
 checkout. Create the source archive and test the checkout:
@@ -34,8 +34,10 @@ python3 scripts/rebuild_trial.py "$trial"
 The offline check needs the same binary archive and its `.json` file.
 It builds the C seed, then two successive C and two successive direct
 stages. It compares files and permissions within each route and checks
-the C output against the trial. It moves the last stages before testing
-seven transfer examples and proving the transfer contracts against
-`examples/transfer.contracts.json`. A faulty debit must fail the permitted
-transfer example and produce a counterexample against the same contracts.
+the C output against the trial. Each stage must reproduce the scanner
+tables. The check moves all four stages and removes the seed build.
+Each relocated compiler runs seven transfer examples and completes 15
+solver checks against `examples/transfer.contracts.json`. A faulty debit
+must fail the permitted transfer example and produce a counterexample
+against the same contracts.
 These checks cover one host.

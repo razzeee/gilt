@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from compiler_version import reference_version
+from compiler_version import read_version, reference_version
 import check_reference_version
 import linux_manifest
 import stage_source
@@ -31,6 +31,40 @@ class CompilerVersion(unittest.TestCase):
     def test_checkout(self):
         result = subprocess.run([sys.executable, CHECK], cwd=ROOT, capture_output=True, check=True)
         self.assertEqual(result.stdout, (ROOT / "VERSION").read_bytes())
+
+    def test_standalone_version_without_reference_files_or_tools(self):
+        (self.root / "VERSION").write_text("2027.1.0-alpha.2\n")
+        result = subprocess.run([sys.executable, CHECK], cwd=self.root, env={"PATH": str(self.root)},
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "2027.1.0-alpha.2\n")
+
+    def test_reference_command_requires_both_metadata_files(self):
+        (self.root / "VERSION").write_text("2027.1.0\n")
+        result = subprocess.run([sys.executable, CHECK, "--reference"], cwd=self.root,
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("Cargo.toml", result.stderr)
+        self.assertEqual(result.stdout, "")
+
+    def test_standalone_command_and_trial_reader_reject_conflicts_without_cargo(self):
+        cargo = self.root / "cargo"
+        cargo.write_text("#!/bin/sh\n: > called\nexit 99\n")
+        cargo.chmod(0o755)
+        for name in ("Cargo.toml", "Cargo.lock"):
+            with self.subTest(name=name):
+                self.prepare("2027.1.0")
+                path = self.root / name
+                path.write_text(path.read_text().replace("2027.1.0", "2027.1.1"))
+                expected = f"{name}: expected gilt version 2027.1.0 from VERSION"
+                with self.assertRaisesRegex(ValueError, expected):
+                    read_version(self.root)
+                result = subprocess.run([sys.executable, CHECK], cwd=self.root, env={"PATH": str(self.root)},
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(result.stdout, "")
+                self.assertEqual(result.stderr.strip(), expected)
+                self.assertFalse((self.root / "called").exists())
 
     def test_rebuild_rejects_changed_identifiers(self):
         help_report = {"defaults": {"edition": 1}, "legacy_file_schema": 1}

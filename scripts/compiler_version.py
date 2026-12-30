@@ -1,10 +1,14 @@
+import argparse
 from pathlib import Path
 import re
 import tomllib
 
 
-def read_version(root):
-    return validate_version((root / "VERSION").read_bytes().decode("utf-8").removesuffix("\n"))
+def read_version(root, *, require_reference=False):
+    version = validate_version((root / "VERSION").read_bytes().decode("utf-8").removesuffix("\n"))
+    if require_reference or (root / "Cargo.toml").exists() or (root / "Cargo.lock").exists():
+        check_reference_metadata(root, version)
+    return version
 
 
 def validate_version(version):
@@ -16,7 +20,10 @@ def validate_version(version):
 
 
 def reference_version(root):
-    version = read_version(root)
+    return read_version(root, require_reference=True)
+
+
+def check_reference_metadata(root, version):
     package = tomllib.loads((root / "Cargo.toml").read_text())["package"]
     if package.get("name") != "gilt" or package.get("version") != version:
         raise ValueError(f"Cargo.toml: expected gilt version {version} from VERSION")
@@ -25,11 +32,13 @@ def reference_version(root):
                 if p.get("name") == "gilt" and "source" not in p]
     if versions != [version]:
         raise ValueError(f"Cargo.lock: expected gilt version {version} from VERSION")
-    return version
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Check and print the gilt compiler version")
+    parser.add_argument("--reference", action="store_true", help="require Cargo.toml and Cargo.lock")
+    args = parser.parse_args()
     try:
-        print(reference_version(Path.cwd()))
+        print(read_version(Path.cwd(), require_reference=args.reference))
     except (OSError, ValueError, KeyError) as error:
         raise SystemExit(str(error))
