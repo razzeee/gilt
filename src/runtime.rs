@@ -12,6 +12,7 @@ mod lists;
 pub mod packages;
 mod proof;
 mod review;
+mod store;
 mod tasks;
 mod tcp;
 pub use emitter::{DIRECT_ABI, darwin_x86_64, direct, direct_runtime};
@@ -889,8 +890,10 @@ fn emit_program(mut p: Parser<'_>, mut body: Block, mut definitions: String) -> 
     let regex = if p.regex { "#define GILT_REGEX\n" } else { "" };
     let mut runtime = include_str!("runtime.c").to_owned();
     let http = body.services.transfers.contains_key("http");
+    let store = body.services.transfers.contains_key("store");
     let tcp = body.services.transfers.contains_key("tcp");
     if http
+        || store
         || tcp
         || !definitions.is_empty()
         || p.uses_json
@@ -899,6 +902,9 @@ fn emit_program(mut p: Parser<'_>, mut body: Block, mut definitions: String) -> 
         || body.services.list_io.is_some()
         || !p.string_keys.is_empty()
     {
+        if store {
+            definitions.push_str(include_str!("runtime/store.c"));
+        }
         if tcp {
             definitions.push_str(include_str!("runtime/tcp.c"));
         }
@@ -1083,13 +1089,14 @@ impl Parser<'_> {
         self.enter()?;
         self.expect("{")?;
         while self.depth == 1 && self.peek() == "import" && self.tokens[self.i + 1].text == "std" {
-            let expected = "expected `import std.v1.output;`, `import std.v1.clock;`, `import std.v1.stream;`, `import std.v1.file;`, `import std.v1.http;` or `import std.v1.tcp;`";
+            let expected = "expected `import std.v1.output;`, `import std.v1.clock;`, `import std.v1.stream;`, `import std.v1.file;`, `import std.v1.http;`, `import std.v1.store;` or `import std.v1.tcp;`";
             for token in ["import", "std", ".", "v1", "."] {
                 if !self.eat(token) {
                     return Err(self.error(expected));
                 }
             }
             let service = match self.peek() {
+                "store" => "std.v1.store",
                 "output" => "std.v1.output",
                 "clock" => "std.v1.clock",
                 "stream" => "std.v1.stream",
@@ -2723,13 +2730,14 @@ if(refusal_{at}==STORAGE_OK) {{
         Ok(())
     }
     fn transfer_call(&self) -> bool {
-        matches!(self.peek(), "stream" | "file" | "http" | "tcp")
+        matches!(self.peek(), "store" | "stream" | "file" | "http" | "tcp")
             && !self.vars.contains_key(self.peek())
             && self.tokens[self.i + 1].text == "."
     }
     fn transfer_binding(&mut self, name: String) -> Parsed<(String, Step)> {
         let file = self.peek() == "file";
         let (module, import) = match self.peek() {
+            "store" => ("store", "std.v1.store"),
             "file" => ("file", "std.v1.file"),
             "http" => ("http", "std.v1.http"),
             "tcp" => ("tcp", "std.v1.tcp"),
@@ -2747,6 +2755,9 @@ if(refusal_{at}==STORAGE_OK) {{
         }
         let at = self.tokens[self.i].start;
         self.i += 2;
+        if module == "store" {
+            return self.store_binding(name, at);
+        }
         let op = self.peek().to_owned();
         if module == "tcp" {
             return self.tcp_binding(name, at, &op);
@@ -2779,10 +2790,19 @@ if(refusal_{at}==STORAGE_OK) {{
             .entry(service)
             .or_insert((at, module));
         self.expect("(")?;
+        let store_write =
+            module == "stream" && matches!(op.as_str(), "write" | "write_error") && self.is_store();
         let call = if op.starts_with("close") {
             format!("stream_close({service})")
         } else if matches!(op.as_str(), "flush" | "flush_error") {
             format!("stream_flush({service})")
+        } else if store_write {
+            let owner = self.store_owner()?;
+            self.expect(",")?;
+            let start = self.expr(1)?;
+            self.expect(",")?;
+            let size = self.expr(1)?;
+            format!("store_write({service},&v_{owner},{start},{size})")
         } else if utf8 {
             let data = self.peek().to_owned();
             let capacity = self.vars.get(&data).copied().unwrap_or(0);
@@ -2856,8 +2876,16 @@ if(refusal_{at}==STORAGE_OK) {{
         self.expect(")")?;
         self.expect(";")?;
         self.vars.insert(name.clone(), 0);
-        self.transfers
-            .insert(name.clone(), if utf8 { "utf8" } else { module });
+        self.transfers.insert(
+            name.clone(),
+            if utf8 {
+                "utf8"
+            } else if store_write {
+                "store write"
+            } else {
+                module
+            },
+        );
         let label = match service {
             "file_read" => "file input is",
             "file_create" | "file_replace" => "file output is",
@@ -2895,6 +2923,13 @@ if(refusal_{at}==STORAGE_OK) {{
             self.expect(".")?;
             let field = self.peek().to_owned();
             let valid = match field.as_str() {
+                _ if module == "store owner" => {
+                    matches!(field.as_str(), "ok" | "host_error" | "size_limit")
+                }
+                _ if module == "store" => matches!(
+                    field.as_str(),
+                    "ok" | "count" | "invalid_state" | "size_limit"
+                ),
                 _ if matches!(module, "tcp" | "tcp connection") => tcp::field(&field),
                 _ if module == "http" => matches!(
                     field.as_str(),
@@ -2916,7 +2951,8 @@ if(refusal_{at}==STORAGE_OK) {{
                 "open" | "missing" | "exists" | "commit" | "uncertain" | "published" => {
                     module == "file"
                 }
-                "stdout" | "stderr" => module == "stream",
+                "invalid_state" => module == "store write",
+                "stdout" | "stderr" => matches!(module, "stream" | "store write"),
                 _ => false,
             };
             if !valid {

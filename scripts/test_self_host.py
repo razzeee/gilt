@@ -3753,6 +3753,16 @@ fn button_play(state: u8) -> u8 { if (state == 3) { 9 } else { 7 } }
                 self.assertIn(reason, result.stderr)
                 self.assertFalse(self.out.exists())
 
+    def test_runtime_rejects_native_services(self):
+        for service in ("store", "tcp"):
+            self.source.write_text(f"program {{ import std.v1.{service}; }}")
+            for backend in ("direct", "c"):
+                with self.subTest(service=service, backend=backend):
+                    result = run(self.tool, "runtime", self.source, "--backend", backend, "--out", self.out)
+                    self.assertEqual(result.returncode, 2, result)
+                    self.assertIn(f"at bytes 17..{24+len(service)}: std.v1.{service}", result.stderr)
+                    self.assertFalse(self.out.exists())
+
     def test_runtime_option_values(self):
         self.source.write_text("program { assert(1); }")
         for source in ("", "--verify"):

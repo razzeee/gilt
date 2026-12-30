@@ -126,6 +126,44 @@ fn runtime_block_exchanges_bytes_and_status_without_capturing_locals() {
 }
 
 #[test]
+fn package_borrows_a_store_owner_and_reports_progress() {
+    let temp = tree();
+    let root = temp.path();
+    fs::write(
+        root.join("middle/src/math.gilt"),
+        "import std.v1.store;
+        runtime answer(owner, data, ok, written) {
+            let result = store.append(owner, data, 0, 2);
+            ok = result.ok;
+            written = result.count;
+        }",
+    )
+    .unwrap();
+    fs::write(
+        root.join("app/src/math.gilt"),
+        "program {
+        import middle.math.answer;
+        import std.v1.store;
+        import std.v1.stream;
+        let frame = store.create(4);
+        bytes input[2]; input[0]=255; input[1]=0;
+        let success=0; let n=0;
+        answer(frame,input,success,n); assert(success && n==2);
+        answer(frame,input,success,n); assert(success && n==4);
+        let sealed=store.seal(frame); assert(sealed.ok);
+        let sent=stream.write(frame,0,n); assert(sent.ok);
+        let released=store.release(frame); assert(released.ok);
+    }",
+    )
+    .unwrap();
+    let build = report(root, &["--out", "app"]);
+    assert_eq!(build["imports"], json!(["std.v1.store", "std.v1.stream"]));
+    let run = Command::new(root.join("app/app/program")).output().unwrap();
+    assert!(run.status.success(), "{run:?}");
+    assert_eq!(run.stdout, [255, 0, 255, 0]);
+}
+
+#[test]
 fn diagnose_local_declarations_before_publication() {
     for (deps, source, problem) in [
         (json!([]), "import base.math.inc;", "undeclared dependency"),

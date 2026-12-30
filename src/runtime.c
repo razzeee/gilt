@@ -22,6 +22,9 @@ typedef uint64_t U;
 #if defined(GILT_STREAM_STDIN) || defined(GILT_STREAM_OUTPUT) || defined(GILT_STREAM_FILE_READ) || defined(GILT_FILE_OUTPUT)
 typedef struct {
     U t_count,t_offset;
+#ifdef GILT_STREAM_STORE
+    U t_invalid_state;
+#endif
 #ifdef GILT_STREAM_UTF8
     U t_scalars,t_invalid_data,t_truncated;
 #endif
@@ -177,7 +180,7 @@ malformed:
 #endif
 static char **args;
 static U nargs;
-#if defined(GILT_STREAM_FILE_READ) || defined(GILT_FILE_OUTPUT) || defined(GILT_STREAM_HTTP) || defined(GILT_STREAM_TCP)
+#if defined(GILT_STREAM_FILE_READ) || defined(GILT_FILE_OUTPUT) || defined(GILT_STREAM_HTTP) || defined(GILT_STREAM_STORE) || defined(GILT_STREAM_TCP)
 #ifndef GILT_IO_HANDLES
 #define GILT_IO_HANDLES 2
 #endif
@@ -195,19 +198,26 @@ typedef struct {
 } IoCost;
 static IoCost io_available={GILT_IO_HANDLES,GILT_IO_ALLOCATIONS,GILT_IO_PENDING_BYTES};
 static U io_transfers=GILT_IO_TRANSFERS;
-static int reserve_io(IoCost cost) {
-    if(!io_transfers || cost.handles>io_available.handles ||
+static int reserve_resources(IoCost cost) {
+    if(cost.handles>io_available.handles ||
        cost.allocations>io_available.allocations || cost.bytes>io_available.bytes) return 0;
-    io_transfers--;
     io_available.handles-=cost.handles;
     io_available.allocations-=cost.allocations;
     io_available.bytes-=cost.bytes;
     return 1;
 }
-static void release_io(IoCost cost) {
+static void release_resources(IoCost cost) {
     io_available.bytes+=cost.bytes;
     io_available.allocations+=cost.allocations;
     io_available.handles+=cost.handles;
+}
+static int reserve_io(IoCost cost) {
+    if(!io_transfers || !reserve_resources(cost)) return 0;
+    io_transfers--;
+    return 1;
+}
+static void release_io(IoCost cost) {
+    release_resources(cost);
     io_transfers++;
 }
 #endif
@@ -1703,7 +1713,9 @@ int main(int argc,char **argv) {
 #ifdef GILT_TASK_TRACE
     const char *path=getenv("GILT_TASK_RECORD"), *script=getenv("GILT_TASK_REPLAY");
     if(path || script) {
-#ifdef GILT_STREAM_TCP
+#if defined(GILT_STREAM_STORE)
+        trace_error("task tracing does not support std.v1.store");
+#elif defined(GILT_STREAM_TCP)
         trace_error("task tracing does not support std.v1.tcp");
 #elif defined(GILT_STREAM_HTTP) && (defined(GILT_SERIAL_HTTP) || !defined(GILT_TASKS))
         trace_error("task tracing does not support std.v1.http");
