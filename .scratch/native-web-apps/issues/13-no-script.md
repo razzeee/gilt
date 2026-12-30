@@ -6,7 +6,7 @@
 
 **Blocked by:** 07: Search a local catalog
 
-**Status:** in-progress
+**Status:** done
 
-- [ ] Inspect initial HTML and submit a second query with scripts disabled. Check semantic labels, results, links, styles and encoded query values.
-- [ ] Check escaping in text and attributes. Confirm useful error pages and appropriate HTTP status for invalid input and missing routes.
+- [x] Inspect initial HTML and submit a second query with scripts disabled. Check semantic labels, results, links, styles and encoded query values.
+- [x] Check escaping in text and attributes. Confirm useful error pages and appropriate HTTP status for invalid input and missing routes.
