@@ -62,7 +62,10 @@ class SelfHost(PackageRelease, unittest.TestCase):
 
     def test_runtime_rejects_tcp_before_publication(self):
         self.source.write_text("program { import std.v1.tcp; import std.v1.clock; "
-                               "let end=clock.deadline_ns(10); let peer=tcp.connect(1,80,end); }")
+                               "import std.v1.store; let frame=store.create(1); "
+                               "let sealed=store.seal(frame); let end=clock.deadline_ns(10); "
+                               "let peer=tcp.connect(1,80,end); "
+                               "let sent=tcp.write(peer,frame,0,sealed.count,end); }")
         for backend in ("c", "direct"):
             result = run(self.tool, "runtime", self.source, "--backend", backend, "--out", self.out)
             self.assertEqual(result.returncode, 2, result)

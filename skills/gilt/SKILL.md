@@ -1249,6 +1249,12 @@ and `let done = tcp.close(peer);`. Check both outcomes. Even on failure,
 specified offset. TCP never reconnects. Calls require serial execution
 outside readers, proof, task scopes and tracing.
 
+To replay a sealed `std.v1.store` owner, bind
+`let sent = tcp.write(peer,frame,0,sealed.count,until);`. Each call borrows
+the requested range without charging the store's bytes twice. Unsealed
+or released owners and out-of-bounds ranges return `invalid_data` before
+any write. Short writes share the original deadline.
+
 For a bounded GET, import `std.v1.http` and `std.v1.clock`. With
 `bytes data[64];` and a deadline `end`, bind
 `let r = http.get(1,data,64,4096,250,end);`. Pass a trusted `https://` URL
