@@ -5,6 +5,7 @@ bootstrap/application-web.mjs
 bootstrap/application.mjs
 bootstrap/baseline.gilt
 bootstrap/byte_classes.in
+bootstrap/capabilities.json
 bootstrap/compiler.gilt
 bootstrap/compiler.in
 bootstrap/docs.mjs
@@ -116,6 +117,9 @@ src/project/versioned/prove.rs
 src/project/versioned/review.rs
 src/runtime.c
 src/runtime.rs
+src/runtime/binding.c
+src/runtime/binding.h
+src/runtime/binding.rs
 src/runtime/bounded.rs
 src/runtime/emitter.rs
 src/runtime/emitter/branches.rs
