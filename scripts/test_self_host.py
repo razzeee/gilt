@@ -1995,7 +1995,7 @@ process.on('beforeExit', () => {
         site = self.work / ".gilt/docs"
         self.assertIn('href="shop-1.2.3-guide-1.html">Save &amp; spend</a>', (site / "index.html").read_text())
         page = (site / "shop-1.2.3-guide-1.html").read_text()
-        self.assertIn('href="index.html#prices.discount">the offer</a>', page)
+        self.assertIn('href="shop-1.2.3.html#prices.discount">the offer</a>', page)
         self.assertIn("&lt;/script&gt;&lt;img src=x&gt;", page)
         self.assertNotIn("<img", page)
         guide.unlink()
@@ -2021,7 +2021,7 @@ process.on('beforeExit', () => {
         index = (site / "index.html").read_text()
         market = (site / "market-2.0.0.html").read_text()
         self.assertIn('href="market-2.0.0.html">market 2.0.0</a>', index)
-        self.assertIn('href="index.html">shop 1.2.3</a>', market)
+        self.assertIn('href="shop-1.2.3.html">shop 1.2.3</a>', index)
         for page in [index, market, (site / "market-2.0.0-guide-1.html").read_text()]:
             self.assertIn('type="search"', page)
             self.assertIn('src="search.js"', page)
@@ -2031,7 +2031,7 @@ process.on('beforeExit', () => {
             "const search = require('vm').runInNewContext(code + '\\nsearchDocs');"
             "console.log(JSON.stringify(process.argv.slice(1).map(search)))",
             *queries, cwd=site, check=True).stdout)
-        shop_hit = {"label": "shop 1.2.3: prices.discount", "href": "index.html#prices.discount"}
+        shop_hit = {"label": "shop 1.2.3: prices.discount", "href": "shop-1.2.3.html#prices.discount"}
         market_hit = {"label": "market 2.0.0: prices.discount", "href": "market-2.0.0.html#prices.discount"}
         self.assertEqual(results[0], [shop_hit, market_hit])
         self.assertEqual(results[1], [market_hit])

@@ -16,6 +16,8 @@ Run `gilt docs` to write `.gilt/docs/index.html` or `gilt docs --open` to
 open it with xdg-open. Use `gilt docs --json` for the public API and prose.
 Add guides in `guides/*.md`. Repeat `--include PROJECT` for a shared HTML
 preview. Copy the whole `.gilt/docs` directory to search offline.
+Use `gilt docs --store DIR` to preview a new version with release history.
+Read `exports[id].introduced` and `exports[id].history` with `--json`.
 Check each export's proof status. Missing Z3 leaves proofs incomplete.
 Use `package.examples` to map exports to exact same-file test IDs.
 Write `test boundary { discount(50) == 50 }` with literal arguments and

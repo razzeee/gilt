@@ -292,6 +292,10 @@ contracts and require Z3.
 Put guides in `guides/*.md`. Link to an export with
 `[discount](#prices.discount)`. Use `gilt docs --include ../market` to
 search both packages offline. Repeat `--include` for more packages.
+Use `gilt docs --store DIR` to preview a new version against the primary
+package's trusted releases. With `--json`, read `exports[id].introduced`
+and `exports[id].history`. Without a store, the preview omits both fields.
+Share the versioned HTML link. Source links download the full module.
 Copy the whole `.gilt/docs` directory. `--json` covers one package and
 returns the original guide text under `guides`, keyed by project path.
 

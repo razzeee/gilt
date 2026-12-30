@@ -3,7 +3,7 @@ import {createHash} from "node:crypto";
 import {lstatSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync} from "node:fs";
 import {dirname, join, resolve} from "node:path";
 import {fileURLToPath} from "node:url";
-import {guidePaths, readInputs} from "./release.mjs";
+import {checkReleaseVersion, compareReleases, guidePaths, readHistory, readInputs} from "./release.mjs";
 import {tmpdir} from "node:os";
 import {resolvePackage, withPure} from "./package.mjs";
 
@@ -123,20 +123,26 @@ function selectedExamples(exports, sources, selection = {}) {
     return diagnostics;
 }
 
-export function documentation({api, inputs, proof, manifest}) {
+const sources = Symbol("source files");
+
+export function documentation({api, inputs, proof, manifest = JSON.parse(inputs["gilt.json"])}) {
     const {name, version, types} = api;
     const modules = Object.create(null);
     const exports = {};
     for (const {dependencies, ...symbol} of Object.values(api.exports)) {
         const {id, module, file, start} = symbol;
         const source = inputs[file];
-        modules[module] ??= {file, overview: overview(source), proof_status: proof[file].status};
+        const verified = proof.results?.some(row => row.phase === "function" &&
+            row.id === `${file}::${symbol.name}` && row.status === "verified");
+        modules[module] ??= {file, overview: overview(source), proof_status: proof[file]?.status ?? proof.status};
         exports[id] = {...symbol, description: description(Buffer.from(source), start),
-            proof: proofFor(proof[file], symbol.name), examples: []};
+            source: `${name}-${version}-source-${module.replaceAll("/", ".")}.gilt`,
+            proof: verified ? {status: "verified", mode: "inline", domain: "Declared parameter types and requires clauses"}
+                : proofFor(proof[file] ?? {}, symbol.name), examples: []};
     }
     const guides = Object.fromEntries(Object.entries(inputs).filter(([file]) => /^guides\/[^/]*\.md$/.test(file)));
     const diagnostics = selectedExamples(exports, inputs, manifest?.package?.examples);
-    return {schema_version: 1, name, version, types, modules, exports, guides, diagnostics};
+    return {schema_version: 1, name, version, types, modules, exports, guides, diagnostics, [sources]: inputs};
 }
 
 function escape(text) {
@@ -151,23 +157,46 @@ function layout([type, data]) {
     return type;
 }
 
-function renderSymbol(symbol) {
-    const {id, file, start, end, description, parameters, returns, proof} = symbol;
+function promise(symbol) {
+    if (!symbol) return "Not exported";
+    const {id, parameters, returns} = symbol;
     const signature = `${id}(${parameters.map(pair => pair.join(": ")).join(", ")}) -> ${returns}`;
     const clauses = ["requires", "ensures"].flatMap(key => symbol[key].map(expr => `  ${key} ${expr}`));
+    return [signature, ...clauses].join("\n");
+}
+
+function renderHistory({introduced, history}) {
+    if (!introduced) return "";
+    return `<p>Introduced in ${introduced}</p>` + history.map(change => {
+        const {baseline, version, reason, bump, witness} = change;
+        const lines = [`${baseline}: ${promise(change.old)}`, `${version}: ${promise(change.new)}`];
+        if (witness) {
+            lines.push(`Input: ${JSON.stringify(witness.inputs)}`);
+            if (witness.kind === "allowed_result")
+                lines.push(`Allowed result in ${witness.allowed_by === "old" ? baseline : version}: ${witness.result}`);
+        }
+        return `<details><summary>${version}: ${escape(reason)} (${bump ?? "incomplete"})</summary>
+<pre><code>${escape(lines.join("\n"))}</code></pre></details>`;
+    }).join("");
+}
+
+function renderSymbol(symbol) {
+    const {id, file, start, end, description, proof} = symbol;
     const error = proof.diagnostic;
     return `<article id="${escape(id)}">
 <h3>${escape(symbol.name)}</h3>
+<p class="versions">Versions: <a aria-current="page" href="${symbol.page}#${escape(id)}">${symbol.version}</a></p>
 <p class="prose">${escape(description)}</p>
-<pre><code>${escape([signature, ...clauses].join("\n"))}</code></pre>
+<pre><code>${escape(promise(symbol))}</code></pre>
 <p><strong>Proof ${proof.status}</strong> (${proof.mode})<br>Scope: ${escape(proof.domain)}.</p>
 ${error ? `<p>${escape(error.message)}${error.expression ? `: <code>${escape(error.expression)}</code>` : ""}</p>` : ""}
 ${error?.counterexample ? `<p>Counterexample: <code>${escape(JSON.stringify(error.counterexample))}</code></p>` : ""}
-<small>Source: ${escape(file)}, bytes ${start} to ${end} (exclusive)</small>
+<small>Source: <a download href="${escape(symbol.source)}">${escape(file)}</a>, bytes ${start} to ${end} (exclusive)</small>
 ${symbol.examples.map(e => `<p><strong>Example ${e.status}</strong><br>
 <small>${escape(e.id)}, bytes ${e.start} to ${e.end} (exclusive)</small></p>
 <pre><code>${escape(e.call)}
 Expected: ${escape(e.expected)}</code></pre>`).join("\n")}
+${renderHistory(symbol)}
 </article>`;
 }
 
@@ -197,6 +226,9 @@ a { color:var(--link); text-underline-offset:.2em }
 section,article { margin-block-end:2.5rem }
 article { margin-block-start:2rem }
 .prose { white-space:pre-line }
+.versions { display:flex; flex-wrap:wrap; gap:.75rem; align-items:baseline }
+.versions [aria-current] { background:var(--code); font-weight:600; padding-inline:.35rem }
+summary { cursor:pointer; color:var(--link); margin-block:.5rem }
 pre,code { font:1rem/1.5 "JetBrains Mono",ui-monospace,monospace; font-variant-ligatures:none }
 pre { overflow:auto; background:var(--code); padding:1rem; border-inline-start:.25rem solid var(--link) }
 nav { margin-block-end:2rem }
@@ -222,12 +254,13 @@ function renderGuide({title, body}, api) {
     return `<h2>${escape(title)}</h2>${blocks.join("\n")}`;
 }
 
-function renderApi({modules, exports, types}) {
+function renderApi({modules, exports, types, name, version}) {
     const symbols = Object.values(exports);
     return `${Object.entries(modules).map(([module, {overview, proof_status}]) => `<section id="module-${escape(module)}">
 <h2>${escape(module)}</h2><p class="prose">${escape(overview)}</p>
 ${proof_status === "passed" ? "" : `<p>Module verification ${escape(proof_status)}.</p>`}
-${symbols.filter(s => s.module === module).map(renderSymbol).join("\n")}</section>`).join("\n")}
+${symbols.filter(s => s.module === module).map(s =>
+        renderSymbol({...s, page: `${name}-${version}.html`, version})).join("\n")}</section>`).join("\n")}
 <section id="types"><h2>Types</h2>
 <pre><code>${escape(Object.entries(types).map(layout).join("\n"))}</code></pre></section>`;
 }
@@ -245,7 +278,15 @@ function searchScript(packages) {
         add("Types", `${page}#types`, Object.entries(docs.types).map(layout).join("\n"));
         for (const guide of guides) add(guide.title, guide.page, guide.body);
     }
-    return `const entries = ${JSON.stringify(entries).replaceAll("<", "\\u003c")};
+    const catalog = packages.map(({docs, page}) => ({
+        name: docs.name, version: docs.version, page, symbols: Object.keys(docs.exports)
+    }));
+    return `const catalog = ${JSON.stringify(catalog).replaceAll("<", "\\u003c")};
+function versionsFor(name, id) {
+    return catalog.filter(pkg => pkg.name === name).map(({version, page, symbols}) =>
+        ({version, href: symbols.includes(id) ? page + "#" + id : null}));
+}
+const entries = ${JSON.stringify(entries).replaceAll("<", "\\u003c")};
 function searchDocs(query) {
     const term = query.trim().toLowerCase();
     if (!term) return [];
@@ -253,6 +294,29 @@ function searchDocs(query) {
         .map(({label, href}) => ({label, href}));
 }
 if (typeof document !== "undefined") {
+    const navigation = document.querySelector("nav");
+    if (catalog.length > 1 && !navigation.querySelector(".packages")) {
+        const heading = document.createElement("strong");
+        heading.textContent = "Packages";
+        navigation.append(heading);
+        for (const {name, version, page} of catalog) {
+            const link = document.createElement("a");
+            link.textContent = name + " " + version;
+            link.href = page;
+            navigation.append(link);
+        }
+    }
+    for (const article of document.querySelectorAll("article")) {
+        const versions = article.querySelector(".versions");
+        versions.replaceChildren("Versions: ");
+        for (const {version, href} of versionsFor(document.body.dataset.package, article.id)) {
+            const item = document.createElement(href ? "a" : "span");
+            item.textContent = href ? version : version + " (not exported)";
+            if (href) item.href = href;
+            if (version === document.body.dataset.version) item.setAttribute("aria-current", "page");
+            versions.append(item);
+        }
+    }
     const input = document.querySelector("input[type=search]");
     const results = document.querySelector("search ul");
     const count = document.querySelector("search output");
@@ -286,7 +350,7 @@ function renderPage({docs, page, guides}, packages, guide) {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${guide ? `${escape(guide.title)} | ` : ""}${title} | gilt API</title><style>${style}</style>
 <script defer src="search.js"></script></head>
-<body><h1>${title}</h1>
+<body data-package="${escape(name)}" data-version="${escape(version)}"><h1>${title}</h1>
 <search><label for="query">Search package documentation</label>
 <input type="search" id="query" placeholder="Symbol or phrase">
 <output for="query"></output><ul></ul></search>
@@ -295,22 +359,27 @@ ${symbols.map(({id}) => `<a href="${api}#${escape(id)}">${escape(id)}</a>`).join
 <a href="${api}#types">Types</a>
 ${guides.length ? "<strong>Guides</strong>" : ""}
 ${guides.map(({page, title}) => `<a href="${page}">${escape(title)}</a>`).join("\n")}
-${packages.length > 1 ? "<strong>Packages</strong>" + packages.map(({page, label}) =>
+${packages.length > 1 ? '<strong class="packages">Packages</strong>' + packages.map(({page, label}) =>
         `<a href="${page}">${escape(label)}</a>`).join("\n") : ""}</nav>
 <main>${guide ? renderGuide(guide, api) : renderApi(docs)}
 </main></div></body></html>\n`;
 }
 
-export function renderSite(records) {
-    const packages = records.map((docs, i) => ({
+export function renderSite(records, current = records.at(-1)) {
+    const packages = records.map(docs => ({
         docs, label: `${docs.name} ${docs.version}`, guides: guidePages(docs),
-        page: i ? `${docs.name}-${docs.version}.html` : "index.html"
+        page: `${docs.name}-${docs.version}.html`
     }));
-    const files = new Map([["search.js", searchScript(packages)]]);
+    const files = new Map();
     for (const pkg of packages) {
-        for (const guide of pkg.guides) files.set(guide.page, renderPage(pkg, packages, guide));
-        files.set(pkg.page, renderPage(pkg, packages));
+        const {docs} = pkg;
+        for (const symbol of Object.values(docs.exports)) files.set(symbol.source, docs[sources][symbol.file]);
+        files.set(`${docs.name}-${docs.version}.json`, JSON.stringify(docs) + "\n");
+        for (const guide of pkg.guides) files.set(guide.page, renderPage(pkg, [], guide));
+        files.set(pkg.page, renderPage(pkg, []));
     }
+    files.set("index.html", renderPage(packages.find(pkg => pkg.docs === current), packages));
+    files.set("search.js", searchScript(packages));
     return files;
 }
 
@@ -334,10 +403,34 @@ function preview(root, files, open) {
         throw Error(`xdg-open could not open ${page}`);
 }
 
-function projectDocs({root, api, inputs, manifest}) {
+export function releaseDocs(releases) {
+    const symbols = new Map();
+    let previous;
+    return releases.map(release => {
+        const docs = documentation(release);
+        const {version, exports} = release.api;
+        checkReleaseVersion(previous?.api.version, version);
+        for (const id of Object.keys(exports)) {
+            if (!symbols.has(id)) symbols.set(id, {introduced: version, history: []});
+        }
+        if (previous) {
+            const {baseline, changes} = compareReleases(previous, release);
+            for (const change of changes) symbols.get(change.id).history.push({baseline, version, ...change});
+        }
+        for (const symbol of Object.values(docs.exports)) {
+            const {introduced, history} = symbols.get(symbol.id);
+            Object.assign(symbol, {introduced, history: [...history]});
+        }
+        previous = release;
+        return docs;
+    });
+}
+
+function projectDocs({root, api, inputs, manifest}, store) {
     const proof = Object.fromEntries(Object.entries(inputs).map(([file, source]) =>
         [file, prove(root, file, source)]));
-    return documentation({api, inputs: {...inputs, ...readInputs(root, guidePaths(root))}, proof, manifest});
+    const record = {api, inputs: {...inputs, ...readInputs(root, ["gilt.json", ...guidePaths(root)])}, proof, manifest};
+    return store ? releaseDocs([...readHistory(store, api.name), record]) : [documentation(record)];
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === runner) {
@@ -345,9 +438,13 @@ if (process.argv[1] && resolve(process.argv[1]) === runner) {
     const json = args.includes("--json");
     try {
         const include = [];
+        let store;
         const positional = [];
         for (let i = 0; i < args.length; i++) {
-            if (args[i] !== "--include") positional.push(args[i]);
+            if (args[i] === "--store") {
+                if (store || !args[i+1] || args[i+1].startsWith("-")) throw Error("expected one --store DIR");
+                store = args[++i];
+            } else if (args[i] !== "--include") positional.push(args[i]);
             else {
                 const path = args[++i];
                 if (!path || path.startsWith("-")) throw Error("--include requires a project directory");
@@ -358,21 +455,22 @@ if (process.argv[1] && resolve(process.argv[1]) === runner) {
         if (json) positional.splice(positional.indexOf("--json"), 1);
         if (open) positional.splice(positional.indexOf("--open"), 1);
         if ((json && (open || include.length)) || positional.length > 1 || positional[0]?.startsWith("-"))
-            throw Error("usage: gilt docs [PROJECT] [--include PROJECT ...] [--open] or gilt docs [PROJECT] --json");
+            throw Error("usage: gilt docs [PROJECT] [--store DIR] [--include PROJECT ...] [--open] or gilt docs [PROJECT] [--store DIR] --json");
         const project = resolvePackage(positional[0]);
-        const docs = projectDocs(project);
+        const releases = projectDocs(project, store);
+        const docs = releases.at(-1);
         if (json) {
             console.log(JSON.stringify(docs));
             if (docs.diagnostics.length) process.exitCode = 1;
         } else {
-            const records = [docs, ...include.map(path => projectDocs(resolvePackage(path)))];
+            const records = [...releases, ...include.flatMap(path => projectDocs(resolvePackage(path)))];
             const seen = new Set();
             for (const {name, version} of records) {
                 const key = `${name} ${version}`;
                 if (seen.has(key)) throw Error(`duplicate package: ${key}`);
                 seen.add(key);
             }
-            preview(project.root, renderSite(records), open);
+            preview(project.root, renderSite(records, docs), open);
             for (const {name, version, diagnostics} of records) {
                 if (diagnostics.length) process.exitCode = 1;
                 for (const issue of diagnostics) {
