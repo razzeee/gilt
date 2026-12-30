@@ -20,19 +20,19 @@ static struct xdg_wm_base *shell;
 static struct xdg_surface *window;
 static struct xdg_toplevel *toplevel;
 static int32_t width = 480, height = 300, pointer_x, pointer_y;
-static int configured, resized, closing;
+static int closing;
 
 struct event {
-    uint32_t kind, x, y;
+    uint32_t kind, x, y, serial;
     struct event *next;
 };
 static struct event *first, *last;
 static uint32_t x, y;
 
-static void enqueue(uint32_t kind, uint32_t a, uint32_t b) {
+static void enqueue(uint32_t kind, uint32_t x, uint32_t y) {
     struct event *event = malloc(sizeof *event);
     if (!event) exit(1);
-    *event = (struct event){kind, a, b, NULL};
+    *event = (struct event){.kind = kind, .x = x, .y = y};
     if (last) last->next = event;
     else first = event;
     last = event;
@@ -144,8 +144,8 @@ static const struct wl_registry_listener globals = {.global = global, .global_re
 
 static void configure(void *data, struct xdg_toplevel *top, int32_t w, int32_t h,
                       struct wl_array *states) {
-    if (w > 0 && width != w) { width = w; resized = 1; }
-    if (h > 0 && height != h) { height = h; resized = 1; }
+    if (w > 0) width = w;
+    if (h > 0) height = h;
 }
 
 static void close_window(void *data, struct xdg_toplevel *top) {
@@ -153,13 +153,16 @@ static void close_window(void *data, struct xdg_toplevel *top) {
 }
 static const struct xdg_toplevel_listener top_events = {.configure = configure, .close = close_window};
 
-static void acknowledge(void *data, struct xdg_surface *s, uint32_t serial) {
-    xdg_surface_ack_configure(s, serial);
-    if (!configured || resized) enqueue(UI_RESIZE, width, height);
-    configured = 1;
-    resized = 0;
+static void queue_configure(void *data, struct xdg_surface *s, uint32_t serial) {
+    if (last && last->kind == UI_RESIZE) {
+        last->x = width;
+        last->y = height;
+    } else {
+        enqueue(UI_RESIZE, width, height);
+    }
+    last->serial = serial;
 }
-static const struct xdg_surface_listener window_events = {.configure = acknowledge};
+static const struct xdg_surface_listener window_events = {.configure = queue_configure};
 
 uint32_t uiOpen(void) {
     display = wl_display_connect(NULL);
@@ -202,8 +205,11 @@ uint32_t uiNext(void) {
     uint32_t kind = event->kind;
     x = event->x;
     y = event->y;
+    if (kind == UI_RESIZE) {
+        xdg_surface_ack_configure(window, event->serial);
+        gpu_resize(x, y);
+    }
     free(event);
-    if (kind == UI_RESIZE) gpu_resize(x, y);
     return kind;
 }
 
