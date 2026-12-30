@@ -58,6 +58,14 @@ class ReleasePolicy(unittest.TestCase):
         return self.checks | {name: Result(name, self.candidate, self.build, "passed")
                               for name in names}
 
+    def promotion(self, candidate):
+        return {name: Result(name, candidate, self.build, "passed", promotion_run="current")
+                for name in ("self_hosted", "rust_reference", "compatibility", "native_host")}
+
+    def require_promotion(self, candidate, checks):
+        self.policy.require_promotion_checks(candidate, checks, host="x86_64-unknown-linux-gnu",
+                                             run="current")
+
     def test_timing_cannot_block_or_replace_correctness(self):
         for version in (self.candidate.version, "2026.12.0"):
             candidate = replace(self.candidate, version=version)
@@ -70,16 +78,20 @@ class ReleasePolicy(unittest.TestCase):
                     if status:
                         checks["performance"] = Result("performance", candidate, self.build, status)
                     self.policy.require_publication(candidate, self.review, checks, tag)
-                    self.policy.require_promotion_checks(candidate, checks)
+                    promotion = self.promotion(candidate)
+                    if status:
+                        promotion["performance"] = checks["performance"]
+                    self.require_promotion(candidate, promotion)
                     del checks["rust_reference"]
+                    del promotion["rust_reference"]
                     with self.assertRaisesRegex(ValueError, "rust_reference"):
                         self.policy.require_publication(candidate, self.review, checks, tag)
                     with self.assertRaisesRegex(ValueError, "rust_reference"):
-                        self.policy.require_promotion_checks(candidate, checks)
+                        self.require_promotion(candidate, promotion)
 
     def test_reference_required_for_promotion_even_after_alpha_qualification(self):
-        require = self.policy.require_promotion_checks
-        checks = self.qualified()
+        require = self.require_promotion
+        checks = self.promotion(self.candidate)
         require(self.candidate, checks)
         for result in (None, replace(checks["rust_reference"], status="skipped"),
                        replace(checks["rust_reference"], candidate=replace(self.candidate, revision="b"*40))):
@@ -87,10 +99,47 @@ class ReleasePolicy(unittest.TestCase):
                 require(self.candidate, checks | {"rust_reference": result})
         exception = replace(checks["compatibility"], differences=("unsupported exhaustive domain",))
         checks["compatibility"] = exception
+        trial = self.qualified()
+        trial["compatibility"] = replace(exception, promotion_run=None)
         with self.assertRaisesRegex(ValueError, "compatibility"):
-            self.policy.require_qualification(self.candidate, self.review, checks)
+            self.policy.require_qualification(self.candidate, self.review, trial)
         with self.assertRaisesRegex(ValueError, "compatibility"):
             require(self.candidate, checks)
+
+    def test_successful_trial_cannot_supply_promotion_evidence(self):
+        trial = self.qualified()
+        self.policy.require_qualification(self.candidate, self.review, trial)
+        fresh = self.promotion(self.candidate)
+        for name, result in fresh.items():
+            for stale in (trial[name], replace(result, promotion_run="previous")):
+                with self.subTest(name=name, run=stale.promotion_run), self.assertRaisesRegex(
+                        ValueError, f"{name}: .*promotion run"):
+                    self.require_promotion(self.candidate, fresh | {name: stale})
+
+    def test_promotion_requires_the_requested_host_and_a_fresh_run_id(self):
+        checks = self.promotion(self.candidate)
+        with self.assertRaisesRegex(ValueError, "host"):
+            self.policy.require_promotion_checks(self.candidate, checks, host="aarch64-apple-darwin",
+                                                 run="current")
+        for run in (None, "", " "):
+            with self.subTest(run=run), self.assertRaises(ValueError):
+                self.policy.require_promotion_checks(self.candidate, self.qualified(),
+                                                     host=self.candidate.target, run=run)
+
+    def test_successful_trial_cannot_excuse_a_regression(self):
+        trial = self.qualified()
+        self.policy.require_qualification(self.candidate, self.review, trial)
+        checks = self.promotion(self.candidate)
+        for name, result in checks.items():
+            for bad in (replace(result, status="failed"), replace(result, status="skipped"),
+                        replace(result, candidate=replace(self.candidate, archive_sha256="9" * 64)),
+                        replace(result, workflow=replace(self.build, publisher="other"))):
+                with self.subTest(name=name, result=bad), self.assertRaisesRegex(ValueError, name):
+                    self.require_promotion(self.candidate, checks | {name: bad})
+        for difference in ("new regression", "incorrect verification", "silent fallback"):
+            bad = replace(checks["compatibility"], differences=(difference,))
+            with self.subTest(difference=difference), self.assertRaisesRegex(ValueError, "compatibility"):
+                self.require_promotion(self.candidate, checks | {"compatibility": bad})
 
     def test_unapproved_differences_fail_even_on_alpha(self):
         for version, difference in (("2026.12.18446744073709551616-alpha.1", "unsupported exhaustive domain"),
