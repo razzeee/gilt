@@ -471,10 +471,11 @@ fn adjust(x: Reading) -> Reading
             self.check_scanner_rules(output)
         self.check_imperative_driver(second / "gilt-driver")
         for stage in (moved, self.out, second):
-            example = ROOT / "examples/inventory_item.gilt"
-            run(stage / "gilt-driver", "fmt", example, "--check", env=env, check=True)
-            result = run(stage / "gilt-driver", "samples", example, env=env, check=True)
-            self.assertEqual(result.stdout, "examples passed: 1\n")
+            for name, count in (("inventory_item", 1), ("inventory-error", 2)):
+                example = ROOT / f"examples/{name}.gilt"
+                run(stage / "gilt-driver", "fmt", example, "--check", env=env, check=True)
+                result = run(stage / "gilt-driver", "samples", example, env=env, check=True)
+                self.assertEqual(result.stdout, f"examples passed: {count}\n")
         for name in "scan rules tables compiler pure named lower elf baseline samples project response report projects imperative preview editor rebuild modular driver".split():
             binary = (self.out / name).read_bytes()
             self.assertEqual(binary[:4], b"\x7fELF")

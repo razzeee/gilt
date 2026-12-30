@@ -59,6 +59,13 @@
       "test": "scripts/test_self_host.py:test_versioned_check_scope",
       "before": "eaae099bd3d22ff177902c826fa2b1f49af25b6e3265b9d64fb3952407009817",
       "after": "a960f64981f7e52172dd6059a99bbf5858c4d2b20067d3e457cb891c7efe76c2"
+    },
+    {
+      "kind": "correctness",
+      "need": "Allocate named type tables outside the input loop so the direct backend can rebuild the stage and run record and enum examples.",
+      "test": "scripts/test_self_host.py:test_direct_stage",
+      "before": "a960f64981f7e52172dd6059a99bbf5858c4d2b20067d3e457cb891c7efe76c2",
+      "after": "2d04692a8016f07c4bfc9982b3c0b5eec9d17ae476d0eaef9c7fe8d6b321b55d"
     }
   ]
 }
