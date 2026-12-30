@@ -177,7 +177,7 @@ malformed:
 #endif
 static char **args;
 static U nargs;
-#if defined(GILT_STREAM_FILE_READ) || defined(GILT_FILE_OUTPUT) || defined(GILT_STREAM_HTTP)
+#if defined(GILT_STREAM_FILE_READ) || defined(GILT_FILE_OUTPUT) || defined(GILT_STREAM_HTTP) || defined(GILT_STREAM_TCP)
 #ifndef GILT_IO_HANDLES
 #define GILT_IO_HANDLES 2
 #endif
@@ -1703,7 +1703,9 @@ int main(int argc,char **argv) {
 #ifdef GILT_TASK_TRACE
     const char *path=getenv("GILT_TASK_RECORD"), *script=getenv("GILT_TASK_REPLAY");
     if(path || script) {
-#if defined(GILT_STREAM_HTTP) && (defined(GILT_SERIAL_HTTP) || !defined(GILT_TASKS))
+#ifdef GILT_STREAM_TCP
+        trace_error("task tracing does not support std.v1.tcp");
+#elif defined(GILT_STREAM_HTTP) && (defined(GILT_SERIAL_HTTP) || !defined(GILT_TASKS))
         trace_error("task tracing does not support std.v1.http");
 #elif defined(GILT_STREAM_STDIN) || defined(GILT_STREAM_OUTPUT)
         trace_error("task tracing does not support std.v1.stream");

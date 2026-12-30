@@ -60,6 +60,15 @@ class SelfHost(PackageRelease, unittest.TestCase):
         check_stage(installed)
         cls.tool = installed.rename(cls.root / "second") / "gilt-driver"
 
+    def test_runtime_rejects_tcp_before_publication(self):
+        self.source.write_text("program { import std.v1.tcp; import std.v1.clock; "
+                               "let end=clock.deadline_ns(10); let peer=tcp.connect(1,80,end); }")
+        for backend in ("c", "direct"):
+            result = run(self.tool, "runtime", self.source, "--backend", backend, "--out", self.out)
+            self.assertEqual(result.returncode, 2, result)
+            self.assertIn("std.v1.tcp", result.stderr)
+            self.assertFalse(self.out.exists())
+
     @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
                          "requires Linux x86-64")
     def test_packet_reader_reports_the_original_budget_range(self):
