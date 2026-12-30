@@ -1,0 +1,121 @@
+fn initial() -> u8
+    ensures (result == 0);
+{
+    0
+}
+
+fn enabled_publish(state: u8) -> bool
+    ensures (result == ((state % 16) == 15));
+{
+    ((state % 16) == 15)
+}
+
+fn update(state: u8, message: u8) -> u8
+    ensures ((result == 31) == ((message == 16) && enabled_publish(state)));
+    ensures ((message == 16) || (result < 16));
+{
+    if (message == 16) { if enabled_publish(state) { 31 } else { (state % 16) } } else { if (((message == 1) || (message == 2)) || ((message == 4) || (message == 8))) { if (((state / message) % 2) == 0) { ((state % 16) + message) } else { ((state % 16) - message) } } else { (state % 16) } }
+}
+
+fn notice_release_checklist(state: u8) -> bool
+    ensures result;
+{
+    true
+}
+
+fn emphasis_release_checklist(state: u8) -> bool
+    ensures result;
+{
+    true
+}
+
+fn column_checks(state: u8) -> u8
+    ensures (result == 12);
+{
+    12
+}
+
+fn switch_checks__tests_passed(state: u8) -> u8
+    ensures (result == 1);
+{
+    1
+}
+
+fn checked_checks__tests_passed(state: u8) -> bool
+    ensures (result == ((state % 2) != 0));
+{
+    ((state % 2) == 1)
+}
+
+fn switch_checks__docs_updated(state: u8) -> u8
+    ensures (result == 2);
+{
+    2
+}
+
+fn checked_checks__docs_updated(state: u8) -> bool
+    ensures (result == ((state % 4) >= 2));
+{
+    (((state / 2) % 2) == 1)
+}
+
+fn switch_checks__changes_reviewed(state: u8) -> u8
+    ensures (result == 4);
+{
+    4
+}
+
+fn checked_checks__changes_reviewed(state: u8) -> bool
+    ensures (result == ((state % 8) >= 4));
+{
+    (((state / 4) % 2) == 1)
+}
+
+fn switch_checks__build_signed(state: u8) -> u8
+    ensures (result == 8);
+{
+    8
+}
+
+fn checked_checks__build_signed(state: u8) -> bool
+    ensures (result == ((state % 16) >= 8));
+{
+    (((state / 8) % 2) == 1)
+}
+
+fn row_release(state: u8) -> u8
+    ensures (result == 8);
+{
+    8
+}
+
+fn progress_release__complete(state: u8) -> u8
+    ensures (result <= 4);
+    ensures ((result == 4) == enabled_publish(state));
+{
+    ((((state % 2) + ((state / 2) % 2)) + ((state / 4) % 2)) + ((state / 8) % 2))
+}
+
+fn maximum_release__complete(state: u8) -> u8
+    ensures (result == 4);
+{
+    4
+}
+
+fn button_publish(state: u8) -> u8
+    ensures (result == 16);
+{
+    16
+}
+
+fn emphasis_publish(state: u8) -> bool
+    ensures (result == enabled_publish(state));
+{
+    enabled_publish(state)
+}
+
+fn notice_published(state: u8) -> bool
+    ensures (result == (state == 31));
+{
+    (state == 31)
+}

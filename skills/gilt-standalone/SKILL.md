@@ -57,6 +57,12 @@ serve `pair/web`. Read `pair/build.json` for the source proof and each
 target's services and limits. Use a new directory. Add `--json` for the
 receipt or diagnostics on stdout.
 
+Use `examples/checklist` in either build command to try switches and
+progress. Run `gilt replay examples/checklist checks__tests_passed`.
+Expect one completed check and a disabled Publish button. In the window
+or browser, turn on all four switches, activate Publish and turn one
+switch off. The Published message should disappear.
+
 ## Choose the evidence
 
 Keep reviewed contracts and expected results separate from the edit.

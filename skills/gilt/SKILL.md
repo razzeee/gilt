@@ -57,6 +57,19 @@ Declare the view in source order. Each `text_ID(state)` returns a scalar
 to display. Each `button_ID(state)` returns the message for that button.
 Use unique IDs and pass them to `replay` in activation order.
 
+In `examples/checklist`, `switch_ID(state)` returns a message and
+`checked_ID(state)` returns a `bool`. An optional `enabled_ID(state)`
+controls whether a button accepts actions. `progress_ID(state)` and
+`maximum_ID(state)` return a `u8` count and a positive `u8` limit.
+Keep the count within the limit. `notice_ID(state)` shows the label
+when true. Use `emphasis_ID(state)` to highlight a label or button.
+
+Declare `row_ID(state)` or `column_ID(state)` before its children. Return
+the gap in logical pixels as a `u8`. Prefix each child ID with `ID__`.
+For example, `gilt replay examples/checklist checks__tests_passed` turns
+on the first switch. Expect progress of 1 out of 4 and a disabled Publish
+button.
+
 On Linux x86-64, install Node.js, Z3, GCC, pkg-config and the GTK 4
 development files. Run `second/gilt-driver build examples/counter --target native --out desktop`
 in the repository. Run `./desktop/program` with the GTK 4 runtime in a

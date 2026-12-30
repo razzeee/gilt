@@ -1,0 +1,6 @@
+{
+  "edition": 1,
+  "sources": ["src"],
+  "application": "src/main.gilt",
+  "verify": {"contracts": "contracts.json", "proof": "required"}
+}
