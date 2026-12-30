@@ -390,14 +390,19 @@ documented in `durable-storage.md`.
 fn increment(x: u64) -> u64
     requires x < 18446744073709551615;
     ensures result == x + 1;
-{
-    x + 1
-}
 
 test zero {
     increment(0) == 1
 }
 ```
+
+The first `ensures` can supply the body of a pure function. Write
+`ensures result == expression;` and omit the braces. The expression
+cannot refer to `result`. The compiler checks it as an ordinary body,
+including execution overflow, and keeps every postcondition. Without the
+`requires` above, `increment` would overflow at the largest `u64`.
+An explicit body such as `{ 1 + x }` must satisfy the same contract.
+Functions with `decreases` require an explicit body.
 
 Bodies contain one expression. `result` names the return value only in
 postconditions. Identifiers are ASCII. Reserved keywords and `result` cannot

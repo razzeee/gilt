@@ -198,6 +198,8 @@ program {
     let is_test[];
     let header_at[];
     let body_at[];
+    let body_lo[];
+    let body_hi[];
     let parameter_return[];
     let pre_at[];
     let post_at[];
@@ -432,6 +434,7 @@ program {
                         }
                     }
                     if need == clauses {
+                        if p == tokens || w == fn_kw || w == test_kw { depth = 0; }
                         if w == requires_kw || w == ensures_kw {
                             expected[depth+1] = 59;
                             expected[depth+2] = expr;
@@ -737,7 +740,30 @@ program {
                 assert(rank == small || rank == short || rank == wide);
                 pos = pos+3;
             }
-            assert(word[pos] == 123);
+            if word[pos] == 123 {
+                body_lo[id] = pos+1;
+                body_hi[id] = close[pos];
+            } else {
+                if diagnose {
+                    write(first[post]); write(" "); write(last[pos-1]);
+                    print(" expected body or ensures result == expression;");
+                }
+                assert(after && tail == 0 && (pos == tokens || word[pos] == fn_kw || word[pos] == test_kw));
+                let a = post+1;
+                let b = a;
+                while word[b] != 59 { b = b+1; }
+                while word[a] == 40 && close[a] == b-1 { a = a+1; b = b-1; }
+                let lhs = a;
+                while word[a] == 40 { a = a+1; }
+                assert(word[a] == result_kw);
+                let eq = a+1;
+                while a > lhs { assert(word[eq] == 41); eq = eq+1; a = a-1; }
+                assert(eq+1 < b && word[eq] == 15677);
+                body_lo[id] = eq+1;
+                body_hi[id] = b;
+                pos = pos-1;
+                close[pos] = pos;
+            }
             body_at[id] = pos;
             pre_at[id] = pre;
             post_at[id] = post;
@@ -756,8 +782,10 @@ program {
                 let p = text[label];
                 while p < text[label+1] { emit(byte(p)); p = p+1; }
                 let b = body_at[id];
-                assert(close[b] > b+1);
-                emit(32); write(first[b+1]); emit(32); write(last[close[b]-1]);
+                if word[b] == 59 { write(" 0 0"); } else {
+                    assert(close[b] > b+1);
+                    emit(32); write(first[b+1]); emit(32); write(last[close[b]-1]);
+                }
                 let i = pre_at[id];
                 while i < close[b] {
                     if word[i] >= names && word[i] < names+tokens && word[i+1] == 40 {
@@ -792,6 +820,7 @@ program {
             let measure = measures[id];
             let j = 0;
             pos = body_at[id];
+            let derived = word[pos] == 59;
             if review {
                 write(next); write(" ");
                 j = text[label];
@@ -867,7 +896,7 @@ program {
             }
             if baseline {
                 j = header;
-                let stop = pos;
+                let stop = pos+derived;
                 if test { stop = close[pos] + 1; }
                 while j < stop {
                     if word[j] >= 16 && word[j] <= f64 {
@@ -895,7 +924,7 @@ program {
                     write(id); write(" ");
                     if j == 0 && before > 0 {
                         write(first[pre+1]); write(" "); write(last[post-2]);
-                    } else { write(first[pos+1]); write(" "); write(last[close[pos]-1]); }
+                    } else { write(first[body_lo[id]]); write(" "); write(last[body_hi[id]-1]); }
                     if test { write(" test "); } else {
                         if j == 0 { write(" admission "); } else {
                             if tail { write(" induction "); } else { write(" safety "); }
@@ -1075,8 +1104,10 @@ program {
                 }
                 if display && body {
                     if format {
-                        if test == 0 { print("{"); }
-                        write("    ");
+                        if derived == 0 {
+                            if test == 0 { print("{"); }
+                            write("    ");
+                        }
                     } else {
                         if tail == 0 { write("]"); }
                         write("}");
@@ -1091,8 +1122,8 @@ program {
                     }
                 }
                 if body {
-                    lo = pos + 1;
-                    hi = close[pos];
+                    lo = body_lo[id];
+                    hi = body_hi[id];
                     at = post;
                     if smt && locate { write("(let ((result "); }
                     if smt && locate == 0 {
@@ -1193,6 +1224,12 @@ program {
                         i = i + 1;
                     }
                     let atom = word[a];
+                    if derived && spec && lo == post+1 && n == 0 {
+                        if diagnose && split+1 != body_lo[id] {
+                            write(first[a]); write(" "); write(last[b-1]); print(" expected a top-level result equality");
+                        }
+                        assert(split+1 == body_lo[id]);
+                    }
                     if atom == 45 { atom = negate; }
                     let base = nodes;
                     child[n] = base;
@@ -1899,7 +1936,7 @@ program {
                         write("))");
                     } else { write("dummy"); }
                 }
-                if format || (contract && spec) {
+                if (format && (body == 0 || derived == 0)) || (contract && spec) {
                     n = 0;
                     cursor[0] = 0;
                     while n < nodes {
@@ -2449,13 +2486,14 @@ program {
                         let body_open = body_at[function_id];
                         let body_close = close[body_open];
                         write(first[header_at[function_id]]); emit(32); write(last[body_close]);
-                        emit(32); write(first[body_open+1]); emit(32); write(last[body_close-1]);
+                        emit(32); write(first[body_lo[function_id]]); emit(32); write(last[body_hi[function_id]-1]);
                         let i = pre_at[function_id];
                         while i < body_close {
                             if i == body_open { write(" :"); }
                             if calls[i] { emit(32); write(ordinal[calls[i]-1]); }
                             i = i+1;
                         }
+                        if word[body_open] == 59 { write(" :"); }
                         emit(10);
                         f = f+1;
                     }
