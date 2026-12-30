@@ -13,7 +13,7 @@ from linux_manifest import GPL3_SHA256, check_archive, digest, runtime
 from linux_notices import strict_json
 from package_trial import encode
 from release_policy import Candidate, Result, Review
-from trial_inputs import TOOLS
+from trial_inputs import TOOLS, check_runtime
 from trial_source import ROOT, sources
 from trial_stages import HOST
 
@@ -96,6 +96,7 @@ def require_transfer(policy, trial, source, matching_source, reviewer, signers, 
     scope = strict_json(raw)
     root, files = sources(trial)
     manifest = strict_json(files["trial.json"])
+    check_runtime(manifest["runtime"])
     candidate = Candidate(manifest["version"], manifest["revision"], manifest["host"],
                           manifest["archive_sha256"], digest(source),
                           hashlib.sha256(files["trial.json"]).hexdigest(), review.inventory_sha256)
@@ -137,7 +138,7 @@ def require_transfer(policy, trial, source, matching_source, reviewer, signers, 
             floors.append(linked["glibc_min"])
             if linked["libraries"] != scope["host_runtime"]["libraries"]:
                 raise ValueError(f"{name}: unreviewed linked dependency")
-    if max(floors, key=lambda v: tuple(map(int, v.split(".")))) != scope["host_runtime"]["glibc_min"]:
+    if max(floors, key=lambda v: tuple(map(int, v.split(".")))) != scope["host_runtime"]["glibc_required"]:
         raise ValueError("unreviewed glibc requirement")
     result = Result("inventory", candidate, policy.workflow, "passed")
     policy.require_distribution(candidate, review, {

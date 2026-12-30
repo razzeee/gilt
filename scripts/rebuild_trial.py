@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 
 from linux_manifest import check_archive, digest
-from trial_inputs import EXTRAS, INPUTS, TOOLS, host_description
+from trial_inputs import EXTRAS, INPUTS, TOOLS, check_runtime
 from trial_stages import HOST, installation_digest
 
 
@@ -30,7 +30,7 @@ def validate(trial):
         if not stat.S_ISREG(path.lstat().st_mode) or digest(path) != manifest["inputs"][name]:
             raise ValueError(f"{name}: trial input mismatch")
     data = json.loads((ROOT / "bootstrap/capabilities.json").read_bytes())
-    data["host"] = host_description(manifest["runtime"]["glibc_min"])
+    check_runtime(manifest["runtime"])
     if manifest["capabilities"] != data:
         raise ValueError("trial capabilities differ from inputs or runtime floor")
     check_archive(trial, Path(trial.name.removesuffix(".tar.gz")), manifest["entries"])

@@ -97,7 +97,7 @@ Use `--write-guide` to update the guide after reviewing the inventory.
 
 ## Operations
 
-GNU/Linux x86-64, glibc 2.36 or later, /proc/self/exe and /proc/self/fd. Solver and hash timeouts need pidfd_open.
+GNU/Linux x86-64, glibc 2.44 or later, /proc/self/exe and /proc/self/fd. Solver and hash timeouts need pidfd_open.
 
 Exhaustive checks cover bool, u8, i8, u16, i16 with at most 65,536 combinations per function before preconditions.
 
