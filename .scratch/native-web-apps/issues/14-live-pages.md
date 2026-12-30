@@ -6,7 +6,7 @@
 
 **Blocked by:** 09: Fetch live catalog results; 13: Serve the catalog without scripts
 
-**Status:** ready-for-agent
+**Status:** in-progress
 
 - [ ] Hold two visitors' requests and finish them in reverse order. Check each response contains only the intended query and results with scripts disabled.
 - [ ] Apply destination and response limits. Check useful HTTP error responses for an unavailable service, invalid data and timeouts without affecting other requests.
