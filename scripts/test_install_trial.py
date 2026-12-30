@@ -20,7 +20,7 @@ baseline.gilt byte_classes.in compiler.gilt compiler.in docs.mjs driver.c driver
 examples/eligibility.gilt examples/transfer.contracts.json examples/transfer.gilt identifier.gilt
 http.c imperative.gilt integer.gilt lexer.gilt lower.gilt modular.gilt native_io.c operator.gilt operator_pairs.in
 package.mjs precedence.gilt precedence.in preview.gilt project.gilt projects.gilt punctuation.gilt pure.gilt
-rebuild.gilt report.gilt response.gilt rules.gilt runtime.c samples.gilt scalar.h scalar.mjs scalar.smt2
+rebuild.gilt release.mjs report.gilt response.gilt rules.gilt runtime.c samples.gilt scalar.h scalar.mjs scalar.smt2
 scan.gilt scan.in tables.gilt
 """.split())
 HOST = "x86_64-unknown-linux-gnu"

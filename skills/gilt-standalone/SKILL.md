@@ -16,6 +16,11 @@ Run `gilt docs` to write `.gilt/docs/index.html` or `gilt docs --open` to
 open it with xdg-open. Use `gilt docs --json` for the public API and prose.
 Check each export's proof status. Missing Z3 leaves proofs incomplete.
 
+Run `gilt package baseline --store DIR --json` with Node.js and Z3 to verify
+the candidate against its own contract map and read the last release.
+Use a trusted store outside the project. Only an explicit empty history
+allows a first release at 1.0.0. The command writes no release.
+
 ## Try a file offline
 
 Save this as `keep.gilt` in an empty directory:

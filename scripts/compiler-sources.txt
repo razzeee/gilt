@@ -31,6 +31,7 @@ bootstrap/projects.gilt
 bootstrap/punctuation.gilt
 bootstrap/pure.gilt
 bootstrap/rebuild.gilt
+bootstrap/release.mjs
 bootstrap/report.gilt
 bootstrap/response.gilt
 bootstrap/rules.gilt

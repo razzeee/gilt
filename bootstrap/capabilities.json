@@ -133,6 +133,12 @@
       "proof": "types only",
       "limits": "Inspect explicit function exports of an edition 1 package with a stable semantic version."
     },
+    "package baseline [PROJECT] --store DIR": {
+      "formats": ["human", "json"],
+      "requires": ["Node.js", "Z3"],
+      "proof": "project verification against candidate contracts",
+      "limits": "Read a trusted local history and check a candidate without publishing."
+    },
     "replay PROJECT [BUTTON ...]": {
       "formats": ["jsonl"],
       "requires": ["Node.js", "Z3 and sha256sum for live search"],

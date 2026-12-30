@@ -1248,6 +1248,46 @@ for every input of the declared types that satisfies the preconditions.
 establish the claim, for example because Z3 was unavailable. The preview
 does not compare the contract with a reviewed baseline.
 
+### Check a package release candidate
+
+Use the installed compiler with Node.js and Z3. In a fresh directory, create
+a sample package and a separate store for a package with no prior releases:
+
+```sh
+gilt init sample
+node -e '
+const fs = require("node:fs");
+const path = "sample/gilt.json";
+const project = JSON.parse(fs.readFileSync(path));
+project.package = {name: "shop", version: "1.0.0",
+  exports: [{module: "main", symbols: ["matches_byte"]}]};
+fs.writeFileSync(path, JSON.stringify(project));
+fs.mkdirSync("releases/shop", {recursive: true});
+fs.writeFileSync("releases/shop/history.json",
+  JSON.stringify({schema_version: 1, name: "shop", releases: []}), {flag: "wx"});
+'
+gilt package baseline sample --store releases --json
+```
+
+Only create an empty history when you know the package has never shipped.
+Keep the store outside the candidate checkout and restrict writes to the
+publisher. The trusted `history.json` lists releases in increasing order.
+Each entry pins a `version` and the `sha256` of its `VERSION.json` record.
+Restore missing or damaged history from a trusted copy.
+
+The command returns `baseline: null` for the first release at 1.0.0.
+Later candidates must have a higher version than the last `baseline`.
+The `candidate` includes the compiler version, public API, contract helpers,
+project verification results and exact UTF-8 inputs. These include the
+manifest, all project sources with their prose and tests, the contract map,
+configured examples and optional `guides/*.md` files.
+
+The compiler runs `gilt verify .` on a private copy. Format the sources
+and review the candidate's contract map and expected examples first.
+Exit 1 reports a failed check, 2 invalid inputs and 3 incomplete verification.
+Success leaves the store unchanged. It does not establish compatibility or
+approve a version bump.
+
 ### Check imports
 
 To check imports separately from an edition 1 project, list modules in

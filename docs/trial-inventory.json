@@ -30,7 +30,7 @@
   ],
   "flattened": [
     "bootstrap/application-native.mjs", "bootstrap/application-runtime.mjs", "bootstrap/application-starters.json",
-    "bootstrap/application-web.mjs", "bootstrap/application.mjs", "bootstrap/package.mjs",
+    "bootstrap/application-web.mjs", "bootstrap/application.mjs", "bootstrap/package.mjs", "bootstrap/release.mjs",
     "bootstrap/baseline.gilt", "bootstrap/byte_classes.in", "bootstrap/compiler.gilt",
     "bootstrap/compiler.in", "bootstrap/docs.mjs", "bootstrap/driver.c", "bootstrap/driver.gilt",
     "bootstrap/editor.gilt", "bootstrap/elf.gilt", "bootstrap/identifier.gilt",

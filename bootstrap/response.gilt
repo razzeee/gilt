@@ -8,6 +8,7 @@ program {
         print("gilt replay PROJECT [BUTTON ...]");
         print("gilt docs [PROJECT] [--open | --json]");
         print("gilt package api [PROJECT] [--json]");
+        print("gilt package baseline [PROJECT] --store DIR [--json]");
         print("gilt build PROJECT --target native [--target web] --out DIR [--json]");
         print("gilt build PROJECT --target web --out DIR [--json]");
         print("gilt build PROJECT --target server --out DIR [--json]");
@@ -55,6 +56,11 @@ program {
             print("Run `gilt docs` to write `.gilt/docs/index.html` or `gilt docs --open` to");
             print("open it with xdg-open. Use `gilt docs --json` for the public API and prose.");
             print("Check each export's proof status. Missing Z3 leaves proofs incomplete.");
+            print("");
+            print("Run `gilt package baseline --store DIR --json` with Node.js and Z3 to verify");
+            print("the candidate against its own contract map and read the last release.");
+            print("Use a trusted store outside the project. Only an explicit empty history");
+            print("allows a first release at 1.0.0. The command writes no release.");
             print("");
             print("## Try a file offline");
             print("");
