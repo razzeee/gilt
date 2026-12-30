@@ -78,9 +78,14 @@ tables with `scripts/dev python3 bootstrap/generate.py --from-c-seed` and run
 
 Before starting the next change, run `scripts/dev smoke`.
 
-For script changes, run `scripts/dev doctor test`, then
-`scripts/dev python3 -m unittest discover -s scripts -p 'test_*.py' -v`.
-Report skipped checks, missing tools, solver timeouts and unsupported inputs.
+For script changes, run `scripts/dev doctor test`. At integration, run
+the affected tests together and `scripts/dev smoke`. After final fixes,
+require `scripts/dev suite full` before delivery. Only a matching full
+record can replace that run. At merge, check the tree, run quick checks
+and smoke, then [compare the record](docs/development.md#verify-a-change-and-merge-it)
+or repeat full discovery. Keep the stricter compiler, reference and
+release checks. Report skips and reasons, capture errors, missing tools,
+solver timeouts and unsupported inputs.
 
 ### Reference checks
 

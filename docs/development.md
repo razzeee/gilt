@@ -8,12 +8,11 @@ quotas and storage policy before large jobs.
 
 The C seed build and smoke check need Bash, Python 3, GCC, binutils, libc
 development headers, a POSIX shell, GNU coreutils, diffutils, sed and Z3.
-Run focused checks and full Python discovery at the checkout root:
+Run a focused regression at the checkout root while you edit:
 
 ```sh
 scripts/dev doctor test
 scripts/dev python3 -m unittest -v scripts.test_dev
-scripts/dev python3 -m unittest discover -s scripts -p 'test_*.py' -v
 ```
 
 `scripts/dev doctor bootstrap` runs Z3, GCC and Node.js and compiles and
@@ -34,6 +33,77 @@ system search path. The wrapper puts the release directory ahead of
 the inherited `PATH`. When needed it adds a directory with a `z3` link
 first so child processes use the configured solver. By default,
 temporary files go under the Cargo target directory in `tmp/`.
+
+### Verify a change and merge it
+
+All `scripts/dev suite` profiles need Python 3.11 or later. Full discovery
+also needs the tools checked by `doctor test`, Rust, Cargo, flock and GNU time
+on Linux x86_64. The reference build and retained benchmark evidence
+are optional for full discovery. The summary lists each skipped check
+and its reason.
+
+At integration, run the affected tests together and run smoke. For
+example, after editing the development wrapper and suite profiles:
+
+```sh
+scripts/dev python3 -m unittest discover -s scripts -p 'test_*suite*.py' -v
+scripts/dev python3 -m unittest -v scripts.test_dev
+scripts/dev smoke
+```
+
+After the final corrections, commit the changes and run full discovery
+before delivery. Use a clean checkout if you want to reuse the result.
+
+```sh
+scripts/dev doctor test
+scripts/dev suite full
+```
+
+This runs the same selection as
+`scripts/dev python3 -m unittest discover -s scripts -p 'test_*.py' -v`.
+The suite also checks skips against the optional prerequisites. Look for
+`tests=passed coverage=passed capture=complete`. Keep the printed run
+directory in this worktree. It contains `tests.log` and `summary.json`.
+Report skips with their reasons. A capture error leaves the test outcome
+visible but prevents reuse.
+
+At merge, check the tree, rerun quick checks and compare the record in
+the same worktree. Set `run` to the directory printed by `suite full`.
+
+```sh
+git status --short
+git rev-parse 'HEAD^{tree}'
+scripts/dev python3 -m unittest -v scripts.test_dev.Dev.test_reuse_full_after_merge
+scripts/dev smoke
+scripts/dev suite full --reuse "$run/summary.json"
+```
+
+An empty status and `reuse full` mean the clean tree and recorded inputs
+match. Reuse across commits requires an explicit review of every selected
+test for revision independence. The current full selection includes release
+inventory checks that depend on the revision. Rerun it after a merge that
+changes the commit ID, even if the tree matches.
+
+The comparison runs no tests. It trusts the local account and checks
+the summary and log against the private completion record in the
+worktree's verification directory.
+Keep that directory private. Never import another checkout's results.
+If the comparison fails, fix the reported mismatch and rerun full
+discovery. A focused run or a profile below cannot replace it.
+
+- `scripts/dev suite standalone` checks the Rust-free workflow, bootstrap
+  and seven release fixture groups.
+- `scripts/dev suite reference` requires `GILT_REFERENCE` or the current
+  worktree's debug reference build. Keep the separate Rust checks.
+- `scripts/dev suite qualification --archive "$archive" --revision "$revision" --receipt "$receipt" --receipt-sha256 "$pin"`
+  checks the identity of the archive and both builds against the pinned
+  receipt. It runs synthetic host fixtures without executing the candidate,
+  qualifying a host, signing or publishing anything. To compare
+  that run, repeat the command with `--reuse "$run/summary.json"` and the
+  qualification run directory. The exact revision and artifacts must match.
+
+Keep all required compiler checks, hosted CI, independent host evidence,
+redistribution review, promotion and release checks separate.
 
 ### Prepare a compiler version
 
@@ -96,7 +166,7 @@ exit stops the command. For example:
 GILT_BUILD_LOCK="$HOME/.gilt-build.lock"
 gilt_preflight() {
     case "$1" in
-        build|test|smoke|compare|cargo|python3) "$HOME/bin/check-build-space" "$CARGO_TARGET_DIR" "$TMPDIR" ;;
+        build|test|suite|smoke|compare|cargo|python3) "$HOME/bin/check-build-space" "$CARGO_TARGET_DIR" "$TMPDIR" ;;
     esac
 }
 ```

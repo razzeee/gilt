@@ -18,7 +18,7 @@ class ReferenceSuite(unittest.TestCase):
         self.fixture = fixture
         self.tree = fixture.linked
         self.scripts = self.tree / "scripts"
-        for name in ("suite.py", "reference_suite.py"):
+        for name in ("suite.py", "full_suite.py", "reference_suite.py"):
             shutil.copy2(Path(__file__).with_name(name), self.scripts)
         (self.tree / "VERSION").write_text("2026.1.0\n")
         self.target = Path(fixture.dev(self.tree, "printenv", "CARGO_TARGET_DIR").stdout.strip())
@@ -86,6 +86,7 @@ print(json.dumps(dict(version="2026.1.0", cases=3, differences=[])))
         self.fixture.executable(self.local, COMPILER)
         run, report = self.run_reference(0)
         self.assertIn("reviewed", run.stdout)
+        self.assertIn("Reference.test_driver_previous_compiler: requires a previous installation", run.stdout)
         self.assertEqual(report["inputs"]["reference"], hashlib.sha256(self.local.read_bytes()).hexdigest())
         self.assertEqual(report["comparison"]["cases"], 3)
         self.assertTrue(any(name.endswith(".test_standalone_version_matches_reference")

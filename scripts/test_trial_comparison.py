@@ -16,17 +16,21 @@ import trial_comparison
 import trial_stages
 
 
+def copy_trial_checkout(checkout):
+    source = Path(__file__).resolve().parents[1]
+    paths = subprocess.check_output(["git", "ls-files", "scripts", "bootstrap"], cwd=source, text=True)
+    for path in paths.splitlines():
+        target = checkout / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(source / path, target)
+
+
 class TrialComparison(unittest.TestCase):
     def setUp(self):
         work = tempfile.TemporaryDirectory()
         self.addCleanup(work.cleanup)
         self.checkout = Path(work.name)
-        source = Path(__file__).resolve().parents[1]
-        paths = subprocess.check_output(["git", "ls-files", "scripts", "bootstrap"], cwd=source, text=True)
-        for path in paths.splitlines():
-            target = self.checkout / path
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy(source / path, target)
+        copy_trial_checkout(self.checkout)
         self.git("init", "-q")
         self.git("add", ".")
         self.git("-c", "user.name=Test", "-c", "user.email=test@example.org",

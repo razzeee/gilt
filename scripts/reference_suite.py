@@ -6,6 +6,7 @@ import sys
 import unittest
 
 from scripts.test_self_host import SelfHost
+from scripts.full_suite import reference_path
 
 
 class Reference(SelfHost):
@@ -24,7 +25,7 @@ class Reference(SelfHost):
 
 def select_compiler():
     target = Path(os.environ["CARGO_TARGET_DIR"])
-    compiler = Path(os.environ.get("GILT_REFERENCE", target / "debug/gilt"))
+    compiler = reference_path()
     if not compiler.is_file():
         raise ValueError("Missing reference compiler")
     compiler = compiler.resolve()

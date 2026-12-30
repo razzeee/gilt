@@ -184,10 +184,162 @@ class Dev(unittest.TestCase):
                               text=True, capture_output=True, check=check, timeout=timeout)
 
     def suite_fixture(self, tree, cases):
-        shutil.copy2(Path(__file__).with_name("suite.py"), tree / "scripts")
+        for name in ("suite.py", "full_suite.py"):
+            shutil.copy2(Path(__file__).with_name(name), tree / "scripts")
+        with (tree / "scripts/full_suite.py").open("a") as policy:
+            policy.write('\nREQUIRED = {"test_sample"}\n')
+            policy.write('REVISION_INDEPENDENT = {"test_sample.Sample.test_once"}\n')
         (tree / "scripts/test_sample.py").write_text(
             "import unittest\nclass Sample(unittest.TestCase):\n" + cases)
         return Path(self.dev(tree, "printenv", "CARGO_TARGET_DIR").stdout.strip()) / "verification"
+
+    def clean_fixture(self, tree, cases):
+        for name in ("rustc", "cargo"):
+            self.executable(self.root / name, "exit 0")
+        output = self.suite_fixture(tree, cases)
+        (tree / ".gitignore").write_text("__pycache__/\nevidence/\n")
+
+        def git(*args):
+            subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=t@example.org",
+                            *args], cwd=tree, env=self.env, check=True, capture_output=True)
+
+        git("add", ".")
+        git("commit", "-m", "Discovery tests")
+        return output, git
+
+    def clean_run(self, tree, cases="    def test_ok(self): pass\n"):
+        output, git = self.clean_fixture(tree, cases)
+        self.dev(tree, "suite", "full")
+        path, = output.glob("*/summary.json")
+        return path, git
+
+    def test_reuse_full_after_merge(self):
+        self.install_tools()
+        for tree in (self.main, self.linked):
+            path, git = self.clean_run(tree, """
+    def test_once(self):
+        from pathlib import Path
+        (Path.home() / 'ran').touch(exist_ok=False)
+""")
+            git("branch", tree.name.replace(" ", "-") + "-side")
+            git("commit", "--allow-empty", "-m", "History only")
+            git("checkout", tree.name.replace(" ", "-") + "-side")
+            git("merge", "--no-ff", "-", "-m", "Merge")
+            result = self.dev(tree, "suite", "full", "--reuse", path, check=False)
+            self.assertEqual(result.returncode, 0, result)
+            self.assertIn("reuse", result.stdout)
+            self.assertEqual(list(path.parents[1].glob("*/summary.json")), [path])
+            (self.root / "ran").unlink()
+
+    def test_full_reuse_requires_reviewed_revision_independence(self):
+        self.install_tools()
+        (self.main / "scripts/test_release_inventory.py").write_text("""
+import subprocess, unittest
+class Inventory(unittest.TestCase):
+    def test_revision(self):
+        self.assertTrue(subprocess.check_output(["git", "rev-parse", "HEAD"]))
+""")
+        path, git = self.clean_run(self.main)
+        git("commit", "--allow-empty", "-m", "New revision")
+        self.reject_reuse(path, "revision")
+
+    def test_comparison_does_not_import_discovered_tests(self):
+        self.install_tools()
+        path, _ = self.clean_run(self.main, """
+    from pathlib import Path
+    (Path.home() / "imported").touch()
+    def test_ok(self): pass
+""")
+        marker = self.root / "imported"
+        marker.unlink()
+        self.dev(self.main, "suite", "full", "--reuse", path)
+        self.assertFalse(marker.exists())
+        (self.main / ".git/info/exclude").write_text("scripts/test_extra.py\n")
+        (self.main / "scripts/test_extra.py").touch()
+        self.reject_reuse(path, "selection")
+
+    def reject_reuse(self, path, *reasons):
+        run = self.dev(self.main, "suite", "full", "--reuse", path, check=False)
+        self.assertEqual(run.returncode, 1, run)
+        for reason in reasons:
+            self.assertIn(reason, run.stderr)
+        self.assertNotIn("Traceback", run.stderr)
+
+    def test_reuse_requires_original_complete_local_record(self):
+        self.install_tools()
+        path, _ = self.clean_run(self.main)
+        original = path.read_bytes()
+        report = json.loads(original)
+        for key, value in (("coverage", "failed"), ("tests", "failed"), ("capture", "incomplete"),
+                           ("unexpected_skips", ["test_sample.Sample.test_ok"]),
+                           ("profile", "standalone"), ("selection", []), ("tools", {}),
+                           ("version", True), ("revision", None), ("failures", ["failed"]),
+                           ("counts", dict(report["counts"], run=0))):
+            with self.subTest(key=key):
+                path.write_text(json.dumps({**report, key: value}))
+                self.reject_reuse(path, key)
+        for raw in (b"{", b"[]", b"null", original + b" "):
+            path.write_bytes(raw)
+            self.reject_reuse(path)
+        path.write_bytes(original)
+        self.reject_reuse(shutil.copy(path, self.root), "worktree")
+        path.with_name("tests.log").write_bytes(b"")
+        self.reject_reuse(path, "log")
+
+    def test_reuse_checks_inputs_and_tree(self):
+        self.install_tools()
+        engine = self.executable(self.root / "engine", "exit 0")
+        cc = self.executable(self.root / "custom cc", "exit 0")
+        self.env.update(APPLICATION_ENGINE=str(engine), CC=str(cc))
+        evidence = self.main / "evidence/assurance-routing-v1"
+        evidence.mkdir(parents=True)
+        (evidence / "progress.json").write_text("{}")
+        (evidence / "public.json").write_text("[]")
+        compiler = self.executable(self.root / "compiler", "exit 0")
+        self.env["GILT_REFERENCE"] = str(compiler)
+        path, git = self.clean_run(self.main)
+        self.dev(self.main, "suite", "full", "--reuse", path)
+        self.env["APPLICATION_ENGINE"] = str(cc)
+        self.reject_reuse(path, "environment")
+        self.env["APPLICATION_ENGINE"] = str(engine)
+        for item, reason in ((self.root / "z3", "z3"), (compiler, "reference"),
+                             (engine, "APPLICATION_ENGINE"), (cc, "CC"),
+                             (evidence / "public.json", "benchmark"),
+                             (self.main / "scripts/suite.py", "runner"),
+                             (self.main / "scripts/dev", "policy")):
+            with self.subTest(item=item):
+                original = item.read_bytes()
+                item.write_bytes(original + b"\n")
+                self.reject_reuse(path, reason)
+                item.write_bytes(original)
+        self.env["GILT_REQUIRE_WASM"] = "1"
+        (self.main / "new").touch()
+        self.reject_reuse(path, "environment", "dirty")
+        del self.env["GILT_REQUIRE_WASM"]
+        git("add", "new")
+        git("commit", "-m", "New tree")
+        self.reject_reuse(path, "tree")
+
+    def test_reuse_rejects_hidden_changes_and_unidentified_builds(self):
+        self.install_tools()
+        self.env["GILT_TEST_REPRODUCE"] = str(self.root / "missing")
+        path, git = self.clean_run(self.main)
+        self.reject_reuse(path, "GILT_TEST_REPRODUCE")
+        git("update-index", "--assume-unchanged", ".gitignore")
+        (self.main / ".gitignore").write_text("__pycache__/\n")
+        self.reject_reuse(path, "index")
+
+    def test_reuse_rejects_unknown_and_unstable_inputs(self):
+        self.install_tools()
+        self.env["GILT_REFERENCE"] = str(self.root / "missing")
+        path, _ = self.clean_run(self.main, """
+    def test_change(self):
+        from pathlib import Path
+        (Path.home() / "node").write_text("changed")
+""")
+        self.reject_reuse(path, "reference", "node")
+        self.executable(self.root / "node", "exit 0")
+        self.reject_reuse(path, "reference", "during")
 
     def test_full_discovery(self):
         for tree in (self.main, self.linked):
@@ -264,6 +416,29 @@ class Dev(unittest.TestCase):
         self.assertIn("capture=incomplete", run.stdout)
         self.assertFalse(list(output.glob("*/summary.json")))
 
+    def test_receipt_write_failure(self):
+        self.install_tools()
+        output, _ = self.clean_fixture(self.main, """
+    def test_ok(self):
+        from pathlib import Path
+        replace = Path.replace
+        def publish(source, destination):
+            if destination.suffix == ".complete":
+                raise OSError(122, "Disk quota exceeded")
+            return replace(source, destination)
+        Path.replace = publish
+""")
+        run = self.dev(self.main, "suite", "full", check=False)
+        self.assertEqual(run.returncode, 3, run)
+        self.assertIn("tests=passed coverage=passed capture=incomplete", run.stdout)
+        self.assertIn(".complete: Disk quota exceeded", run.stderr)
+        self.assertNotIn("summary.json:", run.stderr)
+        path, = output.glob("*/summary.json")
+        report = json.loads(path.read_text())
+        self.assertEqual(report["capture"], "incomplete")
+        self.assertIn(".complete: Disk quota exceeded", report["capture_errors"][0])
+        self.reject_reuse(path, "capture", "completion")
+
     def test_suite_preflight(self):
         output = self.suite_fixture(self.main, """
     def test_start(self):
@@ -280,6 +455,16 @@ class Dev(unittest.TestCase):
         self.assertEqual(self.dev(self.main, "suite", "full", check=False).returncode, 49)
         self.assertFalse(output.exists())
         self.assertFalse((self.main / "started").exists())
+
+    def test_suite_needs_python_311(self):
+        output = self.suite_fixture(self.main, "    def test_ok(self): pass\n")
+        (self.root / "sitecustomize.py").write_text("import sys\nsys.version_info = (3, 10, 0)\n")
+        self.env["PYTHONPATH"] = str(self.root)
+        run = self.dev(self.main, "suite", "full", check=False)
+        self.assertEqual(run.returncode, 2, run)
+        self.assertIn("Python 3.11", run.stderr)
+        self.assertNotIn("Traceback", run.stderr)
+        self.assertFalse(output.exists())
 
     def test_concurrent_suite_records(self):
         output = self.suite_fixture(self.linked, """
@@ -305,14 +490,21 @@ class Dev(unittest.TestCase):
 
     def test_suite_skip_policy(self):
         output = self.suite_fixture(self.main, """
-    def test_skip(self):
+    def test_driver_previous_compiler(self):
         import os
         self.skipTest(os.getenv("GILT_PREVIOUS_COMPILER", "requires a previous installation"))
 """)
-        (self.main / "scripts/test_sample.py").rename(self.main / "scripts/test_self_host.py")
+        host = (self.main / "scripts/test_sample.py").rename(self.main / "scripts/test_self_host.py")
+        with (self.main / "scripts/full_suite.py").open("a") as policy:
+            policy.write('\nREQUIRED = {"test_self_host"}\n')
+        host.write_text(host.read_text().replace("class Sample", "class SelfHost"))
         run = self.dev(self.main, "suite", "full", check=False)
         self.assertEqual(run.returncode, 0, run)
         self.assertIn("skipped=1", run.stdout)
+        self.assertIn("test_*.py", run.stdout)
+        self.assertIn("Python 3.11", run.stdout)
+        self.assertIn("test_self_host.SelfHost.test_driver_previous_compiler: requires a previous installation",
+                      run.stdout)
         path, = output.glob("*/summary.json")
         self.assertEqual(json.loads(path.read_text())["coverage"], "passed")
         self.env["GILT_PREVIOUS_COMPILER"] = "private-compiler"
@@ -321,10 +513,43 @@ class Dev(unittest.TestCase):
         self.assertIn("coverage=failed", run.stdout)
         for report in output.glob("*/summary.json"):
             self.assertNotIn("private-compiler", report.read_text())
-        (self.main / "scripts/test_self_host.py").unlink()
+        del self.env["GILT_PREVIOUS_COMPILER"]
+        host.write_text(host.read_text().replace("test_driver_previous_compiler", "test_fixed_point_and_runtime"))
+        run = self.dev(self.main, "suite", "full", check=False)
+        self.assertEqual(run.returncode, 1, run)
+        self.assertIn("unexpected_skips: test_self_host.SelfHost.test_fixed_point_and_runtime", run.stdout)
+        host.unlink()
         run = self.dev(self.main, "suite", "full", check=False)
         self.assertEqual(run.returncode, 1)
         self.assertIn("run=0", run.stdout)
+
+    def test_missing_full_group(self):
+        output = self.suite_fixture(self.main, "    def test_ok(self): pass\n")
+        with (self.main / "scripts/full_suite.py").open("a") as policy:
+            policy.write('\nREQUIRED.add("test_release_inventory")\n')
+        run = self.dev(self.main, "suite", "full", check=False)
+        self.assertEqual(run.returncode, 1, run)
+        self.assertIn("missing required group: test_release_inventory", run.stdout)
+        path, = output.glob("*/summary.json")
+        self.assertEqual(json.loads(path.read_text())["missing_groups"], ["test_release_inventory"])
+
+    def test_reference_skip_requires_a_missing_dependency(self):
+        self.install_tools()
+        self.env["GILT_TRANSLATION_CHECKER"] = str(self.root / "z3")
+        self.suite_fixture(self.main, "    def test_ok(self): pass\n")
+        (self.main / "scripts/test_self_host.py").write_text("""
+import unittest
+class SelfHost(unittest.TestCase):
+    def test_driver_project_translation(self):
+        self.skipTest("build the reference with cargo build --locked --bin gilt")
+    def test_project_integer_conversion_hint(self):
+        with self.subTest(source="example"):
+            self.skipTest("build the reference with cargo build --locked --bin gilt")
+""")
+        run = self.dev(self.main, "suite", "full", check=False)
+        self.assertEqual(run.returncode, 1, run)
+        self.assertIn("unexpected_skips: test_self_host.SelfHost.test_driver_project_translation", run.stdout)
+        self.assertNotIn("unexpected_skips: test_self_host.SelfHost.test_project_integer_conversion_hint", run.stdout)
 
     def test_same_commit_in_two_checkouts(self):
         def settings(tree):

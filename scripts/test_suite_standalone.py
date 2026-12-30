@@ -37,10 +37,13 @@ class Standalone(unittest.TestCase):
         return run.stdout, json.loads(path.read_text())
 
     def test_required_checks_and_exclusions(self):
+        self.checkout.env["GILT_REFERENCE"] = str(self.checkout.root / "missing")
         with (self.scripts / "test_package_trial.py").open("a") as source:
             source.write("class TrialPackage(unittest.TestCase):\n"
                          "    def test_relocated_trial(self): self.fail('opt-in')\n")
         output, report = self.profile(0)
+        self.assertTrue({"reference", "benchmark", "byteorder"}.isdisjoint(report["inputs"]))
+        self.assertTrue({"rustc", "cargo"}.isdisjoint(report["tools"]))
         for module in test_release_fixtures.MODULES:
             self.assertIn(f"{module}.Case.test_required", report["selection"])
         self.assertIn("scripts.test_sample.Sample.test_seed", report["selection"])
