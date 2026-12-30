@@ -146,6 +146,34 @@ a {
 }
 `;
 
+export function bindSearch(form, field, submit, reset, {resume = false} = {}) {
+    const listeners = new AbortController();
+    const {signal} = listeners;
+    function restore(initial) {
+        const query = new URLSearchParams(location.search).get(field.name);
+        if (query === null || /[\r\n\0]/.test(query)) {
+            field.value = "";
+            if (!initial) reset();
+        } else {
+            field.value = query;
+            submit(query);
+        }
+    }
+    form.addEventListener("submit", event => {
+        event.preventDefault();
+        const url = new URL(location.href);
+        const value = field.value;
+        if (url.searchParams.get(field.name) !== value) {
+            url.searchParams.set(field.name, value);
+            history.pushState(null, "", url);
+        }
+        submit(value);
+    }, {signal});
+    window.addEventListener("popstate", () => restore(false), {signal});
+    if (!resume) restore(true);
+    return () => listeners.abort();
+}
+
 function start(model, api) {
     const root = document.querySelector("main");
     const nodes = new Map();
@@ -159,7 +187,7 @@ function start(model, api) {
             if (!form.parentNode) container.append(form);
             if (role === "field") {
                 const label = document.createElement("label");
-                field.name = id;
+                field.name = "q";
                 label.append(name, field);
                 node = field;
                 form.append(label);
@@ -169,10 +197,6 @@ function start(model, api) {
                 button.textContent = name;
                 node = button;
                 form.append(button);
-                form.addEventListener("submit", event => {
-                    event.preventDefault();
-                    activate(id, field.value);
-                });
             }
         } else if (role === "list") {
             const section = document.createElement("section");
@@ -228,7 +252,7 @@ function start(model, api) {
         }
         nodes.set(id, node);
     }
-    const activate = mount(model, api, ({view}) => {
+    function render({view}) {
         for (const item of view) {
             const node = nodes.get(item.id);
             if (item.emphasis !== undefined) node.classList.toggle("emphasis", item.emphasis);
@@ -271,6 +295,11 @@ function start(model, api) {
                 });
             }
         }
+    }
+    let activate = mount(model, api, render);
+    const submit = model.controls.find(control => control.role === "submit");
+    if (submit) return bindSearch(form, field, query => activate(submit.id, query), () => {
+        activate = mount(model, api, render);
     });
 }
 
@@ -365,6 +394,7 @@ export function buildWeb({model, module}, directory) {
     writeFileSync(join(directory, "style.css"), css);
     writeFileSync(join(directory, "application.mjs"), module);
     writeFileSync(join(directory, "start.mjs"), `${runtime()}
+${bindSearch}
 ${start}
 start(${JSON.stringify(model)}, api);
 `);
