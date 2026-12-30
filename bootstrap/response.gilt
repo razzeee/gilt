@@ -11,6 +11,7 @@ program {
         print("gilt package api [PROJECT] [--json]");
         print("gilt package baseline [PROJECT] --store DIR [--json]");
         print("gilt package diff [PROJECT] --store DIR [--json]");
+        print("gilt package bump [PROJECT] --store DIR [--json]");
         print("gilt build PROJECT --target native [--target web] --out DIR [--json]");
         print("gilt build PROJECT --target web --out DIR [--json]");
         print("gilt build PROJECT --target server --out DIR [--json]");
@@ -76,6 +77,10 @@ program {
             print("verification is incomplete, even if a known change requires a major bump.");
             print("Inspect `witness.allowed_by` for the revision that permits a call or result.");
             print("An `allowed_result` can break a guarantee even if the body never returns it.");
+            print("");
+            print("Run `gilt package bump --store DIR --json` to apply the minimum version.");
+            print("Check `updated` to see whether gilt changed `package.version` in `gilt.json`.");
+            print("Repeating the command against the same release and candidate writes nothing.");
             print("");
             print("## Try a file offline");
             print("");

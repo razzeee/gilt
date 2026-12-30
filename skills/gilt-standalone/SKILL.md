@@ -34,6 +34,10 @@ verification is incomplete, even if a known change requires a major bump.
 Inspect `witness.allowed_by` for the revision that permits a call or result.
 An `allowed_result` can break a guarantee even if the body never returns it.
 
+Run `gilt package bump --store DIR --json` to apply the minimum version.
+Check `updated` to see whether gilt changed `package.version` in `gilt.json`.
+Repeating the command against the same release and candidate writes nothing.
+
 ## Try a file offline
 
 Save this as `keep.gilt` in an empty directory:

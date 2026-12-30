@@ -1400,6 +1400,23 @@ on a union signature blocks the recommendation. The report keeps known
 changes and leaves `minimum_version` null. A candidate that violates its
 own contract fails verification before comparison.
 
+### Apply the minimum package version
+
+```sh
+gilt package bump sample --store releases
+gilt package bump sample --store releases --json
+```
+
+Each run verifies the candidate and compares it with the latest release.
+The command replaces only `package.version` in `gilt.json`, even if you
+entered a higher version. For example, after `1.2.3`, a minor change sets
+`1.3.0` and a major change sets `2.0.0`. The store stays unchanged.
+
+The JSON report includes the resulting `version` and an `updated` flag.
+The second run above reports `updated: false` if the inputs stayed the
+same. Unchanged content, failed checks and incomplete comparisons leave
+the manifest untouched.
+
 ### Check imports
 
 To check imports separately from an edition 1 project, list modules in
