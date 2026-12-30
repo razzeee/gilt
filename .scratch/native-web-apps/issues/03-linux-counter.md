@@ -6,7 +6,7 @@
 
 **Blocked by:** 01: Run a typed counter
 
-**Status:** ready-for-agent
+**Status:** in-progress
 
 - [ ] Launch the generated executable, activate the named button by keyboard and pointer and observe exactly one increment per action.
 - [ ] Resize the window, confirm the count and visible focus survive, then close and verify clean exit.

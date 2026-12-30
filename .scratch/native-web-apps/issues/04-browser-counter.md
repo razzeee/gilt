@@ -6,7 +6,7 @@
 
 **Blocked by:** 01: Run a typed counter
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Serve the emitted HTML, CSS and browser assets from a clean output directory. Confirm a named semantic button and an initial count of zero.
-- [ ] Use keyboard and pointer activation. Check one increment per action, visible focus and an accessible updated count.
+- [x] Serve the emitted HTML, CSS and browser assets from a clean output directory. Confirm a named semantic button and an initial count of zero.
+- [x] Use keyboard and pointer activation. Check one increment per action, visible focus and an accessible updated count.
