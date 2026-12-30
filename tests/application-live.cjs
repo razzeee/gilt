@@ -46,6 +46,7 @@ async function check(compiler) {
         page.on("pageerror", error => errors.push(error.message));
         await page.goto(url);
         const field = page.getByRole("textbox", {name: "Query"});
+        const compact = page.getByRole("switch", {name: "Compact view"});
         const status = page.getByRole("status", {name: "Results"});
         const links = page.getByRole("list", {name: "Results"}).getByRole("link");
         async function submit(query, click = false) {
@@ -69,7 +70,10 @@ async function check(compiler) {
         const first = await submit("first");
         const term = "東京 & e\u0301";
         const second = await submit(term, true);
+        await compact.press("Space");
         await finish(second, {rows: [row]});
+        assert(await compact.isChecked());
+        assert.equal(await page.evaluate(() => localStorage.getItem("gilt:catalog:compact_view")), "1");
         assert.equal(await status.innerText(), `Books matching ${term}`);
         await finish(first, {rows: []});
         assert.deepEqual(await links.allTextContents(), [row.title]);
@@ -85,8 +89,10 @@ async function check(compiler) {
         assert.equal(await status.innerText(), "No books match missing.");
         assert.equal(await links.count(), 0);
         await page.goto(url);
+        assert(await compact.isChecked());
         const previous = await submit("previous");
         await page.goBack();
+        assert(await compact.isChecked());
         await page.getByText("Enter a title or leave it blank to see all books.").waitFor();
         await finish(previous, {rows: [row]});
         assert.equal(await status.innerText(), "Enter a title or leave it blank to see all books.");

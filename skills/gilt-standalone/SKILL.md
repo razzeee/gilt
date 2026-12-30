@@ -49,6 +49,9 @@ For live results, set `service` in `results.json` to an object with `url`,
 loopback HTTP. Keep the reviewed `search.contracts.json` beside `search.gilt`.
 Native live builds need libcurl and JSON-GLib 1.10 development files.
 
+Pass `compact_view` to toggle compact rows. Replay skips storage.
+Reopen the desktop app or reload the page to check the saved switch.
+
 Run `gilt build examples/catalog --target server --out catalog-site` and
 `node catalog-site/server.mjs 8000`. Open `http://127.0.0.1:8000/?q=Tokyo`
 with scripts disabled. Search for `Paris` to see the next result in HTML.

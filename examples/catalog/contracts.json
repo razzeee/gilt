@@ -13,7 +13,11 @@
       },
       "update": {
         "parameters": [["state","u8"], ["message","u8"]], "returns": "u8", "requires": [],
-        "ensures": ["(result == message)"]
+        "ensures": [
+          "((message != 3) || ((result % 4) == (state % 4)))",
+          "((message == 3) || ((result % 4) == (message % 4)))",
+          "((result >= 4) == ((state >= 4) != (message == 3)))"
+        ]
       },
       "field_query": {
         "parameters": [["state","u8"]], "returns": "bool", "requires": [],
@@ -23,13 +27,21 @@
         "parameters": [["state","u8"], ["empty","bool"]], "returns": "u8", "requires": [],
         "ensures": ["(result == if empty { 1 } else { 2 })"]
       },
+      "switch_compact_view": {
+        "parameters": [["state","u8"]], "returns": "u8", "requires": [],
+        "ensures": ["(result == 3)"]
+      },
+      "checked_compact_view": {
+        "parameters": [["state","u8"]], "returns": "bool", "requires": [],
+        "ensures": ["(result == (state >= 4))"]
+      },
       "list_results": {
         "parameters": [["state","u8"], ["key","u64"], ["contains","bool"]], "returns": "bool", "requires": [],
-        "ensures": ["(result == ((state == 1) || ((state == 2) && contains)))"]
+        "ensures": ["(result == (((state % 4) == 1) || (((state % 4) == 2) && contains)))"]
       },
       "status_results": {
         "parameters": [["state","u8"], ["count","u64"]], "returns": "u8", "requires": [],
-        "ensures": ["(result == if (state == 0) { 0 } else { if (count == 0) { 3 } else { state } })"]
+        "ensures": ["(result == if ((state % 4) == 0) { 0 } else { if (count == 0) { 3 } else { (state % 4) } })"]
       }
     }
   }

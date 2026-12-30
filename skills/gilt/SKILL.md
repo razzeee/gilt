@@ -90,6 +90,13 @@ Keep `search.gilt` and its reviewed `search.contracts.json` in the project
 root. The build proves the ticket decisions. Test the transport separately.
 Native live builds also need libcurl and JSON-GLib 1.10 development files.
 
+Set `"compact": "compact_view"` in the list JSON to reduce row spacing
+when `checked_compact_view` is true. Add `"preferences": "catalog"` to
+save that switch in the app's configuration directory on Linux or in
+the browser's local storage. Choose a unique app ID of up to 63 lowercase
+ASCII letters, digits, underscores or hyphens, starting with a letter.
+Only one switch can persist. Replay skips storage.
+
 Run `second/gilt-driver build examples/catalog --target server --out catalog-site`
 and `node catalog-site/server.mjs 8000`. Open `http://127.0.0.1:8000/?q=Tokyo`
 with scripts disabled. The server renders the shared view for each GET.

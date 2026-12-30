@@ -62,11 +62,14 @@ export function validateRows(rows, file) {
 function collection(root, id) {
     const file = join(root, `${id}.json`);
     if (realpathSync(file) !== file) throw Error(`expected a project-local list: ${file}`);
-    const {rows, statuses, service, loading, failure} = JSON.parse(readFileSync(file, "utf8"));
+    const {rows, statuses, compact, preferences, service, loading, failure} = JSON.parse(readFileSync(file, "utf8"));
+    if (preferences !== undefined && (compact === undefined || typeof preferences !== "string"
+        || !/^[a-z][a-z0-9_-]{0,62}$/.test(preferences)))
+        throw Error(`${file}: preferences needs an app identifier and a compact switch`);
     const valid = value => typeof value === "string" && value.isWellFormed() && !value.includes("\0");
     if (!Array.isArray(statuses) || !statuses.length || !statuses.every(valid))
         throw Error(`${file}: expected rows and status strings`);
-    if (service === undefined) return {rows: validateRows(rows, file), statuses};
+    if (service === undefined) return {rows: validateRows(rows, file), statuses, compact, preferences};
     const {url, maxBytes, maxRows, timeoutMs} = service ?? {};
     if (!valid(url) || !URL.canParse(url) || new URL(url).href !== url ||
         !/^(?:http:\/\/127\.0\.0\.1:\d+|https:\/\/[a-z0-9.-]+(?::\d+)?)\/[a-zA-Z0-9/_-]*$/.test(url) ||
@@ -77,7 +80,7 @@ function collection(root, id) {
             throw Error(`${file}: expected ${key} between 1 and ${limit}`);
     }
     if (!valid(loading) || !valid(failure)) throw Error(`${file}: expected loading and failure strings`);
-    return {rows: [], statuses, loading, failure, service: {url, maxBytes, maxRows, timeoutMs}};
+    return {rows: [], statuses, compact, preferences, loading, failure, service: {url, maxBytes, maxRows, timeoutMs}};
 }
 
 export async function fetchRows({url, maxBytes, maxRows, timeoutMs}, query) {
@@ -172,7 +175,17 @@ function bindings(functions, bodies, file, source, root, targets) {
     const service = controls.find(c => c.service)?.service;
     if (service && controls.filter(c => c.role === "list").length !== 1)
         throw Error(`${file}: a live service requires one list`);
-    return {state, message, effect, controls, service};
+    let preference;
+    for (const list of controls.filter(c => c.compact !== undefined)) {
+        const toggle = controls.find(c => c.role === "switch" && c.id === list.compact);
+        if (!toggle) invalid(list.fn, `expected a switch for compact rows in ${list.id}.json`);
+        if (list.preferences) {
+            if (preference) invalid(list.fn, "expected only one compact preference per application");
+            preference = {app: list.preferences, ...toggle};
+        }
+        list.compact = toggle.checked;
+    }
+    return {state, message, effect, controls, preference, service};
 }
 
 export function compileApplication(project, targets = ["native"]) {
@@ -267,7 +280,7 @@ export function mount(model, api, commit, transport = fetchRows) {
     function render(next) {
         const handlers = new Map();
         const view = model.controls.map(({id, name, role, fn, checked, max, enabled, emphasis,
-                                          rows, statuses, status, loading, failure}) => {
+                                          rows, statuses, status, compact, loading, failure}) => {
             if (role === "list") {
                 const visible = (accepted ?? rows).filter(row =>
                     api[fn](next, BigInt(row.id), !!accepted || row.title.includes(submitted)));
@@ -276,7 +289,8 @@ export function mount(model, api, commit, transport = fetchRows) {
                 let label = template.replaceAll("{query}", () => submitted);
                 if (active || failed) label = (active ? loading : failure).replaceAll("{query}", () => requested)
                     + (accepted ? ` ${label}` : "");
-                return {id, role, name, rows: visible, status: label, ...(failed && {failed})};
+                return {id, role, name, rows: visible, compact: compact && api[compact](next),
+                    status: label, ...(failed && {failed})};
             }
             if (role === "field") return {id, role, name, required: api[fn](next), value: submitted};
             if (role === "submit") {
@@ -361,8 +375,8 @@ export function mount(model, api, commit, transport = fetchRows) {
 
 function build(project, args) {
     const hosts = new Map([
-        ["native", {emit: buildNative, service: "gtk4"}],
-        ["web", {emit: buildWeb, service: "dom"}],
+        ["native", {emit: buildNative, service: "gtk4", storage: "preference_file"}],
+        ["web", {emit: buildWeb, service: "dom", storage: "localStorage"}],
         ["server", {emit: buildServer, service: "node:http"}],
     ]);
     const targets = [];
@@ -392,17 +406,24 @@ function build(project, args) {
     if (proof?.status !== "passed") throw Error(`incomplete source proof for ${application}`);
     if (!source.equals(readFileSync(join(root, application))) || !manifest.equals(readFileSync(join(root, "gilt.json"))))
         throw Error("application changed during verification");
-    const service = compiled.model.service;
+    const http = compiled.model.service;
     const report = {
         compiler: {version: run("gilt-driver", "--version").toString().trim(),
             sha256: sha256(readFileSync(join(stage, "gilt-driver")))},
         source: application, source_sha256: sha256(source),
         source_proof: {status: proof.status},
         search_proof: compiled.searchProof,
-        targets: targets.map(target => ({target,
-            required_services: [hosts.get(target).service,
-                ...(service ? ["std.v1.http", "json", "std.v1.clock"] : [])],
-            limits: {messages_per_activation: 65536, http: service}})),
+        targets: targets.map(target => {
+            const {service, storage} = hosts.get(target);
+            const required_services = [service];
+            const limits = {messages_per_activation: 65536, http};
+            if (compiled.model.preference && storage) {
+                required_services.push(storage);
+                limits.preference_bytes = 1;
+            }
+            if (http) required_services.push("std.v1.http", "json", "std.v1.clock");
+            return {target, required_services, limits};
+        }),
     };
     const destination = resolve(output);
     if (lstatSync(destination, {throwIfNoEntry: false})) throw Error(`output already exists: ${output}`);

@@ -146,6 +146,9 @@ ul {
 li {
     padding-block: .5em;
 }
+.compact li {
+    padding-block: .1em;
+}
 li a {
     display: block;
 }
@@ -188,6 +191,11 @@ function start(model, api) {
     const form = document.createElement("form");
     const field = document.createElement("input");
     const lists = new Map();
+    const {preference} = model;
+    const key = preference && `gilt:${preference.app}:${preference.id}`;
+    const error = document.createElement("div");
+    error.role = "alert";
+    error.hidden = true;
     for (const {id, role, name, parent} of model.controls) {
         const container = parent ? nodes.get(parent) : root;
         let node;
@@ -243,9 +251,20 @@ function start(model, api) {
             node = document.createElement("input");
             node.type = "checkbox";
             node.role = "switch";
-            node.addEventListener("change", () => activate(id));
+            node.addEventListener("change", () => {
+                activate(id);
+                if (id !== preference?.id) return;
+                try {
+                    localStorage.setItem(key, node.checked ? "1" : "0");
+                    error.hidden = true;
+                } catch {
+                    error.hidden = false;
+                    error.textContent = `Could not save ${name}.`;
+                }
+            });
             label.append(name, node);
             container.append(label);
+            if (id === preference?.id) container.append(error);
         } else if (role === "progress") {
             const label = document.createElement("label");
             label.className = "meter";
@@ -281,6 +300,7 @@ function start(model, api) {
             if (role === "field") field.required = required;
             if (role === "list") {
                 const group = lists.get(id);
+                group.list.classList.toggle("compact", !!item.compact);
                 if (group.status.textContent !== status) group.status.textContent = status;
                 const visible = new Set(rows.map(row => row.id));
                 for (const [key, item] of group.items) {
@@ -305,10 +325,22 @@ function start(model, api) {
         }
     }
     let activate = mount(model, api, render);
+    if (preference) {
+        let saved;
+        try {
+            saved = localStorage.getItem(key);
+        } catch {
+            saved = null;
+        }
+        if ((saved === "0" || saved === "1") && nodes.get(preference.id).checked !== (saved === "1"))
+            activate(preference.id);
+    }
     const submit = model.controls.find(control => control.role === "submit");
     if (submit) return bindSearch(form, field, query => activate(submit.id, query), () => {
         activate.dispose();
+        const checked = preference && nodes.get(preference.id).checked;
         activate = mount(model, api, render);
+        if (preference && nodes.get(preference.id).checked !== checked) activate(preference.id);
     });
 }
 
