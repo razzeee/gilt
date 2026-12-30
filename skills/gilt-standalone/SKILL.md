@@ -29,6 +29,8 @@ allows a first release at 1.0.0. The command writes no release.
 Run `gilt package diff --store DIR --json` before editing the version.
 Read `minimum_version` only on success. Exit 3 means the comparison or
 verification is incomplete, even if a known change requires a major bump.
+Inspect `witness.allowed_by` for the revision that permits a call or result.
+An `allowed_result` can break a guarantee even if the body never returns it.
 
 ## Try a file offline
 

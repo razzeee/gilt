@@ -310,7 +310,9 @@ the candidate nor checks compatibility. Keep exact review for ordinary edits.
 Run `gilt package diff --store DIR --json` before editing the version.
 Inspect `changes` and `minimum_version`. A completed major comparison
 exits 0. Exit 3 blocks a version recommendation even if the report lists
-a breaking change. Changed promises and contract helpers need further proof.
+a breaking change. For integer and boolean promises, check `witness.inputs`
+and `witness.allowed_by`. An `allowed_result` shows what a contract permits.
+The function body may never return that value.
 
 Use `second/gilt-driver prove examples/broken.gilt --json` to inspect a failure.
 Standalone `prove` and single-file `build` report source errors with `source`, `start`,

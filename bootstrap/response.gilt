@@ -60,6 +60,9 @@ program {
             print("Add guides in `guides/*.md`. Repeat `--include PROJECT` for a shared HTML");
             print("preview. Copy the whole `.gilt/docs` directory to search offline.");
             print("Check each export's proof status. Missing Z3 leaves proofs incomplete.");
+            print("Use `package.examples` to map exports to exact same-file test IDs.");
+            print("Write `test boundary { discount(50) == 50 }` with literal arguments and");
+            print("result. Check `exports[id].examples` separately from the proof.");
             print("");
             print("Run `gilt package baseline --store DIR --json` with Node.js and Z3 to verify");
             print("the candidate against its own contract map and read the last release.");
@@ -69,6 +72,8 @@ program {
             print("Run `gilt package diff --store DIR --json` before editing the version.");
             print("Read `minimum_version` only on success. Exit 3 means the comparison or");
             print("verification is incomplete, even if a known change requires a major bump.");
+            print("Inspect `witness.allowed_by` for the revision that permits a call or result.");
+            print("An `allowed_result` can break a guarantee even if the body never returns it.");
             print("");
             print("## Try a file offline");
             print("");
