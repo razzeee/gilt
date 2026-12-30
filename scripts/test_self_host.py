@@ -8730,6 +8730,99 @@ test uint64 {boolean(byte(2)<3)}"""
                     self.assertNotEqual(replay.returncode, 0)
                     self.assertIn("endpoint", replay.stderr)
 
+    def test_scalar_alias_layouts(self):
+        types = (("byte", "u8", 0, 255), ("uint8", "u8", 0, 255),
+                 ("uint16", "u16", 0, 65535), ("uint32", "u32", 0, 4294967295),
+                 ("uint64", "u64", 0, 18446744073709551615),
+                 ("int8", "i8", -128, 127), ("int16", "i16", -32768, 32767),
+                 ("int32", "i32", -2147483648, 2147483647),
+                 ("int64", "i64", -9223372036854775808, 9223372036854775807))
+        declarations = []
+        expected = {}
+        for alias, width, low, high in types:
+            name = f"keep_{alias}"
+            declarations.append(f"fn {name}(x:{alias})->{width} {{x}}")
+            declarations.append(f"test bounds_{alias} {{{name}({low})=={low} && {name}({high})=={high}}}")
+            expected[name] = {"parameters": [["x", width]], "returns": width, "requires": [], "ensures": []}
+        self.source.write_text("\n".join(declarations))
+        snapshot = self.work / "widths.json"
+        run(self.tool, "baseline", self.source, "--out", snapshot, check=True)
+        self.assertEqual(json.loads(snapshot.read_text())["functions"], expected)
+        run(self.tool, "fmt", self.source, check=True)
+        for alias, width, _, _ in types:
+            self.assertIn(f"fn keep_{alias}(x: {width}) -> {width}", self.source.read_text())
+        run(self.tool, "samples", self.source, check=True)
+        run(self.tool, "prove", self.source, "--baseline", snapshot, check=True)
+        for invalid, code, expression in (("fn bad(x:int)->int {x}", "syntax", "int"),
+                                          ("fn bad(x:u8)->i8 {x}", "type", "x"),
+                                          ("fn bad(x:u16)->u32 {x+1}", "type", "x+1"),
+                                          ("test default {256==256}", "type", "256")):
+            self.source.write_text(invalid)
+            failed = run(self.tool, "test", self.source, "--json")
+            self.assertEqual(failed.returncode, 1, invalid)
+            error, = json.loads(failed.stdout)["diagnostics"]
+            self.assertEqual((error["code"], invalid[error["start"]:error["end"]]), (code, expression))
+
+    def test_scalar_conversion_literals(self):
+        self.source.write_text("""fn low()->int16 {convert<int16>(-32768)}
+fn high()->uint32 {convert<uint32>(4294967294 + 1)}
+test bounds {low() == -32768 && high() == 4294967295 && convert<uint16>(256) == 256}
+""")
+        run(self.tool, "fmt", self.source, check=True)
+        self.assertIn("convert<i16>(-32768)", self.source.read_text())
+        run(self.tool, "test", self.source, "--json", check=True)
+        run(self.tool, "prove", self.source, check=True)
+        for expression in ("convert<i16>(32768)", "convert<i16>(-32769)", "convert<i16>(true)"):
+            self.source.write_text(f"fn bad()->i16 {{if false {{{expression}}} else {{0}}}}")
+            failed = run(self.tool, "test", self.source, "--json")
+            self.assertEqual(failed.returncode, 1, failed)
+            error, = json.loads(failed.stdout)["diagnostics"]
+            self.assertEqual(error["code"], "type")
+            self.assertIn(self.source.read_text()[error["start"]:error["end"]], expression)
+
+    def test_scalar_contract_conversion(self):
+        source = """fn offset(x:int8)->byte ensures convert<int16>(result)==x+128; {
+    convert<uint8>(convert<int16>(x)+128)
+}
+test endpoints {offset(-128)==0 && offset(127)==255}
+"""
+        self.source.write_text(source)
+        snapshot = self.work / "offset.json"
+        run(self.tool, "baseline", self.source, "--out", snapshot, check=True)
+        self.assertEqual(json.loads(snapshot.read_text())["functions"], {
+            "offset": {"parameters": [["x", "i8"]], "returns": "u8", "requires": [],
+                       "ensures": ["(convert<i16>(result) == (x + 128))"]}})
+        run(self.tool, "fmt", self.source, check=True)
+        run(self.tool, "prove", self.source, "--baseline", snapshot, check=True)
+        report = json.loads(run(self.tool, "test", self.source, "--json", check=True).stdout)
+        self.assertEqual(report["functions"], [
+            {"name": "offset", "status": "verified", "admitted_inputs": 256, "total_inputs": 256}])
+        self.assertEqual(report["tests_passed"], 1)
+
+    def test_scalar_boundary_diagnostics(self):
+        for statement, expression, code in (
+                ("{x+1}", "x+1", "arithmetic"),
+                ("ensures convert<int8>(x+1)==x+1; {x}", "convert<int8>(x+1)", "conversion-range")):
+            source = f"fn f(x:int8)->i8 {statement}"
+            self.source.write_text(source)
+            for command in ("check", "prove"):
+                with self.subTest(command=command, expression=expression):
+                    failed = run(self.tool, command, self.source, "--json")
+                    self.assertEqual(failed.returncode, 1, failed)
+                    report = json.loads(failed.stdout)
+                    error, = report["diagnostics"]
+                    self.assertEqual(error["code"], code)
+                    self.assertEqual(source[error["start"]:error["end"]], expression)
+                    self.assertEqual(int(error["counterexample"]["x"]), 127)
+                    if command == "prove":
+                        self.assertTrue(report["functions"][0]["counterexample_replayed"])
+                    else:
+                        self.assertEqual(report["functions"][0]["admitted_inputs"], 256)
+            self.source.write_text(source + "\ntest endpoint {f(127)==127}\n")
+            failed = run(self.tool, "samples", self.source)
+            self.assertNotEqual(failed.returncode, 0)
+            self.assertIn("endpoint", failed.stdout + failed.stderr)
+
     def test_installed_signed_literals(self):
         for bits in (8, 16, 32, 64):
             low = -(1 << (bits-1))
