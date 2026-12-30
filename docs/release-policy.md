@@ -35,14 +35,43 @@ Before any public transfer, including an expiring upload:
    those facts. Require a new inventory and approval for any change of
    scope. Obtain the authenticated `matching_source` result for these exact
    bytes only after checking all source obligations.
-3. In the trusted workflow call
+3. Check both archives, including their member names, metadata and contents,
+   the manifest and the inventory in private. Record their digests in a
+   `Candidate` from that review. Keep it independent of the files submitted
+   for transfer. Never use a candidate's own digest list as the review.
+4. In the trusted workflow call
    [`require_transfer`](../scripts/trial_review.py) with the policy, binary
    and source paths, that result, reviewer principal, allowed signers path
-   and signature path. It checks both archives, the manifest, the project
-   grant and every executable's dynamic dependencies. Stop on any error.
+   and signature path. Pass the reviewed candidate, proposed public output
+   and private values as shown below. It checks both archives, the manifest,
+   the project grant and every executable's dynamic dependencies. Stop on
+   any error.
    Transfer only the immutable files identified by the returned inventory
    result. Offer the source and manifest with the binary at no extra charge.
    Repeat for each transfer. Release signing still requires qualification.
+
+```python
+from trial_review import public_output, require_transfer
+
+output = public_output(reviewed, policy.workflow)
+result = require_transfer(
+    policy, trial, source, matching_source, reviewer, signers, signature,
+    reviewed=reviewed, output=output, private_values=private_values)
+```
+
+Use the public names `gilt-VERSION-HOST.tar.gz`, its `.json` manifest and
+`gilt-VERSION-source.tar.gz`. Keep the working directory private. Supply
+`private_values` as a tuple of nonempty byte strings from the private build
+configuration. Include local paths, machine and operator identifiers, network
+addresses and credentials. Literal checks cannot identify unknown values or
+arbitrary encodings. Review the bytes before recording their digests.
+
+Keep all commands and their diagnostics in private logs. After the check
+passes, emit only `output["workflow"]` to the public job log. Use the exact
+`receipt.json` and `release-notes.md` bytes in `output` for those files.
+The receipt identifies the candidate and trusted GitHub workflow. Raw build
+receipts, host reports, signer lists and configuration stay private.
+Never upload the whole working directory.
 
 Exercise the gate privately with `ssh-keygen` and `readelf` on `PATH`.
 Set `trial` and `source` to the archive paths and `revision` to the
@@ -80,8 +109,9 @@ the trusted workflow. A failed decision raises `ValueError`. Stop on any error.
    the inventory requires fresh review. For every build, `inventory` must
    reconcile both archives and linked components with that inventory.
    `matching_source` must establish that the source and notices meet all
-   obligations. An ordinary edit can reuse unchanged inventory approval,
-   but both checks must cover the new bytes.
+   obligations. `privacy` must cover the exact reviewed bytes and workflow.
+   An ordinary edit can reuse unchanged inventory approval, but all three
+   checks must cover the new bytes.
 2. `require_qualification` also requires the self-hosted and Rust reference
    checks, compatibility and performance decisions, clean and independent
    rebuilds, a native host run and an upgrade check. Each must report
