@@ -302,35 +302,34 @@ fn dependency_pins_and_unsupported_modes_fail_before_publication() {
 }
 
 #[test]
-fn mismatched_soname_prevents_publication_even_with_valid_pins() {
-    let temp = fixture();
-    let root = temp.path();
-    let package = root.join("shift");
-    assert!(
-        Command::new("gcc")
-            .current_dir(&package)
-            .args([
-                "-shared",
-                "-fPIC",
-                "-Wl,-soname,libother.so",
-                "shift.c",
-                "-o",
-                "libshift.so"
-            ])
-            .status()
-            .unwrap()
-            .success()
-    );
-    let manifest = package.join("gilt.json");
-    let mut m: Value = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
-    m["native"]["library_sha256"] = hash(fs::read(package.join("libshift.so")).unwrap()).into();
-    fs::write(&manifest, m.to_string()).unwrap();
-    let app = root.join("gilt.json");
-    let mut a: Value = serde_json::from_slice(&fs::read(&app).unwrap()).unwrap();
-    a["trusted_native"]["shift"] = hash(m.to_string()).into();
-    fs::write(app, a.to_string()).unwrap();
-    assert!(invoke(root, &["--out", "bad"], false).contains("SONAME"));
-    assert!(!root.join("bad").exists());
+fn incompatible_library_prevents_publication_even_with_valid_pins() {
+    for (flags, reason) in [
+        (&["-shared", "-Wl,-soname,libother.so"][..], "SONAME"),
+        (&["-c"], "ELF shared library"),
+    ] {
+        let temp = fixture();
+        let root = temp.path();
+        let package = root.join("shift");
+        assert!(
+            Command::new("gcc")
+                .current_dir(&package)
+                .args(flags)
+                .args(["-fPIC", "shift.c", "-o", "libshift.so"])
+                .status()
+                .unwrap()
+                .success()
+        );
+        let manifest = package.join("gilt.json");
+        let mut m: Value = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+        m["native"]["library_sha256"] = hash(fs::read(package.join("libshift.so")).unwrap()).into();
+        fs::write(&manifest, m.to_string()).unwrap();
+        let app = root.join("gilt.json");
+        let mut a: Value = serde_json::from_slice(&fs::read(&app).unwrap()).unwrap();
+        a["trusted_native"]["shift"] = hash(m.to_string()).into();
+        fs::write(app, a.to_string()).unwrap();
+        assert!(invoke(root, &["--out", "bad"], false).contains(reason));
+        assert!(!root.join("bad").exists());
+    }
 }
 
 #[test]

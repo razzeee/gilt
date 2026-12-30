@@ -579,7 +579,11 @@ fn compile_linked(
         .stdout(Stdio::null())
         .stderr(File::create(log).map_err(|e| e.to_string())?);
     let _build = profile::span("native.compile");
-    run(compile)
+    run(compile)?;
+    if let Some(binding) = binding {
+        binding.check_dependency(binary)?;
+    }
+    Ok(())
 }
 
 fn wire(value: &Value) -> String {

@@ -91,6 +91,33 @@ impl Declaration {
 }
 
 impl NativeLibrary {
+    fn headers(path: &Path) -> Result<String, String> {
+        let output = Command::new("readelf")
+            .env("LC_ALL", "C")
+            .args(["-h", "-d", "-W"])
+            .arg(path)
+            .output()
+            .map_err(|e| format!("readelf: {e}"))?;
+        if !output.status.success() {
+            return Err(format!(
+                "readelf: {}",
+                String::from_utf8_lossy(&output.stderr)
+            ));
+        }
+        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    }
+
+    pub(crate) fn check_dependency(&self, binary: &Path) -> Result<(), String> {
+        let name = format!("[{}]", self.name);
+        if !Self::headers(binary)?
+            .lines()
+            .any(|line| line.contains("(NEEDED)") && line.ends_with(&name))
+        {
+            return Err(format!("native {}: missing dynamic dependency", self.name));
+        }
+        Ok(())
+    }
+
     pub(super) fn definitions(&self) -> String {
         format!(
             "#ifdef GILT_STREAM_NATIVE\n#define NATIVE_LIMIT {}ULL\n{HEADER}\n{}\n#endif\n",
@@ -104,23 +131,27 @@ impl NativeLibrary {
         fs::write(&adapter, format!("{HEADER}\n{}", self.adapter)).map_err(|e| e.to_string())?;
         let library = dir.join(&self.name);
         fs::write(&library, &self.library).map_err(|e| e.to_string())?;
-        let headers = Command::new("readelf")
-            .env("LC_ALL", "C")
-            .arg("-d")
-            .arg(&library)
-            .output()
-            .map_err(|e| format!("readelf: {e}"))?;
-        if !headers.status.success()
-            || String::from_utf8_lossy(&headers.stdout)
+        let headers = Self::headers(&library)?;
+        if !headers
+            .lines()
+            .any(|line| line.split_whitespace().take(2).eq(["Type:", "DYN"]))
+            || !headers
                 .lines()
-                .any(|line| {
-                    line.contains("(SONAME)") && !line.ends_with(&format!("[{}]", self.name))
-                })
+                .any(|line| line.starts_with("Dynamic section at offset"))
+            || headers.lines().any(|line| {
+                line.contains("(FLAGS_1)") && line.split_whitespace().any(|flag| flag == "PIE")
+            })
         {
             return Err(format!(
-                "native {}: incompatible library or SONAME",
+                "native {}: expected an ELF shared library with a dynamic section",
                 self.name
             ));
+        }
+        if headers
+            .lines()
+            .any(|line| line.contains("(SONAME)") && !line.ends_with(&format!("[{}]", self.name)))
+        {
+            return Err(format!("native {}: incompatible SONAME", self.name));
         }
         command
             .current_dir(dir)
