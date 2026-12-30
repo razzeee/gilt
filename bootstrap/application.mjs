@@ -366,7 +366,11 @@ export function mount(model, api, commit, transport = fetchRows) {
             draining = false;
         }
     }
+    activate.retry = () => {
+        if (failed) return activate(model.controls.find(control => control.role === "submit").id, requested);
+    };
     activate.dispose = () => {
+        failed = false;
         if (model.service) active = api.cancel_active(active);
         actions.clear();
     };

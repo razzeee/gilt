@@ -135,6 +135,10 @@ section output {
     font: inherit;
     font-weight: 600;
 }
+section button:not([hidden]) {
+    display: block;
+    margin-block-start: .5em;
+}
 ul {
     max-block-size: max(48svh, 8em);
     overflow: auto;
@@ -220,10 +224,22 @@ function start(model, api) {
             const list = document.createElement("ul");
             status.setAttribute("aria-label", name);
             list.setAttribute("aria-label", name);
-            section.append(status, list);
+            section.append(status);
+            let retry;
+            if (model.service) {
+                retry = document.createElement("button");
+                retry.type = "button";
+                retry.textContent = "Retry";
+                retry.addEventListener("click", () => {
+                    field.focus();
+                    activate.retry();
+                });
+                section.append(retry);
+            }
+            section.append(list);
             node = section;
             container.append(section);
-            lists.set(id, {status, list, items: new Map()});
+            lists.set(id, {status, retry, list, items: new Map()});
         } else if (role === "button") {
             const button = document.createElement("button");
             button.type = "button";
@@ -300,6 +316,7 @@ function start(model, api) {
             if (role === "field") field.required = required;
             if (role === "list") {
                 const group = lists.get(id);
+                if (group.retry) group.retry.hidden = !item.failed;
                 group.list.classList.toggle("compact", !!item.compact);
                 if (group.status.textContent !== status) group.status.textContent = status;
                 const visible = new Set(rows.map(row => row.id));
