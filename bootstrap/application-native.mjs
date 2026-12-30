@@ -55,7 +55,7 @@ function control({role, name}, index) {
     throw Error(`unsupported native control: ${role}`);
 }
 
-function render({role, fn, type, enabled, checked, max}, index) {
+function render({role, fn, type, enabled, checked, max, compact}, index) {
     const value = `gilt_${fn}(state)`;
     if (role === "row" || role === "column") return `    gtk_box_set_spacing(GTK_BOX(widgets[${index}]), ${value});`;
     if (role === "notice") return `    {
@@ -90,19 +90,23 @@ function render({role, fn, type, enabled, checked, max}, index) {
     if (role === "field") return `    required = ${value};
     gtk_accessible_update_property(GTK_ACCESSIBLE(widgets[${index}]), GTK_ACCESSIBLE_PROPERTY_REQUIRED, required, -1);`;
     if (role === "submit") return "";
-    if (role === "list") return `    update_list(&list${index});`;
+    if (role === "list") return `    update_list(&list${index}, ${compact ? `gilt_${compact}(state) ? 0 : 6` : 0});`;
     if (type === "bool") return `    gtk_label_set_text(GTK_LABEL(widgets[${index}]), ${value} ? "true" : "false");`;
     return `    g_snprintf(text, sizeof text, "%llu", (U)${value});
     gtk_label_set_text(GTK_LABEL(widgets[${index}]), text);`;
 }
 
-function append(item, index, controls) {
+function append(item, index, controls, toggle) {
     const parent = item.parent ? `widgets[${controls.findIndex(c => c.id === item.parent)}]` : "box";
     const widget = ["switch", "progress"].includes(item.role) ? `group${index}` : `widgets[${index}]`;
     const center = ["text", "button"].includes(item.role);
     return `${control(item, index)}
     ${center ? `gtk_widget_set_halign(${widget}, GTK_ALIGN_CENTER);` : ""}
-    gtk_box_append(GTK_BOX(${parent}), ${widget});`;
+    gtk_box_append(GTK_BOX(${parent}), ${widget});${index === toggle ? `
+    save_error = gtk_label_new(${literal(`Could not save ${item.name}.`)});
+    gtk_label_set_wrap(GTK_LABEL(save_error), TRUE);
+    gtk_widget_set_visible(save_error, FALSE);
+    gtk_box_append(GTK_BOX(${parent}), save_error);` : ""}`;
 }
 
 function style({role, emphasis}, index) {
@@ -165,11 +169,13 @@ static GtkWidget *create_list(List *list, const char *name) {
     return box;
 }
 
-static void update_list(List *list) {
+static void update_list(List *list, int spacing) {
     size_t count = 0;
     for (size_t i = 0; i < list->length; i++) {
         Item *item = &list->items[i];
         gboolean visible = list->visible(state, item->key, strstr(item->title, submitted) != NULL);
+        gtk_widget_set_margin_top(item->row, spacing);
+        gtk_widget_set_margin_bottom(item->row, spacing);
         gtk_widget_set_visible(item->row, visible);
         if (visible) count++;
     }
@@ -190,8 +196,46 @@ static void update_list(List *list) {
 }`;
 }
 
+function storage({app, id, checked}) {
+    return `
+#include <fcntl.h>
+#include <unistd.h>
+#include <glib/gstdio.h>
+
+static GtkWidget *save_error;
+
+static char *preference_path(void) {
+    return g_build_filename(g_get_user_config_dir(), "gilt", ${literal(app)}, ${literal(id)}, NULL);
+}
+
+static gboolean should_toggle(void) {
+    g_autofree char *path = preference_path();
+    int fd = g_open(path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW, 0);
+    if (fd < 0) return FALSE;
+    char value[2];
+    ssize_t length = read(fd, value, sizeof value);
+    close(fd);
+    return length == 1 && (value[0] == '0' || value[0] == '1') &&
+        gilt_${checked}(state) != (value[0] == '1');
+}
+
+static void save_preference(void) {
+    g_autofree char *path = preference_path();
+    g_autofree char *directory = g_path_get_dirname(path);
+    const char *value = gilt_${checked}(state) ? "1" : "0";
+    gboolean saved = g_mkdir_with_parents(directory, 0700) == 0 &&
+        g_file_set_contents_full(path, value, 1, G_FILE_SET_CONTENTS_CONSISTENT, 0600, NULL);
+    gtk_widget_set_visible(save_error, !saved);
+#if GTK_CHECK_VERSION(4, 14, 0)
+    if (!saved) gtk_accessible_announce(GTK_ACCESSIBLE(gtk_widget_get_root(save_error)), gtk_label_get_text(GTK_LABEL(save_error)),
+        GTK_ACCESSIBLE_ANNOUNCEMENT_PRIORITY_MEDIUM);
+#endif
+}`;
+}
+
 function application({model, native, title}) {
-    const {controls, effect, message} = model;
+    const {controls, effect, message, preference} = model;
+    const toggle = preference && controls.findIndex(c => c.id === preference.id);
     const field = controls.findIndex(c => c.role === "field");
     const submit = controls.find(c => c.role === "submit");
     const name = title.charAt(0).toUpperCase() + title.slice(1);
@@ -212,6 +256,7 @@ static gboolean rendering;
 ${submit ? `static char *submitted;
 static gboolean required;` : ""}
 ${lists(controls, model.state)}
+${preference ? storage(preference) : ""}
 
 static void render(U next) {
     char text[32];
@@ -233,7 +278,9 @@ static void dispatch(U message) {
 }
 
 static void toggled(GtkSwitch *widget, GParamSpec *property, gpointer data) {
-    if (!rendering) dispatch(*(U *)data);
+    if (rendering) return;
+    dispatch(*(U *)data);
+    ${preference ? `if (GTK_WIDGET(widget) == widgets[${toggle}]) save_preference();` : ""}
 }
 static void clicked(GtkButton *button, gpointer data) {
     dispatch(*(U *)data);
@@ -265,9 +312,10 @@ static void activate(GtkApplication *app, gpointer data) {
     gtk_widget_set_margin_start(box, 18);
     gtk_widget_set_margin_end(box, 18);
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroll), box);
-${controls.map(append).join("\n")}
+${controls.map((item, index) => append(item, index, controls, toggle)).join("\n")}
     ${submit ? `submitted = g_strdup("");` : ""}
     render(gilt_initial());
+    ${preference ? `if (should_toggle()) dispatch(actions[${toggle}]);` : ""}
     gtk_window_present(GTK_WINDOW(window));
     gtk_widget_grab_focus(widgets[${Math.max(0, controls.findIndex(c => ["field", "switch", "text", "button"].includes(c.role)))}]);
 }

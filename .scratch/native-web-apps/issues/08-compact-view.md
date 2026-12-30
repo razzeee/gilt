@@ -6,8 +6,8 @@
 
 **Blocked by:** 07: Search a local catalog
 
-**Status:** in-progress
+**Status:** done
 
-- [ ] Check the preference in an app-scoped native file and origin-scoped browser storage. Save no queries or results.
-- [ ] Substitute missing, corrupt and unwritable storage. Confirm default recovery, a visible write error and continued search access.
-- [ ] Check declared storage access and confirm the web build requires no native file service.
+- [x] Check the preference in an app-scoped native file and origin-scoped browser storage. Save no queries or results.
+- [x] Substitute missing, corrupt and unwritable storage. Confirm default recovery, a visible write error and continued search access.
+- [x] Check declared storage access and confirm the web build requires no native file service.

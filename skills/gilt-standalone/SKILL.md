@@ -49,6 +49,8 @@ For a form, pass the field ID and its value together. Run
 `gilt init catalog --app catalog` and
 `gilt replay catalog query=Tokyo query=missing query=`.
 Expect one book, no books and all books after the initial view.
+Pass `compact_view` to toggle compact rows. Replay skips storage.
+Reopen the desktop app or reload the page to check the saved switch.
 
 Run `gilt build catalog --target server --out catalog-site` and
 `node catalog-site/server.mjs 8000`. Open `http://127.0.0.1:8000/?q=Tokyo`

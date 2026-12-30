@@ -1467,6 +1467,14 @@ fresh output directory. Enter `東京` and press Enter. The link should read
 `東京 <Tokyo> & its gardens`. Search for `missing` to see an empty list.
 Clear the field and click Search to see all books. Matching is case-sensitive.
 
+Turn on Compact view. The space between books shrinks. Reopen the window
+or reload the page to check that the switch stays on. The catalog saves
+only `1` for on or `0` for off. Linux uses `gilt/catalog/compact_view`
+under the user configuration directory. The browser uses the key
+`gilt:catalog:compact_view` in the site's local storage. Missing or invalid
+values leave Compact view off. If a write fails, the catalog shows an error
+and keeps the current layout. You can still search.
+
 To check the same submissions without opening a window, run:
 
 ```sh

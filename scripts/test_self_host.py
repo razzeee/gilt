@@ -1983,6 +1983,30 @@ process.on('beforeExit', () => {
         self.assertEqual(views[2][-1]["rows"], [])
         self.assertGreater(len(views[3][-1]["rows"]), 5)
 
+    def test_catalog_compact_view_preserves_search(self):
+        project = ROOT / "examples/catalog"
+        result = run(self.tool, "replay", project, "query=東京", "compact_view",
+                     "query=", "compact_view", check=True)
+        views = [json.loads(line)["view"] for line in result.stdout.splitlines()]
+        self.assertEqual([view[-1]["compact"] for view in views], [False, False, True, True, False])
+        self.assertEqual(views[1][-1]["rows"], views[2][-1]["rows"])
+        self.assertEqual(views[2][-1]["status"], "Books matching 東京")
+        self.assertEqual(views[4][-1]["status"], "All books")
+
+    def test_catalog_preference_requires_a_local_name_and_switch(self):
+        project = shutil.copytree(ROOT / "examples/catalog", self.work / "project")
+        path = project / "results.json"
+        original = path.read_text()
+        for key, value, diagnostic in [
+            ("preferences", "../other", "app identifier"),
+            ("compact", "search", "expected a switch"),
+        ]:
+            with self.subTest(key=key):
+                path.write_text(json.dumps({**json.loads(original), key: value}))
+                result = run(self.tool, "replay", project)
+                self.assertEqual(result.returncode, 2, result)
+                self.assertIn(diagnostic, result.stderr)
+
     def test_catalog_server(self):
         project = ROOT / "examples/catalog"
         result = run(self.tool, "build", project, "--target", "server",

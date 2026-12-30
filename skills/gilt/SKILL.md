@@ -89,6 +89,13 @@ a `title` and an HTTP or HTTPS `href`. `contains` means the title includes
 the exact submitted text. `status_ID(state, count: u64) -> u8` selects
 a zero-based entry in `statuses`. Use `{query}` for the submitted text.
 
+Set `"compact": "compact_view"` in the list JSON to reduce row spacing
+when `checked_compact_view` is true. Add `"preferences": "catalog"` to
+save that switch in the app's configuration directory on Linux or in
+the browser's local storage. Choose a unique app ID of up to 63 lowercase
+ASCII letters, digits, underscores or hyphens, starting with a letter.
+Only one switch can persist. Replay skips storage.
+
 Run `second/gilt-driver build examples/catalog --target server --out catalog-site`
 and `node catalog-site/server.mjs 8000`. Open `http://127.0.0.1:8000/?q=Tokyo`
 with scripts disabled. The server renders the shared view for each GET.

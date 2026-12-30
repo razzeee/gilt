@@ -1,4 +1,6 @@
 {
+  "compact": "compact_view",
+  "preferences": "catalog",
   "statuses": [
     "Enter a title or leave it blank to see all books.",
     "All books",
