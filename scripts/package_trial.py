@@ -14,7 +14,7 @@ import check_trial_capabilities as capabilities
 from compiler_version import read_version
 from linux_manifest import ABSOLUTE_PATH, BOOTSTRAP_FILES, check_archive, digest, output, reject_path, runtime
 from trial_stages import HOST
-from trial_inputs import EXTRAS, INPUTS, TOOLS, host_description
+from trial_inputs import EXTRAS, GLIBC_MIN, INPUTS, TOOLS, check_runtime
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -24,11 +24,10 @@ FILES = TOOLS | EXTRAS | (set(BOOTSTRAP_FILES) - {"native_strings.c", "native_st
 def runtime_fields(data, requirements):
     floor = max((item["glibc_min"] for item in requirements),
                 key=lambda v: tuple(map(int, v.split("."))))
-    return {
-        "capabilities": data | {"host": host_description(floor)},
-        "runtime": {"glibc_min": floor,
-                    "libraries": sorted({lib for item in requirements for lib in item["libraries"]})},
-    }
+    runtime = {"glibc_min": GLIBC_MIN, "glibc_required": floor,
+               "libraries": sorted({lib for item in requirements for lib in item["libraries"]})}
+    check_runtime(runtime)
+    return {"capabilities": data, "runtime": runtime}
 
 
 def build(work, root):

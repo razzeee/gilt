@@ -43,12 +43,14 @@ class TrialInstall(unittest.TestCase):
         gh = self.home / "gh"
         gh.write_text('#!/bin/sh\ntest "$4" = --bundle && cat "$5"\n')
         gh.chmod(0o700)
+        (self.home / "sitecustomize.py").write_text(
+            "import os, platform\nplatform.libc_ver = lambda: ('glibc', os.environ['TEST_GLIBC'])\n")
         self.env = dict(HOME=str(self.home), PATH=f"{self.home}:{os.defpath}",
-                        TMPDIR=str(self.home))
+                        TMPDIR=str(self.home), PYTHONPATH=str(self.home), TEST_GLIBC="2.44")
         self.source = self.home / "source.tar.gz"
         self.source.write_bytes(b"fixture")
 
-    def package(self, version, *, minimum="2.17", extra=None, size=None, passed=7):
+    def package(self, version, *, minimum="2.44", required="2.38", extra=None, size=None, passed=7):
         root = self.home / f"gilt-{version}-{HOST}"
         (root / "examples").mkdir(parents=True)
         for name in EXECUTABLES | DATA:
@@ -84,7 +86,8 @@ esac
         manifest = Path(f"{archive}.json")
         manifest.write_text(json.dumps(dict(
             name="gilt", route="c", version=version, revision="a" * 40, host=HOST,
-            archive_sha256=sha(archive), entries=entries, runtime=dict(glibc_min=minimum))))
+            archive_sha256=sha(archive), entries=entries,
+            runtime=dict(glibc_min=minimum, glibc_required=required))))
         subjects = [dict(name=p.name, digest=dict(sha256=sha(p)))
                     for p in (manifest, archive, self.source)]
         bundle = self.home / version
@@ -105,6 +108,14 @@ esac
         else:
             self.assertEqual(result.returncode, 0, result.stderr)
         return result.stdout.strip()
+
+    def test_install_checks_support_even_when_symbols_need_only_2_38(self):
+        command = self.package(FIRST)
+        self.env["TEST_GLIBC"] = "2.43"
+        self.invoke(command, error="requires glibc 2.44 or newer, found glibc 2.43")
+        self.assertEqual(list(self.prefix.iterdir()), [])
+        self.env["TEST_GLIBC"] = "2.45"
+        self.invoke(command)
 
     def test_extract_without_selecting(self):
         command = self.package(FIRST)
@@ -154,7 +165,9 @@ esac
         self.invoke(first)
         self.invoke(first, "--activate")
         for i, (options, error) in enumerate([
-            (dict(minimum="999.0"), "requires glibc"),
+            (dict(minimum="2.38"), "reviewed glibc minimum 2.44"),
+            (dict(minimum="2.45"), "reviewed glibc minimum 2.44"),
+            (dict(required="2.45"), "requires glibc 2.45"),
             (dict(size=2**62), "insufficient space"),
             (dict(extra=tarfile.TarInfo("../escape")), "unexpected entry"),
         ]):

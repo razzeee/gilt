@@ -9,6 +9,8 @@ import tarfile
 import tempfile
 import unittest
 
+import trial_host
+
 
 SCRIPT = Path(__file__).with_name("trial_host.py")
 
@@ -27,7 +29,8 @@ class TrialHost(unittest.TestCase):
         self.manifest = Path(f"{self.archive}.json")
         self.manifest.write_text(json.dumps(dict(
             name="gilt", version="1", host="x86_64-unknown-linux-gnu", route="c",
-            revision="a" * 40, archive_sha256=sha(self.archive), runtime=dict(glibc_min="2.38"))))
+            revision="a" * 40, archive_sha256=sha(self.archive),
+            runtime=dict(glibc_min="2.44", glibc_required="2.38"))))
         self.source = work / "source.tar.gz"
         with tarfile.open(self.source, "w:gz") as tar:
             data = self.manifest.read_bytes()
@@ -46,8 +49,16 @@ class TrialHost(unittest.TestCase):
             self.assertIs(report["qualified"], False)
             self.assertEqual(report["mode"], mode)
             self.assertNotIn("glibc", report)
+            self.assertEqual(report["glibc_min"], "2.44")
+            self.assertEqual(report["glibc_required"], "2.38")
             self.assertEqual(report["checks"], {})
             self.assertEqual(report["archive_sha256"], sha(self.archive))
+
+    def test_only_the_supported_minimum_can_qualify(self):
+        runtime = json.loads(self.manifest.read_bytes())["runtime"]
+        for version in ("2.38", "2.43", "2.44", "2.45"):
+            self.assertEqual(trial_host.at_supported_minimum(runtime, f"glibc {version}"),
+                             version == "2.44")
 
     def test_stale_inputs_stop_before_execution(self):
         for path, error in ((self.archive, b"archive"), (self.source, b"source"),
@@ -80,10 +91,12 @@ class InstalledTrial(unittest.TestCase):
             "--direct-sha256", "5a3ea0145db831a540f80d9e26b934c09b0a693d7d5d17b7b9108ba7a31df864",
         ], stdout=subprocess.PIPE)
         report = json.loads(result.stdout)
-        floor = os.confstr("CS_GNU_LIBC_VERSION") == "glibc 2.38"
+        floor = os.confstr("CS_GNU_LIBC_VERSION") == "glibc 2.44"
         self.assertNotIn("error", report)
         self.assertEqual(report["glibc"], os.confstr("CS_GNU_LIBC_VERSION"))
-        self.assertEqual(report["glibc_min"], "2.38")
+        self.assertEqual(report["glibc_min"], "2.44")
+        runtime = json.loads(Path(f"{trial}.json").read_bytes())["runtime"]
+        self.assertEqual(report["glibc_required"], runtime["glibc_required"])
         self.assertEqual(result.returncode, 0 if floor else 1, report)
         self.assertIs(report["qualified"], floor)
         self.assertEqual(report["checks"]["native"], "passed")

@@ -444,7 +444,7 @@ def check_unsupported(data):
 
 
 def check_constraints(data):
-    host = host_description("2.36")
+    host = host_description()
     if data["host"] != host:
         raise ValueError(f"expected host: {host}")
     constraints = {

@@ -324,8 +324,9 @@ class LinuxDefault(unittest.TestCase):
         self.assertEqual(decision["decision"], "NO SWITCH")
         self.assertEqual(decision["inventory_revision"], compare_installed.REVISION)
         for item in ("c", "direct", "bootstrap", "check", "clean_trial", "rollback",
-                     "performance", "dependencies", "inventory_review"):
+                     "dependencies", "inventory_review"):
             self.assertIn(item, decision["blockers"])
+        self.assertNotIn("performance", decision["blockers"])
 
     def test_cli_binds_each_report_to_the_runner_even_when_report_hashes_differ(self):
         with tempfile.TemporaryDirectory() as work:

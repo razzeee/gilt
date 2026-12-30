@@ -12,7 +12,7 @@
   "unresolved": [],
   "bundled_dependencies": [],
   "native_io_suffix": "#include <setjmp.h>\nstatic _Thread_local jmp_buf failure;\nstatic _Noreturn void trap(void) { longjmp(failure, 1); }\n",
-  "host_runtime": {"glibc_min": "2.38", "libraries": ["libc.so.6"]},
+  "host_runtime": {"glibc_min": "2.44", "glibc_required": "2.44", "libraries": ["libc.so.6"]},
   "host_tools": {
     "as": "GNU assembler version 2.47.20260726",
     "gcc": "gcc (GCC) 16.2.1 20261029 (Red Hat 16.2.1-3)",
