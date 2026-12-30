@@ -15,7 +15,22 @@ ROOT = Path(__file__).resolve().parents[1]
 TAGGED = "unsupported exhaustive domain"
 
 
+def record_cases():
+    source = (ROOT / "examples/inventory_item.gilt").read_text()
+    files = {"item.gilt": " ".join(source.split())}
+    expected = "passed; 1 tests passed\nExamples only: no universal verification was performed.\n"
+    sample = workflows.Step("samples item.gilt", {}, stdout="examples passed: 1\n",
+                            reference=(0, expected, ""), unchanged=True)
+    yield "record update and projection", [
+        workflows.Step(sample.command, files, stdout=sample.stdout, reference=sample.reference, unchanged=True),
+        workflows.Step("fmt item.gilt", {}, written={"item.gilt": source}),
+        workflows.Step("fmt item.gilt --check", {}, unchanged=True),
+        sample,
+    ]
+
+
 def cases(producer=""):
+    yield from record_cases()
     valid = "test FILE --json (repaired identity)"
     yield valid, [dict(workflows.file_cases())[valid]]
     exhaustive = dict(workflows.exhaustive_cases())

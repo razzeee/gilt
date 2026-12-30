@@ -139,7 +139,7 @@ receipt or diagnostics on stdout.
 
 For transfer checks, run
 `python3 -m unittest scripts.test_self_host.SelfHost.test_transfer_policy_on_both_compilers`
-after building the debug compiler. It checks standalone record rejection
+after building the debug compiler. It runs the record examples
 and compares both compilers' native, JavaScript and Wasm scalar results
 with independent expectations. Standalone Wasm needs Clang and `wasm-ld`.
 
@@ -631,7 +631,9 @@ to preserve negative zero and nonfinite values.
 
 ## Run a named record example
 
-With the production compiler, run `gilt samples examples/inventory_item.gilt`.
+Run `gilt samples examples/inventory_item.gilt` or
+`stage/gilt-driver samples examples/inventory_item.gilt` to check that an
+update preserves the SKU and the original count.
 Declare `record Item { sku: u64, count: u8 }` before functions and tests. Construct
 `Item { count: 5, sku: 300 }`, read `item.count` and return a copy with
 `Item { count: 6, ..item }`. Supply each field once or copy the remaining
@@ -643,8 +645,10 @@ Exhaustive checks multiply field counts and add case counts before applying
 `requires`. Rust compiler baselines protect named types in signatures,
 including nested fields, field order, case tags and concrete type arguments.
 Keep the original baseline when previewing body edits. A field rename
-requires review even if every caller was updated. ABI v1 and the standalone
-compiler do not support records.
+requires review even if every caller was updated. The standalone compiler
+supports `fmt`, `samples`, project `check` and project `test` for integer,
+Boolean and nested record fields. Use the production compiler for record
+proofs and baselines. ABI v1 does not support records.
 
 On Linux x86-64 with GCC, use the production compiler to run
 `gilt runtime examples/transfer_result.gilt --emit sharedlib --out lib`.
