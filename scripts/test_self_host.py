@@ -8102,12 +8102,42 @@ fn agreed(x:i8,y:int8)->i8 requires x==y; ensures result==x; ensures y==result; 
             artifact = output / "program.mjs"
             original = artifact.read_bytes()
             self.assertEqual(evidence["artifacts"][0]["sha256"], hashlib.sha256(original).hexdigest())
+            phases = {row["phase"]: row for row in report["results"]}
+            self.assertEqual(phases["source-proof"]["status"], "passed")
+            for phase in ("certificate-replay", "executable-validation"):
+                self.assertEqual(phases[phase]["status"], "skipped")
+            built = phases["artifact"]
+            self.assertEqual(built["id"], str(artifact.relative_to(self.work)))
+            self.assertEqual(built["sha256"], hashlib.sha256(original).hexdigest())
+            self.assertEqual(built["entry_points"], ["matches_byte"])
+            self.assertEqual(built["target"], "web")
             self.assertEqual(run(self.tool, *invocation, cwd=self.work).returncode, 2)
             self.assertEqual(artifact.read_bytes(), original)
-        (self.work / name).write_text("fn matches_byte(x:u8)->bool ensures result==(x==7); {false}")
+        contracts["src/other.gilt"] = contracts[name]
+        (self.work / "contracts.json").write_text(json.dumps(contracts))
+        (self.work / "src/other.gilt").write_text("fn matches_byte(x:u8)->bool ensures result==(x==7); {false}")
         failed = run(self.tool, *args, "--out", "rejected", "--jsonl", cwd=self.work)
         self.assertEqual(failed.returncode, 1, failed)
+        *events, summary = map(json.loads, failed.stdout.splitlines())
+        self.assertEqual(summary["exit"], 1)
+        self.assertNotIn("artifact", [event["result"]["phase"] for event in events])
         self.assertFalse((self.work / "rejected").exists())
+
+    def test_versioned_build_replay(self):
+        _, baseline, producer, _, proof = self.boolean_certificate()
+        certificate = self.work / "proof.json"
+        args = (self.tool, "--cli-version", "2", "build", self.source, "--baseline", baseline,
+                "--target", "web", "--require-replay", certificate, "--out", self.out, "--json")
+        env = dict(os.environ, GILT_REPLAY_PRODUCER_SHA256=producer)
+        for case, status in ((proof | {"steps": ["1", "1", ""]}, 1), (proof, 0)):
+            certificate.write_text(json.dumps(case))
+            result = run(*args, env=env, cwd=self.work)
+            self.assertEqual(result.returncode, status, result)
+            rows = json.loads(result.stdout)["results"]
+            replay = next(row for row in rows if row["phase"] == "certificate-replay")
+            self.assertEqual(replay["status"], "failed" if status else "passed")
+            self.assertEqual(self.out.exists(), status == 0)
+        self.assertEqual(replay["evidence"]["function"], "flip")
 
     def test_versioned_protected_review(self):
         run(self.tool, "init", cwd=self.work, check=True)
@@ -8164,6 +8194,20 @@ fn agreed(x:i8,y:int8)->i8 requires x==y; ensures result==x; ensures y==result; 
         *events, summary = map(json.loads, failed.stdout.splitlines())
         self.assertEqual(summary["exit"], 1)
         self.assertTrue(next(e["result"] for e in events if e["result"]["phase"] == "function")["counterexample_replayed"])
+
+    def test_versioned_proof_incomplete(self):
+        self.source.write_text("enum Flag { Off, On }\nfn same(x: Flag) -> Flag ensures result == x; { x }\n")
+        args = (self.tool, "--cli-version", "2", "prove", self.source, "--json")
+        rows = json.loads(run(*args, check=True).stdout)["results"]
+        self.assertEqual(rows[-2]["contract"], "fn same(x: Flag) -> Flag ensures result == x;")
+        solver = self.work / "solver"
+        solver.write_text('#!/bin/sh\nif [ "$1" = -version ]; then echo "Z3 version fixture"; exit; fi\n'
+                          'cat >/dev/null\nprintf "sat\\nunknown\\n"\n')
+        solver.chmod(0o700)
+        for z3 in (str(solver), "/missing"):
+            result = run(*args, env=dict(os.environ, GILT_Z3=z3))
+            self.assertEqual(result.returncode, 3, result)
+            self.assertEqual(json.loads(result.stdout)["status"], "incomplete")
 
     def test_versioned_exhaustive_scope(self):
         (self.work / "gilt.json").write_text(json.dumps({

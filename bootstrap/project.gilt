@@ -37,7 +37,8 @@ program {
     let lint = arg_is(1,"lint");
     let trusted = arg_is(1,"trusted");
     let functions = arg_is(1,"functions");
-    if pack || lint || format || signatures || trusted || functions {
+    let entries = arg_is(1,"entries");
+    if pack || lint || format || signatures || trusted || functions || entries {
         let start[];
         let end[];
         let text[];
@@ -76,6 +77,8 @@ program {
         let docs = 0;
         let previous = 0;
         let tests = 0;
+        let examples = 0;
+        let exports = 0;
         lines(2) {
             let i = 0;
             if docs {
@@ -99,6 +102,17 @@ program {
                     i = i+1;
                 }
                 if word[count] == 1952805748 { tests = 1; }
+                if entries {
+                    if word[count] == 1952805748 { examples = examples+1; }
+                    if count && word[count-1] == 26222 {
+                        if exports { emit(44); }
+                        emit(34);
+                        i = a;
+                        while i < b { emit(byte(i)); i = i+1; }
+                        emit(34);
+                        exports = exports+1;
+                    }
+                }
                 if word[count] == 26222 {
                     assert(trusted == 0 && (format == 0 || tests == 0));
                     tests = 0;
@@ -147,6 +161,7 @@ program {
             base = base+length+1;
         }
         if pack { emit(10); }
+        if entries { emit(10); print(examples); }
         assert(signatures || count == tokens);
         if trusted { assert(tests); }
         if format { assert(module == 0 && docs == 0); }
@@ -242,6 +257,197 @@ program {
                 }
             }
             assert(loaded);
+        }
+    }
+    if arg_is(1,"product") {
+        let data[];
+        let size = 0;
+        lines(2) {
+            let i = 0;
+            while i < length { data[size] = byte(i); size = size+1; i = i+1; }
+        }
+        assert(size && data[0] == 123 && data[size-1] == 125);
+        let source[];
+        let n = 0;
+        lines(3) {
+            while n < length { source[n] = byte(n); n = n+1; }
+        }
+        let dest[];
+        let width = 0;
+        let index = 2;
+        lines(4) {
+            if index == arg(6) {
+                while width < length { dest[width] = byte(width); width = width+1; }
+            }
+            index = index+1;
+        }
+        assert(width);
+        let status = arg(10);
+        let replay = 0;
+        let artifact = 0;
+        let path = 0;
+        let digest = 0;
+        let baseline = 0;
+        let diagnostic[];
+        let count = 0;
+        let stack[];
+        let parent[];
+        let stop[];
+        let depth = 0;
+        let key = 0;
+        let p = 0;
+        while p < size {
+            let c = data[p];
+            if c == 34 {
+                let begin = p+1;
+                let name = 0;
+                p = begin;
+                while p < size && data[p] != 34 {
+                    if data[p] == 92 { p = p+1; }
+                    if p < begin+8 { name = name*256+data[p]; }
+                    p = p+1;
+                }
+                assert(p < size);
+                stop[begin] = p;
+                if data[p+1] == 58 { key = name; } else {
+                    if depth == 1 && key == 8317996170930904947 { digest = begin; }
+                    if depth == 1 && key == 7089074167905611365 { baseline = begin; }
+                    if depth == 3 && artifact && key == 1885434984 { path = begin; }
+                    if status && (name == 7597118951649209445 || name == 8388356063194083189) &&
+                        (key == 126943688422771 || key == 8390876182755434868) { status = 3; }
+                    key = 0;
+                }
+            }
+            if c == 123 || c == 91 {
+                if c == 123 && depth && parent[depth-1] == 7235421373209736052 {
+                    diagnostic[count] = p; count = count+1;
+                }
+                if depth == 1 && key == 125780003414393 { replay = p; }
+                if depth == 2 && parent[1] == 7021802765062071156 {
+                    assert(artifact == 0);
+                    artifact = p;
+                }
+                parent[depth] = key;
+                stack[depth] = p;
+                depth = depth+1;
+                key = 0;
+            }
+            if c == 125 || c == 93 {
+                assert(depth);
+                depth = depth-1;
+                stop[stack[depth]] = p;
+            }
+            p = p+1;
+        }
+        assert(depth == 0 && (status || (artifact && path && digest && baseline)));
+        print(status);
+        let examples = 0;
+        let names[];
+        let used = 0;
+        if status == 0 {
+            let row = 0;
+            lines(5) {
+                if row == 0 {
+                    while used < length { names[used] = byte(used); used = used+1; }
+                } else {
+                    let i = 0;
+                    while i < length { examples = examples*10+(byte(i)-48); i = i+1; }
+                }
+                row = row+1;
+            }
+        }
+        let k = 0;
+        while k < 4+count {
+            write("phase ");
+            if k == 0 {
+                write("source-proof ");
+                if status == 0 || replay { write("passed"); } else {
+                    if status == 3 { write("incomplete"); } else { write("failed"); }
+                }
+                if status { print(" evidence"); } else { print(" fields"); }
+            }
+            if k == 1 {
+                write("examples ");
+                if examples { write("passed"); } else { write("skipped"); }
+                print(" fields");
+            }
+            if k == 2 || k == 3 {
+                if k == 2 { write("certificate-replay "); } else { write("executable-validation "); }
+                if arg(6+k) == 0 { print("skipped"); } else {
+                    if k == 2 && replay {
+                        if status { print("failed evidence"); } else { print("passed evidence"); }
+                    } else { if status { print("blocked"); } else { print("passed"); } }
+                }
+            }
+            if k >= 4 { print("diagnostic failed fields"); }
+            let i = 0;
+            while i < n { emit(source[i]); i = i+1; }
+            emit(10);
+            if k == 0 && status {
+                i = 0;
+                while i < size { emit(data[i]); i = i+1; }
+                emit(10);
+            }
+            if k == 0 && status == 0 {
+                emit(34); write("source_sha256"); emit(34); emit(58); emit(34);
+                i = digest;
+                while i < stop[digest] { emit(data[i]); i = i+1; }
+                emit(34); emit(44); emit(34); write("baseline_sha256"); emit(34); emit(58); emit(34);
+                i = baseline;
+                while i < stop[baseline] { emit(data[i]); i = i+1; }
+                emit(34); emit(10);
+            }
+            if k == 1 {
+                emit(34); write("passed"); emit(34); emit(58); write(examples); emit(44);
+                emit(34); write("total"); emit(34); emit(58); print(examples);
+            }
+            if (k == 2 && replay) || k >= 4 {
+                i = replay;
+                if k >= 4 {
+                    emit(34); write("diagnostic"); emit(34); emit(58);
+                    i = diagnostic[k-4];
+                }
+                let end = stop[i];
+                while i <= end { emit(data[i]); i = i+1; }
+                emit(10);
+            }
+            k = k+1;
+        }
+        if status == 0 {
+            print("phase artifact built fields");
+            let i = 0;
+            while i < width { emit(dest[i]); i = i+1; }
+            if dest[width-1] != 47 { emit(47); }
+            if arg(7) == 0 {
+                i = 0;
+                while i < n { emit(source[i]); i = i+1; }
+                emit(47);
+            }
+            i = path;
+            while i < stop[path] { emit(data[i]); i = i+1; }
+            emit(10);
+            assert(path == artifact+9);
+            i = stop[path]+2;
+            while i < stop[artifact] { emit(data[i]); i = i+1; }
+            emit(44); emit(34); write("entry_points"); emit(34); write(":[");
+            i = 0;
+            while i < used { emit(names[i]); i = i+1; }
+            emit(93); emit(44); emit(34); write("source_sha256"); emit(34); emit(58); emit(34);
+            i = digest;
+            while i < stop[digest] { emit(data[i]); i = i+1; }
+            emit(34);
+            if arg(11) {
+                emit(44); emit(34); write("trusted_tree"); emit(34); emit(58); emit(34);
+                lines(12) {
+                    i = 0;
+                    while i < length { emit(byte(i)); i = i+1; }
+                }
+                emit(34);
+            }
+            emit(10);
+            i = 0;
+            while i < n { emit(source[i]); i = i+1; }
+            emit(10);
         }
     }
     if arg_is(1,"proof") {

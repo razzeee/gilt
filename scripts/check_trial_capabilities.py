@@ -304,7 +304,8 @@ def check_limits(data):
             "Require --out and a new directory. Use --baseline for a file and the contract map for projects."
         ),
         "--cli-version 2 verify [PATH]": (
-            "Require --trusted-ref and exact contracts. No compatibility proofs, protected builds or induction."
+            "Require --trusted-ref and exact contracts. Protected builds require replay or direct executable validation. "
+            "No compatibility proofs, contract dependencies or induction."
         ),
         "test [PATH]": (
             "Use --edition 1 or --jsonl for a file. Choose one of --filter TEXT, --exact ID or --failed. "

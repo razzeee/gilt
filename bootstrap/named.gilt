@@ -15,8 +15,9 @@ program {
     let admission = arg_is(3,"expected");
     let baseline = arg_is(3,"baseline");
     let spans = arg_is(3,"review");
+    let headers = arg_is(3,"headers");
     assert(native || samples || diagnose || format || identities || contracts || arg_is(3,"check") ||
-           smt || locations || summary || admission || baseline || spans);
+           smt || locations || summary || admission || baseline || spans || headers);
     let budget = arg(5);
     let prefix[];
     let size = 0;
@@ -686,6 +687,18 @@ program {
                 emitted = 1;
             }
             calls[f] = edges;
+            if headers && test == 0 {
+                let i = text[h];
+                while i < text[h+1] { emit(byte(i)); i = i+1; }
+                emit(32); write(first[h-1]); emit(32); write(last[lo[body]-2]);
+                let dependency = 0;
+                i = lo[clause[f]];
+                while i < lo[body] {
+                    if function[name[i]] && word[i+1] == 40 { dependency = 1; }
+                    i = i+1;
+                }
+                emit(32); print(dependency);
+            }
             if baseline {
                 let i = h-1;
                 let stop = lo[body]-1;

@@ -142,7 +142,9 @@ program {
         }
         assert(row <= rows);
         let event = diagnostic;
-        let done = 0;
+        let artifact = kind == phase && word[header+1] == 7021802765062071156;
+        let done = artifact && code;
+        if done { row = row+2; }
         while done == 0 {
             if stream {
                 emit(123); emit(34); write("schema_version"); emit(34); write(":2,"); emit(34); write("event"); emit(34); emit(58); emit(34);
@@ -512,12 +514,27 @@ program {
                     }
                     if human { emit(10); } else { emit(34); }
                 }
-                if kind == phase && header+4 == header_end && text[field[header+3]] == 101 {
-                    if human == 0 { emit(44); emit(34); write("evidence"); emit(34); emit(58); }
+                if kind == phase && header+4 == header_end && (text[field[header+3]] == 101 || text[field[header+3]] == 102) {
+                    if human == 0 {
+                        emit(44);
+                        if text[field[header+3]] == 101 { emit(34); write("evidence"); emit(34); emit(58); }
+                    }
                     i = offset[row];
                     while i < offset[row+1] { emit(raw[i]); i = i+1; }
                     if human { emit(10); }
                     row = row+1;
+                    if artifact {
+                        if human == 0 {
+                            emit(44); emit(34); write("path"); emit(34); emit(58); emit(34);
+                            i = id;
+                            while i < end { emit(text[i]); i = i+1; }
+                            emit(34); emit(44); emit(34); write("source"); emit(34); emit(58); emit(34);
+                            i = field[line[row]];
+                            while i+1 < field[line[row+1]] { emit(text[i]); i = i+1; }
+                            emit(34);
+                        }
+                        row = row+1;
+                    }
                 } else { if kind == phase && header+4 == header_end && human == 0 {
                     emit(44); emit(34); write("count"); emit(34); emit(58);
                     i = field[header+3];

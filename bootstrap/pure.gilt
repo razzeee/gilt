@@ -806,7 +806,7 @@ program {
                 j = pre;
                 let dependency = 0;
                 while j < pos {
-                    if calls[j] { dependency = 1; }
+                    if word[j] >= names && word[j] < names+tokens && word[j+1] == 40 { dependency = 1; }
                     j = j+1;
                 }
                 emit(32); print(dependency);
