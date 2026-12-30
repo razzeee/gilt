@@ -415,6 +415,10 @@ def command_cases(producer):
         if text.count(library) != 1:
             return False
         text = text.replace(library, "[--verify [--baseline FILE]]")
+        modules = "gilt runtime SOURCE --emit module --out DIR\n"
+        if text.count(modules) != 1:
+            return False
+        text = text.replace(modules, "")
         clause = "for a file or single-source project."
         return text.count(clause) == 1 and file_only_usage(text.replace(clause, "for file builds."))
 

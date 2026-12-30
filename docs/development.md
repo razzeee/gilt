@@ -740,7 +740,8 @@ the ABI check and the rejection cases before advertising support.
 | Both | Pure `build` and imperative `runtime` | Native C host triple or direct `x86_64-linux` | Run the byte identity at 0 and 255 or check the runtime program prints 73. |
 | Production | Pure `build --backend c` | Native executable and Linux x86-64 `x86_64-linux-sysv-gilt-c-v1` shared library | Run every signed and unsigned integer identity at both endpoints. |
 | Both | Pure `build --target all` | Each selected target's ABI | Check the default set and `--emit exe`, `--emit module` and `--emit object`. Production also publishes static and shared libraries. The installed stage rejects those two requests. |
-| Production | `runtime --emit module` and `runtime --emit sharedlib` | `gilt-js-v2`, `gilt-wasm-v1` and `x86_64-linux-sysv-gilt-v2` | Call each byte identity at 0 and 255. The installed stage rejects both commands. |
+| Both | `runtime --emit module` | `gilt-js-v2` and `gilt-wasm-v1` | Call each byte identity at 0 and 255. |
+| Production | `runtime --emit sharedlib` | `x86_64-linux-sysv-gilt-v2` | Call the byte identity at 0 and 255. The installed stage rejects this command. |
 | Production | Pure `build` | Native LLVM host triple and Linux x86-64 alias | Run the byte identity at both endpoints. Run `u16` at 0 and 65535 on LLVM, direct and Wasm. |
 | Both | Pure `build` | Production `es-module` and `wasm`, installed `gilt-js-v2` and `gilt-wasm-v1` | Call byte exports with `Number` in JavaScript and `i32` in Wasm. Check rejection of the wrong carrier. Production JavaScript also checks both endpoints of every other integer type. |
 | Both | Pure `build --emit object` | Native direct `x86_64-linux-sysv-gilt-v1` | Compile a client against the header and check all 256 bytes. |

@@ -98,8 +98,8 @@ def cases():
         yield entry, Build(f"build {SOURCE} {flags} --out app", FILES, targets, "c")
 
 
-def web_caller(role):
-    kind, argument = ("bigint", "BigInt(i)") if role == "production" else ("number", "i")
+def web_caller(role, runtime=False):
+    kind, argument = ("bigint", "BigInt(i)") if role == "production" and not runtime else ("number", "i")
     return ["node", "--input-type=module", "-e",
             "import {identity} from './program.mjs';"
             f"for(let i=0;i<256;i++){{const y=identity({argument});"
@@ -129,15 +129,16 @@ def checked_output(out, target, env, args, data, timeout):
     return result["stdout"]
 
 
-def execute(out, target, env, role="installed"):
+def execute(out, target, env, role="installed", runtime=False):
     if target == "native":
         args = ["./program"]
         data = "".join(f"0 {i}\n" for i in range(256))
     elif target == "web":
-        args, data = web_caller(role), ""
+        args, data = web_caller(role, runtime), ""
     else:
-        script = ("import {readFileSync} from 'node:fs';"
+        script = ("import {readFileSync} from 'node:fs';import assert from 'node:assert/strict';"
                   "const {instance}=await WebAssembly.instantiate(readFileSync('program.wasm'));"
+                  "for(const x of [-1,256])assert.throws(()=>instance.exports.identity(x),WebAssembly.RuntimeError);"
                   "for(let i=0;i<256;i++) console.log(instance.exports.identity(i))")
         args = ["node", "--input-type=module", "-e", script]
         data = ""
@@ -163,7 +164,8 @@ def observe(root, case, env, role="installed", boolean=None):
     results = {}
     if case.pinned_web:
         evidence["pinned_consumer"] = run_consumer(out, env, web_caller("production"), "", 30)
-    if case.command.startswith("runtime "):
+    runtime = case.command.startswith("runtime ")
+    if runtime and "native" in case.targets:
         for value in ("0", "254", "255"):
             result = subprocess.run(["./program", value], cwd=out, env=env, stdin=subprocess.DEVNULL,
                                     capture_output=True, text=True, timeout=5)
@@ -176,7 +178,7 @@ def observe(root, case, env, role="installed", boolean=None):
                 elif case.pinned_web and role == "production" and target == "web":
                     results[target] = evidence["pinned_consumer"]["stdout"]
                 else:
-                    results[target] = execute(out, target, env, role)
+                    results[target] = execute(out, target, env, role, runtime)
             except ConsumerFailure as error:
                 evidence["error"] = str(error)
                 evidence["failed_consumer"] = dict(error.details, cwd=str(out.relative_to(root)))
@@ -211,10 +213,13 @@ def shared_manifest(row, case, role):
     manifest = row.get("manifest")
     if not isinstance(manifest, dict):
         return False
-    expected_source = case.files["inc.gilt"] if runtime else IDENTITY
+    modules = runtime and "wasm" in case.targets
+    expected_source = IDENTITY
+    if runtime:
+        expected_source = case.files["identity.gilt" if modules else "inc.gilt"]
     if manifest.get("source_sha256") != hashlib.sha256(expected_source.encode()).hexdigest():
         return False
-    if production:
+    if production or modules:
         try:
             if json.loads(row.get("stdout", "")) != manifest:
                 return False
@@ -224,8 +229,8 @@ def shared_manifest(row, case, role):
         return False
     if runtime:
         if (manifest.get("baseline_sha256", False) is not None or
-                manifest.get("source_proof", False) != (None if production else {"status": "not-run"}) or
-                (production and manifest.get("evidence_kind") != "runtime-checks-only")):
+                manifest.get("source_proof", False) != (None if production or modules else {"status": "not-run"}) or
+                ((production or modules) and manifest.get("evidence_kind") != "runtime-checks-only")):
             return False
     else:
         proof = manifest.get("source_proof")
@@ -241,15 +246,19 @@ def shared_manifest(row, case, role):
         artifact = next((a for a in artifacts if a.get("target") == target), {})
         path = PATHS[target]
         backend = "javascript" if target == "web" else case.backend
+        if target == "wasm" and production:
+            backend = "wasm"
         abi = artifact.get("abi")
         if (artifact.get("path") != path or artifact.get("sha256") != row["digests"][path]
                 or artifact.get("backend") != backend or artifact.get("execution") != "not-run"
                 or artifact.get("translation_validation") != "not-run"
-                or (backend == "javascript" and abi != "es-module")
+                or (backend == "javascript" and abi != ("gilt-js-v2" if modules else "es-module"))
+                or (target == "wasm" and abi != ("gilt-wasm-v1" if modules else "wasm"))
                 or (backend == "direct" and abi != "x86_64-linux")
-                or (backend == "c" and not (isinstance(abi, str) and abi.startswith("x86_64-") and "linux" in abi))
+                or (target == "native" and backend == "c" and not (isinstance(abi, str) and abi.startswith("x86_64-") and "linux" in abi))
                 or (not runtime and artifact.get("certificate_replay") != "not-run")
-                or (not production and (artifact.get("runtime_checks") != "enabled" or artifact.get("startup") != "not-run"))):
+                or (not production and (artifact.get("runtime_checks") != "enabled" or
+                                        artifact.get("startup") != ("passed" if target == "web" else "not-run")))):
             return False
     return True
 
@@ -277,7 +286,7 @@ def matches(row, case, role="installed"):
     stderr = "targets: "+",".join(case.targets)+"\n" if role == "production" and not runtime else ""
     if row.get("exit") != 0 or row.get("stderr") != stderr or row.get("unchanged") is not True:
         return False
-    if runtime:
+    if runtime and "native" in case.targets:
         if runtime_failure(row.get("results", {})):
             return False
     elif row.get("results") != dict.fromkeys(case.targets, OUTPUT):

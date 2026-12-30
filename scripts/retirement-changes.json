@@ -66,6 +66,13 @@
       "test": "scripts/test_self_host.py:test_direct_stage",
       "before": "a960f64981f7e52172dd6059a99bbf5858c4d2b20067d3e457cb891c7efe76c2",
       "after": "2d04692a8016f07c4bfc9982b3c0b5eec9d17ae476d0eaef9c7fe8d6b321b55d"
+    },
+    {
+      "before": "2d04692a8016f07c4bfc9982b3c0b5eec9d17ae476d0eaef9c7fe8d6b321b55d",
+      "after": "37db51c19689307d3333c6ccdccb6894f6dadf334c07269d658ad34062dfe4b8",
+      "kind": "compatibility",
+      "need": "Preserve the Wasm integer ABI and checked conversions for verified builds and publish both runtime modules without claiming a source proof.",
+      "test": "scripts/test_self_host.py:test_runtime_wasm_module"
     }
   ]
 }

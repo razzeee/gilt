@@ -22,7 +22,6 @@ class Support(unittest.TestCase):
             "--target web --emit exe": ("emit", module),
             "--target all --emit sharedlib": ("emit", build),
             "--target all --emit staticlib": ("emit", build),
-            "--emit module": ("emit", runtime),
             "--emit sharedlib": ("emit", runtime),
             "--target web --target wasm --backend c": ("backend", module),
             "--target native --require-translation-validation": (

@@ -2277,6 +2277,25 @@ tool or a failed target leaves the output directory unpublished.
 
 ### Web value ABI
 
+With the installed compiler, export pure functions that both targets accept.
+Install Node.js, Clang with Wasm multivalue support and `wasm-ld`, then run:
+
+```sh
+echo 'fn narrow(x:u16)->u8 {convert<u8>(x)}' > narrow.gilt
+gilt runtime narrow.gilt --emit module --out narrow-modules
+node --input-type=module <<'JS'
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+const {instance} = await WebAssembly.instantiate(readFileSync('narrow-modules/program.wasm'));
+assert.equal(instance.exports.narrow(255), 255);
+assert.throws(() => instance.exports.narrow(256), WebAssembly.RuntimeError);
+JS
+```
+
+The host checks one successful conversion and one trap. For a source proof,
+use `gilt build` with a reviewed baseline and guard the conversion so it
+succeeds on every input.
+
 Use the production compiler to export pure functions with named values:
 
 ```sh

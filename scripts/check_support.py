@@ -456,7 +456,8 @@ def publish(compiler, tool, route, runtime=False, scalar="u8"):
         outputs = INSTALLED_ALL[route] if compiler == "installed" else ALL[route]
     elif runtime and route in ("module", "sharedlib"):
         command = f"runtime probe.gilt --emit {route} --out release"
-        outputs = MODULES if route == "module" else ("native sharedlib c",)
+        modules = INSTALLED_ALL["all --emit module"] if compiler == "installed" else MODULES
+        outputs = modules if route == "module" else ("native sharedlib c",)
     elif runtime:
         scalar = "u64"
         outputs = (route,)
@@ -537,7 +538,7 @@ def matrix(compiler, tool, producer=None):
     for backend in ("c", "direct"):
         yield from publish(compiler, tool, f"native exe {backend}", runtime=True)
     for emit in ("module", "sharedlib"):
-        if compiler == "production":
+        if compiler == "production" or emit == "module":
             yield from publish(compiler, tool, emit, runtime=True)
         else:
             yield rejected(compiler, tool, f"--emit {emit}",
