@@ -8,7 +8,7 @@ cd "$(dirname "$0")/.."
 git diff --quiet HEAD -- || { echo "Package a clean revision" >&2; exit 1; }
 revision=$(git rev-parse HEAD)
 source_dir=$PWD
-version=$(python3 scripts/compiler_version.py)
+version=$(python3 scripts/compiler_version.py --reference)
 host=$(rustc -vV | awk '/^host:/ {print $2}')
 case "$host" in
     *-linux-gnu) ;;

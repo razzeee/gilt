@@ -52,6 +52,16 @@ class ReferenceVersion(unittest.TestCase):
                     json.loads(gilt("--cli-version", "2", "check", "id.gilt", "--json")),
                     json.loads(gilt("runtime", "id.gilt", "--emit", "module", "--out", "modules")),
                 )
+                project = Path(work) / "project"
+                (project / "src").mkdir(parents=True)
+                (Path(work) / "id.gilt").rename(project / "src/id.gilt")
+                (project / "gilt.json").write_text(json.dumps({
+                    "edition": 1, "sources": ["src"],
+                    "verify": {"proof": "required", "contracts": "contracts.json"},
+                }))
+                report = json.loads(gilt("check", "project", "--json"))
+                self.assertEqual(report["schema_version"], 2)
+                self.assertEqual(report["status"], "passed")
 
 
 if __name__ == "__main__":

@@ -34,6 +34,42 @@ the inherited `PATH`. When needed it adds a directory with a `z3` link
 first so child processes use the configured solver. By default,
 temporary files go under the Cargo target directory in `tmp/`.
 
+### Check the production scope before retiring Rust
+
+Run `scripts/dev python3 scripts/retirement_inventory.py` to print the
+expectations at `01000adf` as JSON. Full discovery checks the inventory.
+The command fails if a required case disappears, a pinned expectation
+changes or a new script uses an unclassified Rust dependency.
+
+Look up a command's `dependency` in `dependencies` for the replacement,
+acceptance check and status. `open` needs replacement evidence, `retain`
+protects existing standalone behavior and `historical` identifies research
+replay. `paths` lists current uses and `crates` lists locked dependencies.
+`checks` names the required tests by file. Include `ignored` cases during
+qualification. A matching inventory establishes scope only. Run the
+reference checks separately and require native execution on each listed
+host and architecture.
+
+Follow [ADR 0006](adr/0006-retire-rust-before-python.md) when changing a
+compiler. Keep the original pins. For each change to Rust compiler sources
+or the bootstrap compiler and scanner inputs, append a record to the
+`rust` or `bootstrap` list in
+[`retirement-changes.json`](../scripts/retirement-changes.json):
+
+* Copy `before` and `after` from the inventory diagnostic.
+* Set `kind` to `correctness` or `compatibility` and explain the defect
+  or compatibility requirement in `need`.
+* Only `bootstrap` permits `feature`. Name an open Rust dependency in
+  `tool` and explain in `need` why its replacement requires the feature.
+* Set `test` to an independent regression such as
+  `scripts/test_support.py:test_direct_translation_requires_all_byte_inputs`.
+  Run it against the fault and the fix. Reviewers must check that the
+  assertion follows from the requirement and covers the stated change.
+
+The inventory checks the source hashes and test declarations. Review the
+change itself for undeclared language extensions, indirect tool invocations
+and weakened assertions. Keep new tests alongside the frozen cases.
+
 ### Verify a change and merge it
 
 All `scripts/dev suite` profiles need Python 3.11 or later. Full discovery
@@ -125,7 +161,10 @@ scripts/dev python3 scripts/check_trial_capabilities.py --write-guide
 scripts/dev python3 scripts/check_trial_capabilities.py
 ```
 
-The first check prints the compiler version if the files agree. The other
+The first check prints the compiler version without running Cargo. Standalone
+sources need only `VERSION` for this check. If either Cargo file is present,
+both must match `VERSION`. Run `scripts/dev python3 scripts/compiler_version.py --reference`
+to require both files even when neither is present. The other
 commands embed the version and [standalone skill](../skills/gilt-standalone/SKILL.md)
 in the driver and check them against the trial inventory. `--write-guide`
 also copies the counter, checklist and catalog projects into the installed

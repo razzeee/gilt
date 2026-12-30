@@ -233,7 +233,7 @@ def trial_source_identity():
             "source_sha256": hashlib.sha256(tree).hexdigest()}
 
 
-def inventory():
+def expectations():
     tasks = installed_coverage.follow_up()
     pinned = compare_installed.inventory()
     checks = {}
@@ -346,6 +346,11 @@ def inventory():
             if group == "rejections":
                 observation += " Require nonzero exit and no publication."
             rows[group][entry] = expectation("new", observation)
+    return rows
+
+
+def inventory():
+    rows = expectations()
     return {"schema_version": 1, "decision": "NO SWITCH", "pinned_revision": compare_installed.REVISION,
             **source_identity(), "rows": rows}
 
