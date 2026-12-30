@@ -4,10 +4,10 @@
 
 **Blocked by:** 01: Send bytes over TCP; 02: Build reusable byte buffers
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Requirements:** REQ-replay, REQ-life
 
-- [ ] Compare repeated full passes, overlapping ranges and empty ranges against exact receiver bytes. Reject invalid ranges before writing.
-- [ ] Inject short writes, disconnects and timeouts after progress. Report the accepted prefix without changing the sealed contents or resetting the deadline.
-- [ ] Demonstrate successful replay under a memory budget that cannot hold a second frame.
+- [x] Compare repeated full passes, overlapping ranges and empty ranges against exact receiver bytes. Reject invalid ranges before writing.
+- [x] Inject short writes, disconnects and timeouts after progress. Report the accepted prefix without changing the sealed contents or resetting the deadline.
+- [x] Demonstrate successful replay under a memory budget that cannot hold a second frame.
