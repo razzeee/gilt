@@ -82,13 +82,8 @@ def package(archive, manifest, root):
                            manifest)
     if expected["cargo_features"]:
         raise ValueError("only the default compiler without optional features is supported")
-    for path, entry in entries.items():
-        if path in ("bootstrap", "gilt", "licenses.txt", linux_notices.RUST_NOTICE):
-            continue
-        source = root / ("examples/unions.gilt" if path == "unions.gilt" else path)
-        if not source.exists():
-            source = root / "src" / source.name
-        if digest(source) != entry["sha256"]:
+    for path, source in linux_manifest.PACKAGE_SOURCES.items():
+        if digest(root / source) != entries[path]["sha256"]:
             raise ValueError(f"{path}: packaged source mismatch")
     runtime = Path(output("rustc", "--print", "sysroot")) / "share/doc/rust" / linux_notices.RUST_NOTICE
     notices = linux_notices.check_archive(archive, runtime.read_bytes())

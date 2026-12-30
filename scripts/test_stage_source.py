@@ -74,18 +74,18 @@ class StageSource(unittest.TestCase):
         self.manifest = Path(f"{self.archive}.json")
         self.output = base / "source"
 
-    def replace_binary(self):
+    def replace_member(self, name):
         data = b"fixture"
         with tarfile.open(fileobj=io.BytesIO(self.archive.read_bytes())) as old, \
                 tarfile.open(self.archive, "w:gz") as tar:
             for entry in old:
-                if entry.name.endswith("/gilt") and entry.name.count("/") == 1:
+                if entry.name.partition("/")[2] == name:
                     entry.size = len(data)
                     tar.addfile(entry, io.BytesIO(data))
                 else:
                     tar.addfile(entry, old.extractfile(entry))
         manifest = json.loads(self.manifest.read_bytes())
-        manifest["entries"]["gilt"].update(size=len(data), sha256=hashlib.sha256(data).hexdigest())
+        manifest["entries"][name].update(size=len(data), sha256=hashlib.sha256(data).hexdigest())
         manifest["archive_sha256"] = digest(self.archive)
         self.manifest.write_text(json.dumps(manifest))
 
@@ -118,7 +118,7 @@ class StageSource(unittest.TestCase):
         self.assertEqual(report["archive_sha256"], digest(self.archive))
         self.assertEqual(report["manifest_sha256"], digest(self.manifest))
         for name in ("VERSION", "scripts/compiler_version.py", "LICENSE", "src/main.rs",
-                     "src/native_strings.h", "bootstrap/scan.in",
+                     "src/native_strings.h", "src/runtime/http.c", "src/web/json.js", "bootstrap/scan.in",
                      "bootstrap/generate.py", "scripts/verify_linux.py", "skills/gilt/SKILL.md"):
             self.assertEqual(digest(self.output / name), digest(self.repo / name))
         self.assertTrue(os.access(self.output / "bootstrap/gilt", os.X_OK))
@@ -142,11 +142,24 @@ class StageSource(unittest.TestCase):
                     self.assertFalse(self.output.exists())
 
     def test_rejects_dummy_binary_with_matching_hashes(self):
-        self.replace_binary()
+        self.replace_member("gilt")
         result = self.stage()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("gilt", result.stderr)
         self.assertFalse(self.output.exists())
+
+    def test_rejects_replaced_runtime_with_matching_hashes(self):
+        archive = self.archive.read_bytes()
+        manifest = self.manifest.read_bytes()
+        for name in ("bootstrap/http.c", "bootstrap/json.js"):
+            with self.subTest(name=name):
+                self.archive.write_bytes(archive)
+                self.manifest.write_bytes(manifest)
+                self.replace_member(name)
+                result = self.stage()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(f"{name}: packaged source mismatch", result.stderr)
+                self.assertFalse(self.output.exists())
 
     def test_rebuild_compares_packaged_digest(self):
         result = self.stage()

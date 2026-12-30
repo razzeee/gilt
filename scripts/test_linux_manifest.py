@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from linux_manifest import PACKAGE_FILES, cargo_features, check_archive, inventory
+from linux_manifest import PACKAGE_FILES, PACKAGE_SOURCES, cargo_features, check_archive, inventory
 
 
 class LinuxManifest(unittest.TestCase):
@@ -96,11 +96,8 @@ class LinuxManifest(unittest.TestCase):
             root = Path(work) / "package"
             (root / "bootstrap").mkdir(parents=True)
             for name in PACKAGE_FILES:
-                if name.startswith("bootstrap/") or name == "LICENSE":
-                    source = repo / name
-                    if not source.exists():
-                        source = repo / "src" / source.name
-                    shutil.copyfile(source, root / name)
+                if name in PACKAGE_SOURCES:
+                    shutil.copyfile(repo / PACKAGE_SOURCES[name], root / name)
                 else:
                     (root / name).touch()
             inventory(root, writing=True)

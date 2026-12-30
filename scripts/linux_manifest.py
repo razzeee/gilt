@@ -9,19 +9,28 @@ import subprocess
 import tarfile
 
 
-BOOTSTRAP_FILES = """
+BOOTSTRAP_SOURCES = {name: f"bootstrap/{name}" for name in """
 gilt compiler.gilt scan.gilt rules.gilt tables.gilt pure.gilt project.gilt
 operator.gilt precedence.gilt punctuation.gilt lexer.gilt identifier.gilt
 compiler.in scan.in byte_classes.in operator_pairs.in precedence.in
 baseline.gilt samples.gilt elf.gilt integer.gilt lower.gilt response.gilt report.gilt
 driver.c driver.gilt projects.gilt imperative.gilt preview.gilt editor.gilt rebuild.gilt modular.gilt
-application-native.mjs application-runtime.mjs application-starters.json application-web.mjs application.mjs json.js
-scalar.h scalar.mjs scalar.smt2 runtime.c native_io.c
-native_strings.h native_strings.c http.c
-""".split()
+application-native.mjs application-runtime.mjs application-starters.json application-web.mjs application.mjs
+scalar.h scalar.mjs scalar.smt2
+""".split()}
+BOOTSTRAP_SOURCES.update({
+    "runtime.c": "src/runtime.c",
+    "native_io.c": "src/native_io.c",
+    "native_strings.h": "src/native_strings.h",
+    "native_strings.c": "src/native_strings.c",
+    "http.c": "src/runtime/http.c",
+    "json.js": "src/web/json.js",
+})
+BOOTSTRAP_FILES = list(BOOTSTRAP_SOURCES)
 GPL3_SHA256 = "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
-PACKAGE_FILES = {"gilt", "unions.gilt", "LICENSE", "licenses.txt", "COPYRIGHT-library.html"}
-PACKAGE_FILES.update(f"bootstrap/{name}" for name in BOOTSTRAP_FILES)
+PACKAGE_SOURCES = {"LICENSE": "LICENSE", "unions.gilt": "examples/unions.gilt"}
+PACKAGE_SOURCES.update({f"bootstrap/{name}": source for name, source in BOOTSTRAP_SOURCES.items()})
+PACKAGE_FILES = {"gilt", "licenses.txt", "COPYRIGHT-library.html"} | PACKAGE_SOURCES.keys()
 ABSOLUTE_PATH = re.compile(
     rb"(?<![\w./-])(?:-[A-Za-z][\w-]*)?(?P<path>/[\w.+~-]+(?: [\w.+~-]+)*/[\w.+~-])"
 )
