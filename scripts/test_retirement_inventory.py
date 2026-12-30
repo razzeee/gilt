@@ -39,6 +39,17 @@ class Production(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "checks"):
             scope.validate(report)
 
+    def test_archived_trial_sources_are_historical(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            archive = root / "evidence/trial"
+            archive.mkdir(parents=True)
+            (archive / "source.rs").write_text("fn main() {}\n")
+            (archive / "replay.py").write_text("command = ['rustc', 'source.rs']\n")
+            paths = ["evidence/trial/source.rs", "evidence/trial/replay.py"]
+            self.assertEqual(scope.classify(root, paths), dict.fromkeys(paths, "research"))
+            self.assertEqual(scope.DEPENDENCIES["research"]["status"], "historical")
+
     def test_new_build_dependency_and_lost_expectations_block(self):
         with tempfile.TemporaryDirectory() as work:
             root = Path(work)
