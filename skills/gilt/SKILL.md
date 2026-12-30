@@ -51,6 +51,11 @@ Declare the view in source order. Each `text_ID(state)` returns a scalar
 to display. Each `button_ID(state)` returns the message for that button.
 Use unique IDs and pass them to `replay` in activation order.
 
+On Linux x86-64, install Node.js, Z3, GCC, pkg-config and the GTK 4
+development files. Run `second/gilt-driver build examples/counter --target native --out desktop`
+in the repository. Run `./desktop/program` with the GTK 4 runtime in a
+Wayland or X11 session. Tab to Increment and press Space. The count becomes 1.
+
 ### Compare compiler results
 
 For transfer checks, run

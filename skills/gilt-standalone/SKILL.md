@@ -41,6 +41,11 @@ With Node.js and the repository examples, run
 the committed state and view. Expect counts of 0, 1 and 2. Replay checks
 the selected actions. It does not prove a contract or open a window.
 
+On Linux x86-64, install Node.js, Z3, GCC, pkg-config and the GTK 4
+development files. Run `gilt build examples/counter --target native --out desktop`
+in the repository. Run `./desktop/program` with the GTK 4 runtime in a
+Wayland or X11 session. Tab to Increment and press Space. The count becomes 1.
+
 ## Choose the evidence
 
 Keep reviewed contracts and expected results separate from the edit.

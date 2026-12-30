@@ -693,9 +693,14 @@ int main(int argc, char **argv) {
         if (fcntl(fd, F_GETFD) < 0 && open("/dev/null", O_RDWR) != fd)
             fail("cannot initialize standard streams");
     }
-    if (argc > 1 && !strcmp(argv[1], "replay")) {
+    struct stat project;
+    int native = argc == 7 && !strcmp(argv[1], "build") && !strcmp(argv[3], "--target") &&
+        !strcmp(argv[4], "native") && !strcmp(argv[5], "--out") &&
+        !stat(argv[2], &project) && S_ISDIR(project.st_mode);
+    if (native || (argc > 1 && !strcmp(argv[1], "replay"))) {
         char runner[PATH_MAX];
-        if (snprintf(runner, sizeof runner, "%s/application.mjs", root) >= (int)sizeof runner)
+        const char *script = native ? "application-native.mjs" : "application.mjs";
+        if (snprintf(runner, sizeof runner, "%s/%s", root, script) >= (int)sizeof runner)
             fail("cannot locate application runner");
         argv[0] = "node";
         argv[1] = runner;

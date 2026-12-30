@@ -150,6 +150,7 @@ def check_guidance(data, response):
         "test FILE", "check FILE --edition 1", "test PATH", "verify",
         "prove FILE --baseline TRUSTED.json", "build --list-targets",
         "replay examples/counter increment increment",
+        "build examples/counter --target native --out desktop",
     }
     for request in re.findall(r"(?:^[ \t]*|`)gilt ([^`\n]+)", SKILL.read_text(), re.M):
         if request.split()[0] not in commands or request not in reviewed:

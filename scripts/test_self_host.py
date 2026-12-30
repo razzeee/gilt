@@ -1799,6 +1799,17 @@ process.on('beforeExit', () => {
         self.assertEqual(rejected.returncode, 2, rejected)
         self.assertIn("application entry", rejected.stderr)
 
+    @unittest.skipUnless(shutil.which("pkg-config") and
+                         run("pkg-config", "--exists", "gtk4").returncode == 0,
+                         "requires GTK 4 development files")
+    def test_native_application_needs_a_graphical_session(self):
+        run(self.tool, "build", ROOT / "examples/counter", "--target", "native",
+            "--out", self.out, check=True)
+        result = run(self.out / "program", env={"GDK_BACKEND": "x11"})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("display", result.stderr)
+        self.assertIn("graphical session", result.stderr)
+
     def test_application_commits_before_immediate_effect(self):
         project = shutil.copytree(ROOT / "examples/counter", self.work / "project")
         (project / "src/main.gilt").write_text("""

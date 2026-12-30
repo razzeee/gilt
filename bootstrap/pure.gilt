@@ -6,6 +6,8 @@ program {
     let wasm = arg_is(3,"wasm");
     let direct = arg_is(3,"direct");
     let object = arg_is(3,"object");
+    let application = arg_is(3,"application-c");
+    let c_target = arg_is(3,"c") || application;
     let native = 0;
     let emit_expected = 0;
     let locations = 0;
@@ -32,7 +34,7 @@ program {
     let concrete = arg_is(3,"concrete");
     let single = modular || admission || concrete;
     let needed[];
-    let ordered = single || proof || arg_is(3,"smt") || arg_is(3,"c") || wasm || arg_is(3,"expected") || arg_is(3,"locations");
+    let ordered = single || proof || arg_is(3,"smt") || c_target || wasm || arg_is(3,"expected") || arg_is(3,"locations");
     let identities = arg_is(3,"test-ids");
     let check = bodies || arg_is(3,"check") || exhaustive || identities || format || contracts || file_error;
     assert(ordered || js || direct || object || baseline || check || samples || diagnose || locate || review || summary);
@@ -1125,7 +1127,7 @@ program {
                     if smt {
                         if locate { write("(ite (not (holds "); } else { write("(b9766 "); }
                     }
-                    if js || (native && labels && condition) { write("if(!("); }
+                    if js || (native && (labels || application) && condition) { write("if(!("); }
                 }
                 let nodes = 1;
                 if declarations && body { nodes = 0; }
@@ -1965,7 +1967,7 @@ program {
                         if body { print(""); print("}"); } else { print(";"); }
                     } else { emit(34); }
                 }
-                if smt || js || (native && (body || (labels && condition))) {
+                if smt || js || (native && (body || ((labels || application) && condition))) {
                     n = 0;
                     cursor[0] = 0;
                     if omit { n = nodes; }
@@ -2084,7 +2086,7 @@ program {
                                         if arithmetic || op == 277 || op == 278 { write(" "); write(limit); }
                                     } else {
                                         if arithmetic {
-                                            if native && condition {
+                                            if native && labels && condition {
                                                 assert(op == 43);
                                                 write("((unsigned __int128)");
                                             } else {
@@ -2134,7 +2136,7 @@ program {
                             }
                             if smt { write(" "); } else {
                                 if part > 0 {
-                                    if condition && native && arithmetic { write("+"); }
+                                    if condition && native && labels && arithmetic { write("+"); }
                                     else {
                                         if (op == 2 && update == 0) || arithmetic || (op >= 260 && op <= 263) || op == fp_add || op == fp_gt || op == 271 || op == 272 { write(","); }
                                     }
@@ -2513,7 +2515,7 @@ program {
                     smt = proof || arg_is(3,"smt");
                     emit_expected = arg_is(3,"expected");
                     locations = arg_is(3,"locations");
-                    native = arg_is(3,"c") || wasm;
+                    native = c_target || wasm;
                     if native && labels {
                         let p = 0;
                         while p < tokens {
@@ -2556,7 +2558,7 @@ program {
             print(".");
         }
         if contracts { print("}}"); }
-        if native && wasm == 0 {
+        if native && wasm == 0 && application == 0 {
             if labels { print("#ifndef GILT_LIBRARY"); }
             print("int main(void){");
             if labels { print("if(setjmp(failure)){clear_text();return 3;}"); }
@@ -2570,7 +2572,7 @@ program {
             }
             if labels { print("return getchar()==EOF&&!ferror(stdin)?0:4;}"); print("#endif"); }
         }
-        if native && wasm == 0 && labels == 0 {
+        if native && wasm == 0 && application == 0 && labels == 0 {
             print("__int128 id;while(number(&id,0,UINT64_MAX)){switch(id){");
             let i = 0;
             while i < total {

@@ -1,7 +1,7 @@
 import {execFileSync} from "node:child_process";
 import {mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync} from "node:fs";
 import {tmpdir} from "node:os";
-import {dirname, join, relative, resolve} from "node:path";
+import {basename, dirname, join, relative, resolve} from "node:path";
 import {fileURLToPath} from "node:url";
 
 const runner = fileURLToPath(import.meta.url);
@@ -46,7 +46,7 @@ function bindings(functions, bodies, file, source) {
     return {state, message, effect, controls};
 }
 
-export function compileApplication(project) {
+export function compileApplication(project, targets = ["native"]) {
     const root = realpathSync(project);
     const tmp = mkdtempSync(join(tmpdir(), "gilt-"));
     try {
@@ -88,7 +88,8 @@ export function compileApplication(project) {
         const {functions} = JSON.parse(pure("contracts"));
         const model = bindings(functions, pure("bodies"), file, source);
         const module = readFileSync(join(stage, "scalar.mjs"), "utf8") + "\n" + code;
-        return {model, module, source};
+        const native = targets.includes("native") ? pure("application-c") : undefined;
+        return {model, module, source, native, title: basename(root)};
     } finally {
         rmSync(tmp, {recursive: true, force: true});
     }
@@ -141,7 +142,7 @@ if (process.argv[1] === runner) {
     try {
         const [, , project, ...buttons] = process.argv;
         if (!project) throw Error("usage: gilt replay PROJECT [BUTTON ...]");
-        const {model, module} = compileApplication(project);
+        const {model, module} = compileApplication(project, []);
         const api = await import(`data:text/javascript;base64,${Buffer.from(module).toString("base64")}`);
         const activate = mount(model, api, frame => console.log(JSON.stringify(frame,
             (_, value) => typeof value === "bigint" ? String(value) : value)));
