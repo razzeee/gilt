@@ -3597,8 +3597,8 @@ index starting at 1 for a numeric IPv4 or IPv6 address, a port in 1 through
 65535 and a monotonic deadline. TCP provides no DNS, TLS or authentication.
 The HTTP destination rules still apply to `http.get`.
 
-Pass the connection binding, a fixed byte array, a zero-based offset, a byte
-count and a deadline to `tcp.write`. Short writes and interruptions share
+Pass the connection binding, a fixed byte array or sealed store, a zero-based
+offset, a byte count and a deadline to `tcp.write`. Short writes and interruptions share
 that deadline. Check `count` even on failure. A new call starts at the offset
 you supply. The runtime never reconnects.
 
@@ -3606,12 +3606,53 @@ Check `ok` on each result. Failures distinguish `invalid_data` for an invalid
 address, port or range, `refused`, `reset`, `timeout`, `zero_progress`,
 `size_limit`, `closed` and `host_error`. Closing twice or using a failed
 connection returns `closed`. The binding owns one handle until close or
-block exit. Connect and write each reserve one transfer slot. A write also
-reserves its requested pending bytes. Neither call allocates a copy.
+block exit. Connect and write each reserve one transfer slot. Array writes
+reserve the requested pending bytes. Store writes borrow bytes already
+charged to the store. Neither call allocates a copy.
 
 The build records `std.v1.tcp`, the `tcp` service and the I/O limits.
 Use serial code outside input readers and task scopes. The installed
 compiler, `--verify`, direct backend and task tracing do not support TCP.
+
+### Replay a sealed message
+
+Save this as `replay.gilt` and use the same receiver and build command
+as above with `replay.gilt` in place of `send.gilt`. Run
+`sender/program 127.0.0.1 9000`. The receiver should read `1234523412345`
+on one connection.
+
+```gilt
+program {
+    import std.v1.clock;
+    import std.v1.store;
+    import std.v1.tcp;
+    let frame = store.create(5);
+    assert(frame.ok);
+    let added = store.decimal(frame,12345);
+    assert(added.ok);
+    let sealed = store.seal(frame);
+    assert(sealed.ok);
+    let end = clock.deadline_ns(1000000000);
+    let peer = tcp.connect(1,arg(2),end);
+    assert(peer.ok);
+    let first = tcp.write(peer,frame,0,sealed.count,end);
+    assert(first.ok);
+    let middle = tcp.write(peer,frame,1,3,end);
+    assert(middle.ok);
+    let last = tcp.write(peer,frame,0,sealed.count,end);
+    assert(last.ok);
+    let done = tcp.close(peer);
+    let freed = store.release(frame);
+    assert(done.ok && freed.ok);
+}
+```
+
+This example shares one deadline across the connection and all three
+writes. A range must fit the sealed length. An empty range at the end
+succeeds. An unsealed or released store or a range outside the message
+returns `invalid_data` with `count` zero. A failed send leaves the message
+intact. To resume on a usable connection, advance the offset by `count`
+and subtract `count` from the requested length.
 
 ### Fetch a bounded loopback response
 
