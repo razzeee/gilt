@@ -9,13 +9,13 @@ export default defineConfig({
     starlight({
       title: 'gilt',
       favicon: '/icon.svg',
-      logo: { src: '../assets/icon.svg' },
+      components: { SiteTitle: './src/SiteTitle.astro' },
       customCss: ['./src/style.css'],
       social: [
         { icon: 'github', label: 'GitHub', href: 'https://github.com/razzeee/gilt' },
       ],
       sidebar: [
-        { label: 'Start here', items: [{ label: 'Catch a broken change', link: '/' }] },
+        { label: 'Start here', items: ['start'] },
         { label: 'Guides', items: ['contracts', 'agent-review'] },
         { label: 'Reference', items: ['commands'] },
       ],

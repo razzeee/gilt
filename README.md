@@ -5,7 +5,7 @@ You write a contract that says what a function must do. When you or an agent
 change the code, gilt checks the new implementation against that contract.
 If it finds a violation, it replays the failing input in the interpreter.
 
-[Getting started](https://razzeee.github.io/gilt/) ·
+[Getting started](https://razzeee.github.io/gilt/start/) ·
 [Language reference](docs/language.md) ·
 [Agent guide](skills/gilt/SKILL.md) ·
 [Benchmarks](https://razzeee.github.io/language-benchmarks/)
@@ -40,7 +40,7 @@ test large_order {
 }
 ```
 
-With [gilt and Z3 installed](https://razzeee.github.io/gilt/#install-gilt),
+With [gilt and Z3 installed](https://razzeee.github.io/gilt/start/#install-gilt),
 run these commands in the directory containing the file:
 
 ```sh

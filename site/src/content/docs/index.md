@@ -1,19 +1,26 @@
 ---
-title: Catch a broken change
-description: Find the checkout bug that charges shipping on a $50 order even though the test passes.
+title: The $60 test passes. The $50 order fails.
+description: See how gilt finds the checkout bug that denies free shipping on a $50 order.
+template: splash
+hero:
+  tagline: |
+    gilt is an experimental programming language for agent-written software.
+    Its compiler checks whether a change still meets your requirements.
+  image:
+    html: '<img src="/gilt/royal-decree.png" width="192" height="84" alt="">'
+  actions:
+    - text: Run this example locally
+      link: /gilt/start/
+    - text: Review an agent's change
+      link: /gilt/agent-review/
+      variant: minimal
 ---
 
-Your store promises **free shipping on orders of $50 or more**. An agent
-removed the equals sign from the checkout comparison. Run the $60 test,
-then use gilt to find the order that checkout gets wrong.
+Your store promises **free shipping on orders of $50 or more**. The
+[contract](/gilt/contracts/) on the `ensures` line says exactly that.
+An agent removed the equals sign from the comparison in the function body.
 
-This guide uses the Rust reference compiler and the Z3 solver.
-[Install the tools](#install-gilt) or [skip to the example](#write-the-checkout-rule).
-
-## Write the checkout rule
-
-Save this as `checkout.gilt` in an empty directory. Run the commands
-below in that directory. The total is in whole dollars.
+<div class="checkout">
 
 ```text title="checkout.gilt"
 fn free_shipping(total: u64) -> bool
@@ -27,139 +34,41 @@ test large_order {
 }
 ```
 
-The `ensures` line states the [contract](/gilt/contracts/): the function
-must return `true` for totals of $50 or more and `false` for smaller
-orders. The expression inside the braces decides what checkout returns.
+<div>
 
-Run just the $60 test:
+## Recorded test: passed
 
-```sh
-gilt samples checkout.gilt
-```
+`gilt samples` checks the $60 order. Both `60 > 50` and `60 >= 50`
+are true, so the test misses the change.
 
-The test passes with exit status `0`:
+## Recorded proof: failed
 
-```text
-passed; 1 tests passed
-Examples only: no universal verification was performed.
-```
+`gilt prove` finds a counterexample and replays `free_shipping(50)`.
+At exactly $50, `total > 50` is false.
 
-Both `60 > 50` and `60 >= 50` are true. This test can't tell them apart.
+**Expected:** `true`, free shipping.<br>
+**Actual:** `false`, the customer pays for shipping.
 
-<span id="break-the-function"></span>
+</div>
+</div>
 
-## Find the failing order
+## Restore the equals sign
 
-Ask gilt to check the contract for every possible total:
+Change the body back to `total >= 50`. The proof now succeeds for every
+unsigned 64-bit total this function accepts.
 
-```sh
-gilt prove checkout.gilt
-```
+What if the agent changes **both** comparisons to `total > 50` instead?
+The $60 test still passes. The proof passes too, because the function meets
+the new contract. The customer still pays for shipping at $50. That's why
+reviewers check the patch against the original contract.
 
-The proof fails with exit status `1`. Look for these lines:
+## Checkout tutorial
 
-```text wrap
-free_shipping: failed (admitted input exists: sat; violation exists: sat)
-error[postcondition]: postcondition of `free_shipping` does not hold
-  counterexample: {"total":50}
- --> checkout.gilt:2:13
-2 |     ensures result == (total >= 50);
-  |             ^^^^^^^^^^^^^^^^^^^^^^^
-```
+<ul class="tutorial">
+  <li><a id="write-the-checkout-rule" href="/gilt/start/#write-the-checkout-rule">Write the checkout rule</a></li>
+  <li><a id="break-the-function" href="/gilt/start/#find-the-failing-order">Find the failing order</a></li>
+  <li><a id="repair-the-function" href="/gilt/start/#repair-the-function">Repair the function</a></li>
+  <li><a id="install-gilt" href="/gilt/start/#install-gilt">Install gilt</a></li>
+</ul>
 
-The **counterexample** is an input that breaks the contract. When gilt
-replays the $50 order, `total > 50` returns `false`. The contract requires
-`true`, so checkout would charge shipping on an order that qualifies.
-
-If Z3 times out or returns `unknown`, the proof is incomplete. The solver
-has neither found a violation nor ruled one out.
-
-## Repair the function
-
-Restore the equals sign on line 4. Leave the contract and test unchanged.
-
-```diff
--    total > 50
-+    total >= 50
-```
-
-Save the file and repeat the proof:
-
-```sh
-gilt prove checkout.gilt
-```
-
-The proof succeeds with exit status `0`:
-
-```text wrap
-free_shipping: verified (admitted input exists: sat; violation exists: unsat)
-passed; 1 tests passed; Z3 version 4.16.0 - 64 bit
-```
-
-The repaired function satisfies the contract for every `u64` total,
-an unsigned 64-bit integer between 0 and 18,446,744,073,709,551,615.
-
-Add a test at the end of the file. The store's policy tells us that
-$50 qualifies, so the test expects `true` independently of the comparison
-in the contract.
-
-```text
-test exact_minimum {
-    free_shipping(50)
-}
-```
-
-Run both examples:
-
-```sh
-gilt samples checkout.gilt
-```
-
-Both orders qualify. The command exits with status `0`:
-
-```text
-passed; 2 tests passed
-Examples only: no universal verification was performed.
-```
-
-## Install gilt
-
-If you already have the Rust reference compiler and Z3 on your `PATH`,
-[check your setup](#check-your-setup). The self-hosted trial compiler
-supports a [different set of commands](https://github.com/razzeee/gilt/blob/main/docs/trial-capabilities.md).
-
-Install [stable Rust with Cargo](https://rustup.rs/), a C linker and
-the [Z3 command-line solver](https://github.com/Z3Prover/z3/releases).
-On Ubuntu, the `build-essential` and `z3` packages supply the linker and
-solver. Build the reference compiler used here:
-
-```sh wrap
-cargo install --locked \
-  --git https://github.com/razzeee/gilt \
-  --rev 46dc729775fccb0c85761bdba651ba9a13d3cb02 \
-  --bin gilt gilt
-```
-
-Cargo reports `Installed package` and exits with status `0`. If your
-shell can't find `gilt`, add Cargo's binary directory to `PATH`. On Linux
-and macOS the default is `$HOME/.cargo/bin`.
-
-### Check your setup
-
-```sh
-gilt --version
-z3 --version
-```
-
-Each command prints its version and exits with status `0`. These are the
-versions used here:
-
-```text
-gilt 2026.12.0-alpha.1
-Z3 version 4.16.0 - 64 bit
-```
-
-If your shell can't find `z3`, add its directory to `PATH` and repeat
-the check.
-
-Return to [the checkout rule](#write-the-checkout-rule).
+See [benchmark results and methodology in Split](https://razzeee.github.io/language-benchmarks/).

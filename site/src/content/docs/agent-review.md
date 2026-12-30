@@ -23,7 +23,7 @@ The counterexample shows one transition. It supplies no history that reaches
 ## Choose a trusted revision
 
 Start with a committed [gilt project](/gilt/commands/) that passes
-`gilt verify`. The single file in the [checkout guide](/gilt/) has no
+`gilt verify`. The single file in the [checkout guide](/gilt/start/) has no
 project manifest or protected examples. In a project, review `gilt.json`,
 the contract snapshots in `verify.contracts` and the test files listed under
 `verify.examples`. Check that the examples include inputs on both sides
