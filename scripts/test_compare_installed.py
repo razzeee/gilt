@@ -14,6 +14,121 @@ import installed_proofs as proofs
 
 
 class Coverage(unittest.TestCase):
+    def test_offline_commands_require_the_selected_version_and_guide(self):
+        workflows = comparison.installed_workflows
+        root = Path(__file__).resolve().parents[1]
+        version = "gilt " + (root / "VERSION").read_text()
+        for producer in ("", comparison.PRODUCTION_SHA256):
+            cases = workflows.reviewed(producer)
+            for command in ("--version", "-V", "skills"):
+                group, steps = cases[command]
+                self.assertEqual(group, "production")
+                step, = steps
+                self.assertEqual(step.env["PATH"], "")
+                for role in workflows.tools(group):
+                    if command == "skills":
+                        if producer and role == "production":
+                            continue
+                        guide = "gilt" if role == "production" else "gilt-standalone"
+                        expected = (root / "skills" / guide / "SKILL.md").read_text()
+                    else:
+                        expected = "gilt 0.1.0\n" if producer and role == "production" else version
+                    row = dict(argv=["gilt", command], exit=0, stdout=expected, stderr="", unchanged=True)
+                    self.assertTrue(workflows.matches([row], steps, role))
+                    for change in (dict(stdout=expected[:-1]), dict(stderr="warning"), dict(exit=1)):
+                        self.assertFalse(workflows.matches([row | change], steps, role))
+
+    def test_invalid_versions_cannot_fall_back_to_file_or_project_defaults(self):
+        workflows = comparison.installed_workflows
+        group, steps = workflows.reviewed()["unknown edition or CLI version"]
+        self.assertEqual(group, "rejections")
+        self.assertEqual({step.command for step in steps}, {
+            f"check {path} {option} 99{stream}" for path in (".", "boundary.gilt")
+            for option in ("--edition", "--cli-version") for stream in ("", " --json", " --jsonl")})
+        for step in steps:
+            argv = ["gilt", *step.command.split()]
+            row = dict(argv=argv, exit=2, stderr="", unchanged=True)
+            for role in workflows.tools(group):
+                detail = "expected --edition 1" if "--edition" in argv else "expected --cli-version 2"
+                result = dict(phase="command", id="check", status="error", detail=detail)
+                expected = workflows.project_output(step.command, [result], 2)
+                if isinstance(expected, list):
+                    output = "\n".join(map(json.dumps, expected))
+                else:
+                    output = json.dumps(expected) if isinstance(expected, dict) else expected
+                observed = row | dict(stdout=output)
+                self.assertTrue(workflows.matches([observed], [step], role))
+                for change in (dict(exit=0), dict(unchanged=False), dict(stdout=output.replace(detail, "failed"))):
+                    self.assertFalse(workflows.matches([observed | change], [step], role))
+
+    def test_edition_file_checks_never_run_the_faulty_contract(self):
+        workflows = comparison.installed_workflows
+        cases = workflows.reviewed()
+        for flags in (" --edition 1", " --edition 1 --json", " --edition 1 --jsonl", " --jsonl"):
+            command = "check boundary.gilt" + flags
+            steps = cases["check [PATH]" + flags][1]
+            step, = [step for step in steps if step.command == command]
+            self.assertEqual(step.files["boundary.gilt"], comparison.SOURCE)
+            self.assertEqual(step.code, 0)
+            self.assertEqual(step.stdout, workflows.project_output(command, [
+                {"phase": "types", "id": "boundary.gilt", "status": "passed"}]))
+
+    def test_file_example_failure_requires_a_diagnostic_and_retry_id(self):
+        workflows = comparison.installed_workflows
+        cases = workflows.reviewed()
+        for flags in (" --edition 1", " --edition 1 --json", " --edition 1 --jsonl", " --jsonl"):
+            steps = cases["test [PATH]" + flags][1]
+            step, = [step for step in steps if step.command == "test broken.gilt" + flags]
+            self.assertEqual(step.code, 1)
+            self.assertEqual(step.retry, ["broken.gilt::two"])
+            self.assertIn("test-failed", str(step.stdout))
+            self.assertIn("test `two` expected true, got false", str(step.stdout))
+            if flags == " --edition 1":
+                self.assertIn("1 | test two { false }\n  |            ^^^^^\n", step.stdout)
+
+    def test_versioned_check_refusal_blocks_promotion_at_both_scopes(self):
+        workflows = comparison.installed_workflows
+        cases = workflows.reviewed()
+        for suffix in ("", " --json", " --jsonl"):
+            entry = "--cli-version 2 check [PATH]" + suffix
+            group, steps = cases[entry]
+            self.assertEqual(group, "production")
+            self.assertEqual([step.command for step in steps], [
+                f"--cli-version 2 check {path}{suffix}" for path in ("boundary.gilt", ".")])
+            observations = {"production": [], "installed": []}
+            for step in steps:
+                row = dict(argv=["gilt", *step.command.split()], exit=2, unchanged=True, stderr="", stdout="")
+                message = "expected a command. Run gilt --help for usage."
+                if suffix == " --json":
+                    row["stdout"] = json.dumps(dict(status="invalid", diagnostics=[
+                        dict(code="unsupported-command", message=message)]))
+                else:
+                    row["stderr"] = f"gilt: invalid [unsupported-command]: {message}\n"
+                self.assertFalse(workflows.matches([row], [step]))
+                self.assertFalse(workflows.matches([row], [step], "production"))
+                self.assertFalse(workflows.matches([row | dict(exit=0)], [step]))
+                observations["installed"].append(row)
+                scope = "file" if "boundary.gilt" in row["argv"] else "project"
+                expected = workflows.project_output(step.command, [
+                    dict(status="selected", phase="scope", id=scope),
+                    dict(status="selected", phase="policy", id="types"),
+                    *(dict(status="skipped", phase=phase, id="types")
+                      for phase in ("examples", "exhaustive", "proof", "baseline")),
+                    dict(status="selected", phase="source", id="boundary.gilt"),
+                    dict(status="passed", phase="types", id="boundary.gilt")])
+                if suffix == " --jsonl":
+                    expected = "\n".join(map(json.dumps, expected))
+                elif suffix == " --json":
+                    expected = json.dumps(expected)
+                passed = row | dict(exit=0, stdout=expected, stderr="")
+                for role in workflows.tools(group):
+                    self.assertTrue(workflows.matches([passed], [step], role))
+                    self.assertFalse(workflows.matches([passed | dict(stdout=expected.replace("skipped", "passed"))],
+                                                       [step], role))
+                observations["production"].append(passed)
+            report = comparison.audit({}, {entry: observations})
+            self.assertEqual(report["blocking"]["default_promotion"]["production"][entry], "failing")
+
     def test_project_conflicts_require_malformed_arguments_and_reference_detail(self):
         workflows = comparison.installed_workflows
         cases = workflows.reviewed()
@@ -37,7 +152,7 @@ class Coverage(unittest.TestCase):
                 observed = row | {"stdout": output}
                 for tool in ("installed", "production"):
                     with self.subTest(entry=entry, detail=detail, tool=tool):
-                        self.assertEqual(workflows.matches([observed], [step], tool), tool == role)
+                        self.assertEqual(workflows.matches([observed], [step], tool), role == "production")
 
     def test_unknown_project_flag_requires_option_code_and_hint(self):
         workflows = comparison.installed_workflows
@@ -87,7 +202,7 @@ class Coverage(unittest.TestCase):
         usage = workflows.BUILD_USAGE.removeprefix("gilt: ")
         for entry, reasons, message in (
             ("reject unknown command", ["command"], "expected a command. Run gilt --help for usage.\n"),
-            ("reject unsupported target or backend", ["target", "backend"], usage),
+            ("reject unsupported target or backend", ["target", "backend"] * 2, usage),
             ("--target both", ["target"], usage),
             ("web exe", ["emit"], module),
             ("wasm exe", ["emit"], module),
@@ -100,6 +215,10 @@ class Coverage(unittest.TestCase):
                          "stderr": f"gilt: invalid [unsupported-{reason}]: {message}"}
                         for step, reason in zip(steps, reasons, strict=True)]
                 self.assertTrue(workflows.matches(rows, steps))
+                if entry == "reject unsupported target or backend":
+                    for step in steps[2:]:
+                        self.assertEqual(step.files["app/program"], "previous")
+                    self.assertFalse(workflows.matches([*rows[:-1], rows[-1] | {"unchanged": False}], steps))
                 for error in ("gilt: " + message, "gilt: invalid [unsupported-option]: " + message):
                     self.assertFalse(workflows.matches([rows[0] | {"stderr": error}, *rows[1:]], steps))
 
@@ -216,6 +335,7 @@ gilt package publish [PROJECT] --store DIR [--json]
 gilt build PROJECT --target native [--target web] --out DIR [--json]
 gilt build PROJECT --target web --out DIR [--json]
 gilt build PROJECT --target server --out DIR [--json]
+gilt --cli-version 2 check [PATH] [--edition 1] [--json | --jsonl]
 gilt bootstrap [STAGE] OUTPUT
 gilt rebuild OUTPUT [--backend c|direct]
 gilt init [PATH]
@@ -525,12 +645,18 @@ fi
                 self.assertNotEqual(installed["exit"], 0)
                 self.assertIn("pinned_consumer", workflows.differences(rows, [case])[0]["fields"])
 
-    def test_human_diagnostics_are_specific_to_the_compiler(self):
+    def test_both_compilers_require_the_postcondition_hint(self):
         for entry in ("check FILE", "test FILE", "samples FILE"):
             steps = comparison.installed_workflows.reviewed()[entry][1]
             step, = steps
             row = {"argv": ["gilt", *step.command.split()], "exit": step.code, "stderr": "", "stdout": step.stdout}
-            self.assertFalse(comparison.installed_workflows.matches([row], steps, "production"))
+            if entry == "samples FILE":
+                self.assertFalse(comparison.installed_workflows.matches([row], steps, "production"))
+                continue
+            shortened = "".join(line for line in step.stdout.splitlines(True) if not line.startswith("  help:"))
+            for role in ("production", "installed"):
+                self.assertTrue(comparison.installed_workflows.matches([row], steps, role))
+                self.assertFalse(comparison.installed_workflows.matches([row | {"stdout": shortened}], steps, role))
 
     def test_workspace_deadline_includes_partial_lines(self):
         argv = [sys.executable, "-c", "import time; print('{', end='', flush=True); time.sleep(1)"]

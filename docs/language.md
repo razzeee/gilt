@@ -2,11 +2,11 @@
 
 Use `.gilt` for gilt source files.
 
-In pure type positions, both compilers accept `byte` and `uint8` as `u8`
-and `uint64` as `u64`. The production compiler also accepts `uint16` as
-`u16`, `uint32` as `u32` and `int8`, `int16`, `int32` and `int64` as
-`i8`, `i16`, `i32` and `i64`. These aliases apply to `Option`
-and `Result` payloads.
+In pure scalar signatures and conversions, both compilers accept `byte`
+as `u8` and the long names `uint8`, `uint16`, `uint32`, `uint64`, `int8`,
+`int16`, `int32` and `int64` for the corresponding `u8` through `u64` and
+`i8` through `i64` types. The same aliases apply to supported `Option`
+and `Result` payloads. There is no `int` type.
 The formatter uses short names unless a record or enum declares that name,
 including generic declarations. A type parameter shadows a short name only
 inside its declaration. Contract snapshots use the long integer name
@@ -45,7 +45,10 @@ the value falls outside `T`. In contracts, the operand uses mathematical
 integers and the conversion checks the destination range. Neither type
 can be `bool`. An existing generic function named `convert` takes precedence.
 The [packet example](../examples/packet_length.gilt) checks the range before
-it converts. Production native C, JavaScript and Wasm builds support
+it converts. In a function body, `convert<i16>(-32768)` gives the literal
+its signed width. In `convert<i16>(x + 1)` with `x: i8`, the addition
+still runs at `i8` width. Write `convert<i16>(x) + 1` to widen first.
+Production native C, JavaScript and Wasm builds support
 checked conversions among all eight integer types.
 
 Wasm exports use `i32` for integers through 32 bits and `i64` for 64-bit
@@ -585,20 +588,24 @@ fields from a value of the same type. The original value stays unchanged.
 Select a field with `item.count`. For records of the same type, `==` compares
 every field by name and `!=` negates that comparison.
 
-Run `gilt samples examples/inventory_item.gilt` with the production compiler.
+Run `gilt samples examples/inventory_item.gilt` with the production compiler
+or `stage/gilt-driver samples examples/inventory_item.gilt` with a standalone
+stage. Both run the `inventory` example.
 It checks both field orders, the new count, the preserved SKU and the original
 count. It makes no claim about other inputs. Project `check` and `test`, `fmt`
 and single-file editor navigation and rename support these records.
 
-Run `gilt prove examples/inventory_item.gilt` to see why `restock` needs
+With the production compiler, run `gilt prove examples/inventory_item.gilt` to see why `restock` needs
 a precondition. A count of 255 makes the increment overflow. Add
 `requires item.count < 255;` to both functions. In `restock`, add
 `ensures result.count == item.count + 1 && result.sku == item.sku;`
 after the precondition. Run `gilt prove` again to check the increment and the unchanged
 SKU for every admitted item. Exhaustive checks multiply field counts and
 add case counts before filtering inputs. This example exceeds the 65,536
-input limit because the SKU is a `u64`. The standalone compiler and ABI v1
-do not support records. The [native runtime ABI](#native-runtime-abi) accepts
+input limit because the SKU is a `u64`. The standalone compiler supports
+`fmt`, `samples`, project `check` and project `test` for records with integer,
+Boolean and nested record fields. Standalone proofs and ABI v1 do not
+support records. The [native runtime ABI](#native-runtime-abi) accepts
 records. Browser records use their own syntax.
 
 ### Direct tail calls
@@ -662,8 +669,14 @@ Match every case exactly once. Only the selected arm runs. The production
 interpreter supports examples and exhaustive checks. Run
 `gilt test examples/inventory-error.gilt` to check all 513 inputs per
 function and run the two examples. Use `gilt prove` for contracts over
-matched payloads, including nested records. Native ABI v1,
-workspace imports and the standalone compiler do not support named enums.
+matched payloads, including nested records. Native ABI v1 and workspace
+imports do not support named enums.
+
+Run `stage/gilt-driver samples examples/inventory-error.gilt` with the
+standalone compiler. The two examples distinguish cases with equal payloads
+and check that division in an unselected arm never runs. This command
+does not enumerate inputs. Use the production compiler for exhaustive
+checks and proofs over named enums.
 
 ### Nested values
 

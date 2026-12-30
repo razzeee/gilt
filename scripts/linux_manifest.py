@@ -10,7 +10,7 @@ import tarfile
 
 
 BOOTSTRAP_SOURCES = {name: f"bootstrap/{name}" for name in """
-gilt compiler.gilt scan.gilt rules.gilt tables.gilt pure.gilt project.gilt
+gilt compiler.gilt scan.gilt rules.gilt tables.gilt pure.gilt named.gilt project.gilt
 operator.gilt precedence.gilt punctuation.gilt lexer.gilt identifier.gilt
 compiler.in scan.in byte_classes.in operator_pairs.in precedence.in
 baseline.gilt samples.gilt elf.gilt integer.gilt lower.gilt response.gilt report.gilt

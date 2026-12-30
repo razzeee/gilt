@@ -139,7 +139,7 @@ receipt or diagnostics on stdout.
 
 For transfer checks, run
 `python3 -m unittest scripts.test_self_host.SelfHost.test_transfer_policy_on_both_compilers`
-after building the debug compiler. It checks standalone record rejection
+after building the debug compiler. It runs the record examples
 and compares both compilers' native, JavaScript and Wasm scalar results
 with independent expectations. Standalone Wasm needs Clang and `wasm-ld`.
 
@@ -244,7 +244,8 @@ still runs the trusted examples for each selected file. Retry failures
 with `second/gilt-driver test demo --failed` after a completed run.
 Each sample run checks only
 the calls those examples make. `second/gilt-driver check demo/src/main.gilt --json`
-enumerates `bool` and `u8` inputs without running named examples. The limit
+enumerates `bool`, `u8`, `i8`, `u16`, `i16` and `Option<u8>` inputs
+without running named examples. The limit
 is 65,536 combinations per function before preconditions. Treat `inconclusive`
 as incomplete. `second/gilt-driver test demo/src/main.gilt --json` also
 runs the file's named examples. Read
@@ -635,7 +636,9 @@ to preserve negative zero and nonfinite values.
 
 ## Run a named record example
 
-With the production compiler, run `gilt samples examples/inventory_item.gilt`.
+Run `gilt samples examples/inventory_item.gilt` or
+`stage/gilt-driver samples examples/inventory_item.gilt` to check that an
+update preserves the SKU and the original count.
 Declare `record Item { sku: u64, count: u8 }` before functions and tests. Construct
 `Item { count: 5, sku: 300 }`, read `item.count` and return a copy with
 `Item { count: 6, ..item }`. Supply each field once or copy the remaining
@@ -647,8 +650,10 @@ Exhaustive checks multiply field counts and add case counts before applying
 `requires`. Rust compiler baselines protect named types in signatures,
 including nested fields, field order, case tags and concrete type arguments.
 Keep the original baseline when previewing body edits. A field rename
-requires review even if every caller was updated. ABI v1 and the standalone
-compiler do not support records.
+requires review even if every caller was updated. The standalone compiler
+supports `fmt`, `samples`, project `check` and project `test` for integer,
+Boolean and nested record fields. Use the production compiler for record
+proofs and baselines. ABI v1 does not support records.
 
 On Linux x86-64 with GCC, use the production compiler to run
 `gilt runtime examples/transfer_result.gilt --emit sharedlib --out lib`.
@@ -667,8 +672,10 @@ before the functions. Use a function argument or return type to select the
 enum. Match each case once, with a fresh binding for each payload.
 Run `gilt test examples/inventory-error.gilt` to check all 513 values.
 Match payloads in `requires` and `ensures` to prove bounds on their fields.
-Named enums are unavailable in native ABI v1, workspace imports
-and the standalone compiler.
+With a standalone stage, run `stage/gilt-driver samples examples/inventory-error.gilt`
+to check the two examples. Only the selected arm runs. Use the production
+compiler for exhaustive checks and proofs. Native ABI v1 and workspace
+imports do not support named enums.
 
 In `gilt samples`, declare `record Entry<T> { value: T }`, `enum Lookup<T>
 { Found(T), Missing }` and `fn lookup<T>(e: Entry<T>) -> Lookup<T> { Found(e.value) }`.
@@ -710,8 +717,11 @@ the compiled replies with the interpreter for all 65,536 lengths.
 Both compilers accept `i8`, `i16`, `i32` and `i64`, also spelled
 `int8`, `int16`, `int32` and `int64`. For standalone arithmetic with signed
 integers or `u32`, use `--target native --backend c` and nonrecursive
-scalar functions. Use `convert<T>(x)` in the body to check a typed integer
-against the destination range. `second/gilt-driver check tests/fixtures/adjust.gilt`
+scalar functions. Use `convert<T>(x)` to check an integer against the
+destination range. In a body, `convert<i16>(-32768)` supplies the literal's
+width. For `x: i8`, use `convert<i16>(x) + 1` to avoid overflow at 127.
+In a contract, `convert<i16>(x + 1)` checks the mathematical sum.
+`second/gilt-driver check tests/fixtures/adjust.gilt`
 checks every pair of signed bytes. `gilt exhaustive` visits one `i16`
 input in order from -32768 through 32767. Use `gilt prove` for functions
 with `i32` or `i64` inputs. Each exceeds the exhaustive limit.

@@ -21,7 +21,7 @@
   },
   "executables": [
     "baseline", "compiler", "driver", "editor", "elf", "gilt", "gilt-driver",
-    "imperative", "lower", "modular", "preview", "project", "projects", "pure",
+    "imperative", "lower", "modular", "named", "preview", "project", "projects", "pure",
     "rebuild", "report", "response", "rules", "samples", "scan", "tables"
   ],
   "shared": [
@@ -35,7 +35,7 @@
     "bootstrap/compiler.in", "bootstrap/docs.mjs", "bootstrap/driver.c", "bootstrap/driver.gilt",
     "bootstrap/editor.gilt", "bootstrap/elf.gilt", "bootstrap/identifier.gilt",
     "bootstrap/imperative.gilt", "bootstrap/integer.gilt", "bootstrap/lexer.gilt",
-    "bootstrap/lower.gilt", "bootstrap/modular.gilt", "bootstrap/operator.gilt",
+    "bootstrap/lower.gilt", "bootstrap/modular.gilt", "bootstrap/named.gilt", "bootstrap/operator.gilt",
     "bootstrap/operator_pairs.in", "bootstrap/precedence.gilt", "bootstrap/precedence.in",
     "bootstrap/preview.gilt", "bootstrap/project.gilt", "bootstrap/projects.gilt",
     "bootstrap/punctuation.gilt", "bootstrap/pure.gilt", "bootstrap/rebuild.gilt",

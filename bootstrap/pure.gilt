@@ -1330,8 +1330,9 @@ program {
                             nodes = nodes+1;
                         }
                         if atom == narrow {
-                            assert(body && close[a+4] == b-1);
+                            assert(close[a+4] == b-1);
                             ty[n] = word[a+2];
+                            if spec { assert(ty[n] != f32 && ty[n] != f64 && (direct || js || wasm || object) == 0); }
                             left[base] = a+5; right[base] = b-1;
                             nodes = nodes+1;
                         }
@@ -1476,7 +1477,12 @@ program {
                     }
                     if op == narrow {
                         let source = ty[base];
-                        let from_int = source == small || source == short || source == wide || (source >= 16 && source <= 20);
+                        if spec { assert(source == 0); }
+                        if body && source == 0 && ty[n] != f32 && ty[n] != f64 {
+                            source = ty[n];
+                            want[base] = source;
+                        }
+                        let from_int = spec || source == small || source == short || source == wide || (source >= 16 && source <= 20);
                         assert(from_int || source == f32 || source == f64);
                         if ty[n] == f32 || ty[n] == f64 {
                             assert(source != ty[n]);
@@ -1628,6 +1634,7 @@ program {
                         }
                         assert(matches);
                     }
+                    if spec && op == narrow { ty[n] = word[token[n]+2]; }
                     if t == 0 && spec == 0 { t = want[n]; if t == 0 { t = small; } ty[n] = t; }
                     if op == number && t == small { assert(literal[n] <= 255); }
                     if op == number && t == short { assert(literal[n] <= 65535); }
@@ -1688,7 +1695,7 @@ program {
                         if code == result_kw { code = 10; }
                         if code == 1 { operand = begin+operand; }
                         let limit = 0;
-                        if body {
+                        if body || code == narrow {
                             limit = maximum;
                             if ty[n] == small { limit = 255; }
                             if ty[n] == short { limit = 65535; }
@@ -1987,7 +1994,7 @@ program {
                         let update = self_call > 0 && n == self_call && smt == 0;
                         let arithmetic = op == 43 || op == 45 || op == 42 || op == 47 || op == 37;
                         let limit = 0;
-                        if spec == 0 {
+                        if spec == 0 || op == narrow {
                             limit = maximum;
                             if ty[n] == small { limit = 255; }
                             if ty[n] == short { limit = 65535; }

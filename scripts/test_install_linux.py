@@ -301,7 +301,7 @@ int main(int argc, char **argv) {
     return 1;
 }
 EOF
-for tool in compiler project scan rules tables pure elf lower baseline samples response report projects imperative preview editor rebuild modular driver; do
+for tool in compiler project scan rules tables pure named elf lower baseline samples response report projects imperative preview editor rebuild modular driver; do
     cp "$2/gilt-driver" "$2/$tool"
 done
 cat > "$2/driver.c" <<'EOF'

@@ -159,6 +159,8 @@ def install(args, manifest, *, standalone=False):
         raise ValueError(f"expected archive {name}.tar.gz")
     destination = args.prefix / ("trial-" + name if args.trial else name)
     info = args.prefix.stat()
+    if standalone and info.st_mode & 0o077:
+        raise ValueError(f"{args.prefix}: expected a private prefix with mode 0700")
     if (args.prefix.absolute() != args.prefix.resolve() or not args.prefix.is_dir()
             or info.st_uid != os.geteuid() or info.st_mode & 0o022):
         raise ValueError(f"{args.prefix}: expected a user-owned, unshared prefix without links")

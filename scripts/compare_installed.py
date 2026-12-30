@@ -13,7 +13,7 @@ import installed_workflows
 
 
 REVISION = "3ba8704bca6c9e6160d8b2c20406d68f8b2422aa"
-PRODUCTION_SHA256 = "638931288c89ede46b7f767a7728421ce7565f605b08a93ea67085fbf04b2a52"
+PRODUCTION_SHA256 = installed_workflows.PRODUCTION_SHA256
 REQUIRED = tuple(" ".join(filter(None, (replay, validation)))
                  for replay in ("", "--require-replay FILE", "--require-replay FILE --replay-timeout-ms N")
                  for validation in ("", "--require-translation-validation",
@@ -330,7 +330,7 @@ def audit(cases, workflows=None, producer=""):
     for group, rows in tasks.items():
         for entry, task in rows.items():
             name = f"{group}: {entry}"
-            checks[name] = installed_coverage.check_for(group, entry, task)
+            checks[name] = installed_coverage.current_check(group, entry, task)
             rows[entry] = name
     return {"inventory": scope, "promotion": promotion, "reviewed_tests": tests, "blocking": blockers(scope, promotion),
             "follow_up": tasks, "checks": checks}

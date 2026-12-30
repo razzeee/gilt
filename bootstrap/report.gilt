@@ -2,7 +2,8 @@ program {
     let human = arg_is(1,"human");
     let stream = arg_is(1,"jsonl");
     let code = arg(2);
-    let check = arg_is(3,"check");
+    let versioned = arg_is(3,"versioned");
+    let check = arg_is(3,"check") || versioned;
     let init = arg_is(3,"init");
     let test = arg_is(3,"test");
     let text[];
@@ -285,6 +286,9 @@ program {
                     }
                     if human { emit(10); } else { write("}"); }
                 }
+                if human && kind == failed && unknown {
+                    print("  help: Check the spelling against the parameters and function declarations in this file.");
+                }
                 if human == 0 { write("}}"); }
                 done = kind == issue || encoding;
                 event = 0;
@@ -435,8 +439,10 @@ program {
     if code == 3 { write("incomplete"); }
     if human { emit(10); } else {
         emit(34); emit(44); emit(34); write("rerun"); emit(34); write(":["); emit(34); write("gilt"); emit(34); emit(44); emit(34);
-        if init { write("init"); } else {
-            if check { write("check"); } else { if test { write("test"); } else { write("verify"); } }
+        if versioned { write("--cli-version"); } else {
+            if init { write("init"); } else {
+                if check { write("check"); } else { if test { write("test"); } else { write("verify"); } }
+            }
         }
         emit(34);
         lines(4) {

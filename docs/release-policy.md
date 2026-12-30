@@ -214,9 +214,11 @@ with `getconf GNU_LIBC_VERSION`. Even if `runtime.glibc_required` reports
 2.44 can qualify the trial. A change to `runtime.glibc_min` requires
 explicit review of the support policy and a new inventory approval.
 
-On GNU/Linux x86-64, use the function above with a private directory you
-own. Keep each download and its independent verification inputs for later
-switches. Every operation repeats offline verification.
+On GNU/Linux x86-64, use the function above with a directory you own.
+Use mode `0700`. The installer rejects group or other access, including
+read-only access. Keep each download, its attestation bundle and the
+independent trust inputs for later switches. Installation, activation and
+removal each repeat offline verification.
 
 ```sh
 prefix=$(mktemp -d "$HOME/gilt-trials.XXXXXXXX") || exit 1
@@ -240,6 +242,9 @@ These examples do not prove the contracts. The launcher separates existing
 For a second version, set the download and verification variables for that
 version and reuse the same prefix. Extract it first, then activate it.
 To roll back, restore the previous version's inputs and repeat `--activate`.
+If activation stops before the atomic link replacement, the previous
+selection stays active. Run `"$prefix/gilt" --version` to check which
+version the link selects before retrying.
 To remove an inactive version, select its inputs and run
 `trial --prefix "$prefix" --remove`. The installer refuses to remove the
 active version or a directory with changed or extra files.
@@ -262,9 +267,9 @@ python3 scripts/check_reference.py target/debug/gilt ./stage/gilt-driver
 
 Both compilers must match the reviewed results for the repaired identity,
 every byte witness, arithmetic failures, a vacuous contract and input limits.
-The alpha exception `unsupported exhaustive domain` covers only exhaustive
-checking of `Option<u8>` identity. Rust verifies 257 inputs. The standalone
-compiler must report `unsupported-domain` and an inconclusive function.
+Both must verify `Option<u8>` identity for `None` and all 256 `Some` values.
+Each value must appear as the counterexample to its own exclusion. A body
+that returns `None` for `Some(255)` must fail the original identity contract.
 
 The [transfer workflow check](../scripts/check_workflow.py) requires all
 three rounds of example, cold proof and session proof results. Both proof
@@ -293,8 +298,8 @@ policy.require_promotion_checks(candidate, checks, host=target, run=run_id)
 ```
 
 The policy rejects results for another run, host, candidate or workflow.
-Every compatibility difference blocks promotion, including the alpha
-exception. Benchmark outcomes have no effect. Passing these checks neither
+Every compatibility difference blocks promotion.
+Benchmark outcomes have no effect. Passing these checks neither
 changes the default nor establishes Rust retirement readiness.
 
 ## Pending external prerequisites

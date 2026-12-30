@@ -7,6 +7,17 @@ set -- \
     scripts.test_trial_capabilities \
     scripts.test_solver_diagnostics \
     scripts.test_self_host.SelfHost.test_fixed_point_and_runtime \
+    scripts.test_self_host.SelfHost.test_record_examples \
+    scripts.test_self_host.SelfHost.test_record_round_trip \
+    scripts.test_self_host.SelfHost.test_record_layouts \
+    scripts.test_self_host.SelfHost.test_record_diagnostics \
+    scripts.test_self_host.SelfHost.test_record_project \
+    scripts.test_self_host.SelfHost.test_record_boundaries \
+    scripts.test_self_host.SelfHost.test_enum_round_trip \
+    scripts.test_self_host.SelfHost.test_enum_layouts \
+    scripts.test_self_host.SelfHost.test_enum_diagnostics \
+    scripts.test_self_host.SelfHost.test_enum_project \
+    scripts.test_self_host.SelfHost.test_enum_scope \
     scripts.test_self_host.SelfHost.test_runtime_library \
     scripts.test_self_host.SelfHost.test_runtime_library_arguments \
     scripts.test_self_host.SelfHost.test_runtime_library_rejections \
@@ -16,6 +27,7 @@ set -- \
     scripts.test_self_host.SelfHost.test_driver_help_and_targets \
     scripts.test_self_host.SelfHost.test_native_staticlib \
     scripts.test_self_host.SelfHost.test_native_staticlib_tagged \
+    scripts.test_self_host.SelfHost.test_installed_editor \
     scripts.test_self_host.SelfHost.test_standalone_skill_example \
     scripts.test_self_host.SelfHost.test_driver_bootstrap \
     scripts.test_self_host.SelfHost.test_driver_rebuild \
@@ -25,6 +37,7 @@ set -- \
     scripts.test_self_host.SelfHost.test_driver_failed_compiler_does_not_retry_seed \
     scripts.test_self_host.SelfHost.test_driver_interrupt_after_native_startup \
     scripts.test_self_host.SelfHost.test_exhaustive_signed_identity \
+    scripts.test_self_host.SelfHost.test_exhaustive_optional_byte_identity \
     scripts.test_self_host.SelfHost.test_exhaustive_incomplete \
     scripts.test_self_host.SelfHost.test_hash_dependency_refusals \
     scripts.test_self_host.SelfHost.test_unsupported_replay_function \
@@ -38,6 +51,10 @@ set -- \
     scripts.test_self_host.SelfHost.test_unsupported_requests_stop_before_proof_or_publication \
     scripts.test_self_host.SelfHost.test_solver_cannot_complete_proof \
     scripts.test_self_host.SelfHost.test_scalar_semantics \
+    scripts.test_self_host.SelfHost.test_scalar_alias_layouts \
+    scripts.test_self_host.SelfHost.test_scalar_conversion_literals \
+    scripts.test_self_host.SelfHost.test_scalar_contract_conversion \
+    scripts.test_self_host.SelfHost.test_scalar_boundary_diagnostics \
     scripts.test_self_host.SelfHost.test_installed_counterexample \
     scripts.test_self_host.SelfHost.test_installed_unsupported_scalar_ranges \
     scripts.test_self_host.SelfHost.test_driver_web_integers \
