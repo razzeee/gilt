@@ -1,0 +1,28 @@
+{
+  "src/main.gilt": {
+    "schema_version": 1,
+    "semantics": "proof-pure-unsigned-v2",
+    "functions": {
+      "initial": {"parameters": [], "returns": "u8", "requires": [], "ensures": ["(result == 0)"]},
+      "enabled_publish": {"parameters": [["state", "u8"]], "returns": "bool", "requires": [], "ensures": ["(result == ((state % 16) == 15))"]},
+      "update": {"parameters": [["state", "u8"], ["message", "u8"]], "returns": "u8", "requires": [], "ensures": ["((result == 31) == ((message == 16) && enabled_publish(state)))", "((message == 16) || (result < 16))"]},
+      "notice_release_checklist": {"parameters": [["state", "u8"]], "returns": "bool", "requires": [], "ensures": ["result"]},
+      "emphasis_release_checklist": {"parameters": [["state", "u8"]], "returns": "bool", "requires": [], "ensures": ["result"]},
+      "column_checks": {"parameters": [["state", "u8"]], "returns": "u8", "requires": [], "ensures": ["(result == 12)"]},
+      "switch_checks__tests_passed": {"parameters": [["state", "u8"]], "returns": "u8", "requires": [], "ensures": ["(result == 1)"]},
+      "checked_checks__tests_passed": {"parameters": [["state", "u8"]], "returns": "bool", "requires": [], "ensures": ["(result == ((state % 2) != 0))"]},
+      "switch_checks__docs_updated": {"parameters": [["state", "u8"]], "returns": "u8", "requires": [], "ensures": ["(result == 2)"]},
+      "checked_checks__docs_updated": {"parameters": [["state", "u8"]], "returns": "bool", "requires": [], "ensures": ["(result == ((state % 4) >= 2))"]},
+      "switch_checks__changes_reviewed": {"parameters": [["state", "u8"]], "returns": "u8", "requires": [], "ensures": ["(result == 4)"]},
+      "checked_checks__changes_reviewed": {"parameters": [["state", "u8"]], "returns": "bool", "requires": [], "ensures": ["(result == ((state % 8) >= 4))"]},
+      "switch_checks__build_signed": {"parameters": [["state", "u8"]], "returns": "u8", "requires": [], "ensures": ["(result == 8)"]},
+      "checked_checks__build_signed": {"parameters": [["state", "u8"]], "returns": "bool", "requires": [], "ensures": ["(result == ((state % 16) >= 8))"]},
+      "row_release": {"parameters": [["state", "u8"]], "returns": "u8", "requires": [], "ensures": ["(result == 8)"]},
+      "progress_release__complete": {"parameters": [["state", "u8"]], "returns": "u8", "requires": [], "ensures": ["(result <= 4)", "((result == 4) == enabled_publish(state))"]},
+      "maximum_release__complete": {"parameters": [["state", "u8"]], "returns": "u8", "requires": [], "ensures": ["(result == 4)"]},
+      "button_publish": {"parameters": [["state", "u8"]], "returns": "u8", "requires": [], "ensures": ["(result == 16)"]},
+      "emphasis_publish": {"parameters": [["state", "u8"]], "returns": "bool", "requires": [], "ensures": ["(result == enabled_publish(state))"]},
+      "notice_published": {"parameters": [["state", "u8"]], "returns": "bool", "requires": [], "ensures": ["(result == (state == 31))"]}
+    }
+  }
+}

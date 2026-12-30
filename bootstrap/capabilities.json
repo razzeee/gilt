@@ -122,15 +122,15 @@
       "limits": "One application source. Emit the initial frame and each committed update. At most 65536 messages per activation."
     },
     "build PROJECT --target native --out DIR": {
-      "formats": ["human"],
+      "formats": ["human", "json"],
       "requires": ["Node.js", "Z3", "GCC", "pkg-config", "GTK 4 development files"],
       "proof": "project verification before native compilation",
-      "limits": "Linux x86-64. One application source with text and buttons. Run program in a graphical session."
+      "limits": "Linux x86-64. Add --target web to publish native/ and web/ together in a new directory."
     },
     "build PROJECT --target web --out DIR": {
-      "formats": ["human"],
-      "requires": ["Node.js"],
-      "proof": "none",
+      "formats": ["human", "json"],
+      "requires": ["Node.js", "Z3"],
+      "proof": "project verification before web publication",
       "limits": "One application source with text and buttons. Serve the new output directory over HTTP."
     },
     "samples SOURCE": {

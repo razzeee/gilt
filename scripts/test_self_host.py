@@ -1810,6 +1810,126 @@ process.on('beforeExit', () => {
         self.assertIn("display", result.stderr)
         self.assertIn("graphical session", result.stderr)
 
+    @unittest.skipUnless(shutil.which("pkg-config") and
+                         run("pkg-config", "--exists", "gtk4").returncode == 0,
+                         "requires GTK 4 development files")
+    def test_application_build_pair(self):
+        project = shutil.copytree(ROOT / "examples/counter", self.work / "counter")
+        result = run(self.tool, "build", project, *NATIVE_WEB, "--out", self.out, "--json", check=True)
+        report = json.loads(result.stdout)
+        self.assertEqual(report, json.loads((self.out / "build.json").read_text()))
+        self.assertEqual(report["source_sha256"], hashlib.sha256((project / "src/main.gilt").read_bytes()).hexdigest())
+        self.assertEqual(report["compiler"]["sha256"], hashlib.sha256(self.tool.read_bytes()).hexdigest())
+        self.assertEqual(report["source_proof"]["status"], "passed")
+        self.assertEqual(report["targets"], [
+            {"target": "native", "required_services": ["gtk4"], "limits": {"messages_per_activation": 65536}},
+            {"target": "web", "required_services": ["dom"], "limits": {"messages_per_activation": 65536}},
+        ])
+        for target in report["targets"]:
+            name = target["target"]
+            out = self.work / name
+            run(self.tool, "build", project, "--target", name, "--out", out, check=True)
+            self.assertEqual(json.loads((out / "build.json").read_text()), dict(report, targets=[target]))
+            for path in out.iterdir():
+                if path.name != "build.json":
+                    self.assertEqual((self.out / name / path.name).read_bytes(), path.read_bytes())
+
+        def contents():
+            return {p.relative_to(self.out): p.read_bytes() for p in self.out.rglob("*") if p.is_file()}
+
+        before = contents()
+        source = project / "src/main.gilt"
+        source.write_text("import std.v1.file;\n" + source.read_text())
+        rejected = run(self.tool, "build", project, *NATIVE_WEB, "--out", self.out, "--json")
+        self.assertEqual(rejected.returncode, 2)
+        self.assertEqual(json.loads(rejected.stdout)["diagnostics"][0]["code"], "runtime-target")
+        self.assertEqual(contents(), before)
+
+    def test_application_failed_second_target(self):
+        project = ROOT / "examples/counter"
+        for cc in ("/bin/false", "/bin/true"):
+            result = run(self.tool, "build", project, "--target", "web", "--target", "native",
+                         "--out", self.out, env=dict(os.environ, CC=cc))
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse(self.out.exists())
+            self.assertEqual(list(self.work.glob(".gilt-*")), [])
+
+    def test_application_target_diagnostics_before_publication(self):
+        project = shutil.copytree(ROOT / "examples/counter", self.work / "project")
+        source = project / "src/main.gilt"
+        original = source.read_text()
+        for text, expression, reason in [
+            ("// café\nimport std.v1.file;\n" + original, "std.v1.file", "web"),
+            ("import std.v1.file;\n" + original + "\nprogram { bytes data[8]; let r = file.read(1,data,8); }",
+             "file.read", "web"),
+            (original.replace("-> u8\n    ensures (result == 1);\n{\n    1", "-> bool { true"),
+             "true", "button_increment"),
+        ]:
+            source.write_text(text)
+            start = text.encode().index(expression.encode())
+            end = start + len(expression)
+            for targets in (("--target", "web"), NATIVE_WEB):
+                command = (self.tool, "build", project, *targets, "--out", self.out)
+                result = run(*command)
+                self.assertEqual(result.returncode, 2, result)
+                self.assertIn(f"{source}: bytes {start}..{end}", result.stderr)
+                self.assertIn(reason, result.stderr)
+                result = run(*command, "--json")
+                self.assertEqual(result.returncode, 2, result)
+                issue, = json.loads(result.stdout)["diagnostics"]
+                self.assertEqual((issue["file"], issue["start"], issue["end"]), (str(source), start, end))
+                self.assertIn(reason, issue["message"])
+                self.assertFalse(self.out.exists())
+
+    def test_release_checklist(self):
+        project = ROOT / "examples/checklist"
+        switches = ["checks__tests_passed", "checks__docs_updated",
+                    "checks__changes_reviewed", "checks__build_signed"]
+        masks = [0, 1, 3, 2, 6, 7, 5, 4, 12, 13, 9, 8, 10, 11, 15, 14, 15]
+        actions = ["publish"]
+        for before, after in zip(masks, masks[1:]):
+            actions.append(switches[(before ^ after).bit_length() - 1])
+            if after == 15:
+                actions.append("publish")
+        result = run(self.tool, "replay", project, *actions, check=True)
+        frames = list(map(json.loads, result.stdout.splitlines()))
+        expected = [(mask, published) for mask in masks
+                    for published in ([False, True] if mask == 15 else [False])]
+        for frame, (mask, published) in zip(frames, expected, strict=True):
+            view = {node["id"]: node for node in frame["view"]}
+            self.assertEqual([view[key]["checked"] for key in switches],
+                             [bool(mask & bit) for bit in (1, 2, 4, 8)])
+            self.assertEqual(view["release__complete"]["value"], mask.bit_count())
+            self.assertEqual(view["release__complete"]["max"], 4)
+            self.assertEqual(view["publish"]["enabled"], mask == 15)
+            self.assertEqual(view["published"]["visible"], published)
+
+    def test_application_duplicate_sibling_preserves_output(self):
+        project = shutil.copytree(ROOT / "examples/checklist", self.work / "project")
+        src = project / "src/main.gilt"
+        run(self.tool, "build", project, "--target", "web", "--out", self.out, check=True)
+        previous = {p.name: p.read_bytes() for p in self.out.iterdir()}
+        with src.open("a") as source:
+            source.write("\nfn button_checks__tests_passed(state: u8) -> u8 { 2 }\n")
+        failed = run(self.tool, "replay", project)
+        self.assertEqual(failed.returncode, 2)
+        self.assertIn("duplicate control checks__tests_passed", failed.stderr)
+        self.assertFalse(failed.stdout)
+        failed = run(self.tool, "build", project, "--target", "web", "--out", self.out)
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertEqual(previous, {p.name: p.read_bytes() for p in self.out.iterdir()})
+
+    def test_application_rejects_bad_switch_state(self):
+        project = shutil.copytree(ROOT / "examples/checklist", self.work / "project")
+        src = project / "src/main.gilt"
+        with src.open("a") as source:
+            source.write("\nfn switch_extra(state: u8) -> u8 { 4 }\n"
+                         "fn checked_extra(state: u8) -> u8 { 123 }\n")
+        failed = run(self.tool, "replay", project)
+        self.assertEqual(failed.returncode, 2)
+        self.assertIn("123: expected checked_extra(u8) -> bool", failed.stderr)
+        self.assertFalse(failed.stdout)
+
     def test_local_catalog(self):
         project = ROOT / "examples/catalog"
         result = run(self.tool, "replay", project, "query=東京", "query=missing", "query=", check=True)
