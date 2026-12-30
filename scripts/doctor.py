@@ -34,10 +34,7 @@ def prepare():
 
 def prepare_solver_path():
     solver = shutil.which(os.environ["GILT_Z3"])
-    if not solver:
-        print(Path(__file__).with_name("missing-solver"))
-        return
-    path = Path(solver).absolute()
+    path = Path(solver).absolute() if solver else Path(__file__).with_name("missing-z3.sh")
     if shutil.which("z3") == str(path):
         return
     key = hashlib.sha256(os.fsencode(path)).hexdigest()

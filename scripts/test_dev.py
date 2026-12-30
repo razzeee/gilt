@@ -17,9 +17,8 @@ class Dev(unittest.TestCase):
         self.config.parent.mkdir()
         self.config.write_text('export CARGO_TARGET_DIR="$XDG_CONFIG_HOME/build"\n')
         (self.main / "scripts").mkdir(parents=True)
-        for name in ("dev", "doctor.py"):
+        for name in ("dev", "doctor.py", "missing-z3.sh"):
             shutil.copy2(Path(__file__).with_name(name), self.main / "scripts")
-        shutil.copytree(Path(__file__).with_name("missing-solver"), self.main / "scripts/missing-solver")
         self.env = dict(PATH=os.environ["PATH"], HOME=str(self.root),
                         XDG_CONFIG_HOME=str(self.root))
 
