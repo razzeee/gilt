@@ -164,6 +164,19 @@ program {
         assert(opening == 0 && kind[0] == kw_program && kind[1] == 123 && close[1]+1 == tokens);
         let declared = 0;
         let pos = 2;
+        let kw_import = 115918758703732;
+        let kw_std = 7566436;
+        let kw_v1 = 30257;
+        if pos+6 < tokens && value[pos] == kw_import && value[pos+1] == kw_std &&
+            kind[pos+2] == 46 && value[pos+3] == kw_v1 && kind[pos+4] == 46 &&
+            kind[pos+5] == identifier && kind[pos+6] == 59 {
+            write("unsupported runtime service at bytes "); write(original[pos+1]); write("..");
+            write(original[pos+5]+(end[pos+5]-begin[pos+5])); write(": std.v1.");
+            let j = begin[pos+5];
+            while j < end[pos+5] { emit(byte(j)); j = j+1; }
+            print(" requires the Cargo compiler with the native C backend");
+            assert(0);
+        }
         let kw_extern = 111568023286382;
         let u32 = 7680818;
         let external = 261;
