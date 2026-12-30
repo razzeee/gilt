@@ -18,7 +18,8 @@ import trial_stages
 
 def copy_trial_checkout(checkout):
     source = Path(__file__).resolve().parents[1]
-    paths = subprocess.check_output(["git", "ls-files", "scripts", "bootstrap"], cwd=source, text=True)
+    paths = subprocess.check_output(["git", "ls-files", "scripts", "bootstrap", "VERSION",
+                                     "skills/gilt-standalone/SKILL.md"], cwd=source, text=True)
     for path in paths.splitlines():
         target = checkout / path
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -52,6 +53,16 @@ class TrialComparison(unittest.TestCase):
         self.git("add", "bootstrap/compiler.in")
         with self.assertRaisesRegex(ValueError, "tracked"):
             trial_stages.check_revision(self.revision)
+
+    def test_revision_checks_offline_expectations_even_if_git_ignores_edits(self):
+        for name in ("VERSION", "skills/gilt-standalone/SKILL.md"):
+            self.git("update-index", "--assume-unchanged", name)
+            path = self.checkout / name
+            original = path.read_bytes()
+            path.write_text("changed")
+            with self.assertRaisesRegex(ValueError, name):
+                trial_stages.check_revision(self.revision)
+            path.write_bytes(original)
 
     def test_revision_checks_runner_bytes_even_if_git_ignores_edits(self):
         self.git("update-index", "--assume-unchanged", "scripts/compare_installed.py")

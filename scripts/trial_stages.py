@@ -27,7 +27,8 @@ def check_revision(revision):
     if git("status", "--porcelain", "--untracked-files=no", "--ignore-submodules=none"):
         raise ValueError("candidate requires a clean tracked tree")
     tracked = set()
-    for entry in git("ls-tree", "-rz", head, "--", "scripts", "bootstrap").split("\0"):
+    offline = ("VERSION", "skills/gilt-standalone/SKILL.md")
+    for entry in git("ls-tree", "-rz", head, "--", "scripts", "bootstrap", *offline).split("\0"):
         if not entry:
             continue
         metadata, name = entry.split("\t", 1)
@@ -41,7 +42,7 @@ def check_revision(revision):
         if actual != expected or (int(mode, 8) ^ actual_mode) & stat.S_IXUSR:
             raise ValueError(f"candidate input differs from revision: {name}")
         tracked.add(name)
-    required = {"scripts/trial_stages.py", "scripts/trial_comparison.py", "scripts/compare_installed.py",
+    required = {*offline, "scripts/trial_stages.py", "scripts/trial_comparison.py", "scripts/compare_installed.py",
                 "scripts/verify_linux.py", "scripts/linux_manifest.py", "scripts/linux_default.py",
                 "scripts/installed_coverage.py", "scripts/installed_builds.py", "scripts/installed_gates.py",
                 "scripts/installed_proofs.py", "scripts/installed_workflows.py",

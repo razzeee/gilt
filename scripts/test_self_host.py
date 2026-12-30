@@ -3110,7 +3110,9 @@ fn button_play(state: u8) -> u8 { if (state == 3) { 9 } else { 7 } }
                             body = body.replace('"utf-16"', r'"utf-\u00316"')
                     if escape_uri:
                         body = body.replace(wire_uri, alternate_uri)
-                    body = body.encode()
+                    send_frame(body.encode())
+
+                def send_frame(body):
                     header = f"Content-Length: {len(body)}\r\n\r\n".encode()
                     for part in (header[:4], header[4:-1], header[-1:], body[:7], body[7:]):
                         server.stdin.write(part)
@@ -3165,6 +3167,19 @@ fn button_play(state: u8) -> u8 { if (state == 3) { 9 } else { 7 } }
                         end = len(incomplete.encode())
                         self.assertEqual(error["data"], dict(start=end, end=end, code="syntax",
                                                              message="expected expression"))
+                        if encoding == "utf-16":
+                            invalid = dict(jsonrpc="2.0", method="textDocument/didChange",
+                                           params=dict(textDocument=dict(uri=uri, version=10),
+                                                       contentChanges=[dict(text=repaired)]))
+                            body = json.dumps(invalid).encode()
+                            for malformed in (body[:-1], body.replace(b"42 }", br"\q }"),
+                                              body.replace(b"42 }", b"\xff }")):
+                                send_frame(malformed)
+                                reply = receive()
+                                self.assertIsNone(reply["id"])
+                                self.assertEqual(reply["error"]["code"], -32700)
+                            send("textDocument/formatting", dict(textDocument=dict(uri=uri)), 7)
+                            self.assertEqual(receive()["error"]["code"], -32603)
                         send("textDocument/didChange", {
                             "textDocument": {"uri": uri, "version": -1},
                             "contentChanges": [{"text": repaired}],
@@ -3344,6 +3359,9 @@ fn button_play(state: u8) -> u8 { if (state == 3) { 9 } else { 7 } }
         original = "fn answer()->u8{42}"
         send("textDocument/didOpen", {"textDocument": dict(uri=uri, version=1, text=original)})
         self.assertEqual(receive()["params"]["diagnostics"], [])
+        self.assertEqual(request("formatting")["result"], [
+            dict(range=span(0, 0, 19), newText="fn answer() -> u8\n{\n    42\n}\n")
+        ])
         caller = "fn read()->u8{answer()}"
         moved = caller + "\r\n  " + original
         self.assertEqual(change(2, moved), [])
@@ -7296,6 +7314,15 @@ fn agreed(x:i8,y:int8)->i8 requires x==y; ensures result==x; ensures y==result; 
             self.assertEqual([row["counterexample"] for row in report["diagnostics"]],
                              [{"x": i} for i in values])
 
+    def test_exhaustive_optional_byte_identity(self):
+        with patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
+            import installed_workflows
+        for step in installed_workflows.optional_byte_cases():
+            self.source.write_text(step.files["input.gilt"])
+            result = run(self.tool, "check", self.source, "--json", cwd=self.work, env={"PATH": ""})
+            self.assertEqual((result.returncode, result.stderr), (step.code, ""), result.stdout)
+            self.assertEqual(json.loads(result.stdout), step.stdout)
+
     def test_exhaustive_incomplete(self):
         driver = self.tool
         self.source.write_text("fn f(x:u8)->u8 ensures result+1>x; {x}")
@@ -7323,7 +7350,9 @@ fn agreed(x:i8,y:int8)->i8 requires x==y; ensures result==x; ensures y==result; 
                           "fn empty(x:bool)->bool requires false; {x}\n"
                           "fn large(x:u8,y:u8,z:bool)->bool {z}\n"
                           "fn wide(x:u64)->u64 {x}\n"
-                          "fn tagged(x:Option<u8>)->u8 {0}\n")
+                          "fn tagged(x:Option<u8>)->u8 {0}\n"
+                          "fn pair_opt(x:Option<u8>,y:Option<u8>)->u8 {0}\n"
+                          "fn other(x:Option<bool>)->u8 {0}\n")
         failed = run(self.tool, "check", source, "--json",
                      cwd=self.work, env={"PATH": ""})
         self.assertEqual((failed.returncode, failed.stderr), (1, ""))
@@ -7331,9 +7360,11 @@ fn agreed(x:i8,y:int8)->i8 requires x==y; ensures result==x; ensures y==result; 
         self.assertEqual([(f["status"], f["total_inputs"], f["admitted_inputs"])
                           for f in report["functions"]], [
             ("verified", 65536, 32896), ("verified", 2, 2), ("failed", 2, 0),
-            ("inconclusive", 131072, 0), ("inconclusive", MAX, 0), ("inconclusive", 257, 0)])
+            ("inconclusive", 131072, 0), ("inconclusive", MAX, 0), ("verified", 257, 257),
+            ("inconclusive", 66049, 0), ("inconclusive", 3, 0)])
         self.assertEqual([d["code"] for d in report["diagnostics"]],
-                         ["vacuous-contract", "verification-limit", "verification-limit", "unsupported-domain"])
+                         ["vacuous-contract", "verification-limit", "verification-limit", "verification-limit",
+                          "unsupported-domain"])
 
     def test_project_check_json_before_file_selects_types(self):
         driver = self.tool
@@ -8986,6 +9017,99 @@ test uint64 {boolean(byte(2)<3)}"""
                     self.assertNotEqual(replay.returncode, 0)
                     self.assertIn("endpoint", replay.stderr)
 
+    def test_scalar_alias_layouts(self):
+        types = (("byte", "u8", 0, 255), ("uint8", "u8", 0, 255),
+                 ("uint16", "u16", 0, 65535), ("uint32", "u32", 0, 4294967295),
+                 ("uint64", "u64", 0, 18446744073709551615),
+                 ("int8", "i8", -128, 127), ("int16", "i16", -32768, 32767),
+                 ("int32", "i32", -2147483648, 2147483647),
+                 ("int64", "i64", -9223372036854775808, 9223372036854775807))
+        declarations = []
+        expected = {}
+        for alias, width, low, high in types:
+            name = f"keep_{alias}"
+            declarations.append(f"fn {name}(x:{alias})->{width} {{x}}")
+            declarations.append(f"test bounds_{alias} {{{name}({low})=={low} && {name}({high})=={high}}}")
+            expected[name] = {"parameters": [["x", width]], "returns": width, "requires": [], "ensures": []}
+        self.source.write_text("\n".join(declarations))
+        snapshot = self.work / "widths.json"
+        run(self.tool, "baseline", self.source, "--out", snapshot, check=True)
+        self.assertEqual(json.loads(snapshot.read_text())["functions"], expected)
+        run(self.tool, "fmt", self.source, check=True)
+        for alias, width, _, _ in types:
+            self.assertIn(f"fn keep_{alias}(x: {width}) -> {width}", self.source.read_text())
+        run(self.tool, "samples", self.source, check=True)
+        run(self.tool, "prove", self.source, "--baseline", snapshot, check=True)
+        for invalid, code, expression in (("fn bad(x:int)->int {x}", "syntax", "int"),
+                                          ("fn bad(x:u8)->i8 {x}", "type", "x"),
+                                          ("fn bad(x:u16)->u32 {x+1}", "type", "x+1"),
+                                          ("test default {256==256}", "type", "256")):
+            self.source.write_text(invalid)
+            failed = run(self.tool, "test", self.source, "--json")
+            self.assertEqual(failed.returncode, 1, invalid)
+            error, = json.loads(failed.stdout)["diagnostics"]
+            self.assertEqual((error["code"], invalid[error["start"]:error["end"]]), (code, expression))
+
+    def test_scalar_conversion_literals(self):
+        self.source.write_text("""fn low()->int16 {convert<int16>(-32768)}
+fn high()->uint32 {convert<uint32>(4294967294 + 1)}
+test bounds {low() == -32768 && high() == 4294967295 && convert<uint16>(256) == 256}
+""")
+        run(self.tool, "fmt", self.source, check=True)
+        self.assertIn("convert<i16>(-32768)", self.source.read_text())
+        run(self.tool, "test", self.source, "--json", check=True)
+        run(self.tool, "prove", self.source, check=True)
+        for expression in ("convert<i16>(32768)", "convert<i16>(-32769)", "convert<i16>(true)"):
+            self.source.write_text(f"fn bad()->i16 {{if false {{{expression}}} else {{0}}}}")
+            failed = run(self.tool, "test", self.source, "--json")
+            self.assertEqual(failed.returncode, 1, failed)
+            error, = json.loads(failed.stdout)["diagnostics"]
+            self.assertEqual(error["code"], "type")
+            self.assertIn(self.source.read_text()[error["start"]:error["end"]], expression)
+
+    def test_scalar_contract_conversion(self):
+        source = """fn offset(x:int8)->byte ensures convert<int16>(result)==x+128; {
+    convert<uint8>(convert<int16>(x)+128)
+}
+test endpoints {offset(-128)==0 && offset(127)==255}
+"""
+        self.source.write_text(source)
+        snapshot = self.work / "offset.json"
+        run(self.tool, "baseline", self.source, "--out", snapshot, check=True)
+        self.assertEqual(json.loads(snapshot.read_text())["functions"], {
+            "offset": {"parameters": [["x", "i8"]], "returns": "u8", "requires": [],
+                       "ensures": ["(convert<i16>(result) == (x + 128))"]}})
+        run(self.tool, "fmt", self.source, check=True)
+        run(self.tool, "prove", self.source, "--baseline", snapshot, check=True)
+        report = json.loads(run(self.tool, "test", self.source, "--json", check=True).stdout)
+        self.assertEqual(report["functions"], [
+            {"name": "offset", "status": "verified", "admitted_inputs": 256, "total_inputs": 256}])
+        self.assertEqual(report["tests_passed"], 1)
+
+    def test_scalar_boundary_diagnostics(self):
+        for statement, expression, code in (
+                ("{x+1}", "x+1", "arithmetic"),
+                ("ensures convert<int8>(x+1)==x+1; {x}", "convert<int8>(x+1)", "conversion-range")):
+            source = f"fn f(x:int8)->i8 {statement}"
+            self.source.write_text(source)
+            for command in ("check", "prove"):
+                with self.subTest(command=command, expression=expression):
+                    failed = run(self.tool, command, self.source, "--json")
+                    self.assertEqual(failed.returncode, 1, failed)
+                    report = json.loads(failed.stdout)
+                    error, = report["diagnostics"]
+                    self.assertEqual(error["code"], code)
+                    self.assertEqual(source[error["start"]:error["end"]], expression)
+                    self.assertEqual(int(error["counterexample"]["x"]), 127)
+                    if command == "prove":
+                        self.assertTrue(report["functions"][0]["counterexample_replayed"])
+                    else:
+                        self.assertEqual(report["functions"][0]["admitted_inputs"], 256)
+            self.source.write_text(source + "\ntest endpoint {f(127)==127}\n")
+            failed = run(self.tool, "samples", self.source)
+            self.assertNotEqual(failed.returncode, 0)
+            self.assertIn("endpoint", failed.stdout + failed.stderr)
+
     def test_installed_signed_literals(self):
         for bits in (8, 16, 32, 64):
             low = -(1 << (bits-1))
@@ -9130,6 +9254,67 @@ test minimum { remainder(-128, -1) == 0 }
         if not binary.is_file():
             self.skipTest("build the reference with cargo build --locked --bin gilt")
         return binary.resolve()
+
+    def test_replay_verified_builds(self):
+        reference = self.reference()
+        command = (sys.executable, ROOT / "scripts/check_reference.py", reference, self.tool)
+        record = self.work / "record.json"
+        run(*command, "--record-gates", record, check=True)
+        replay = (*command, "--replay-gates", record)
+        run(*replay, check=True)
+        original = record.read_bytes()
+        with patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
+            import check_reference
+
+        fresh = json.loads(original)
+        for case, key, value in (
+            ("translation", "program_sha256", "0" * 64),
+            ("translation", "source_sha256", "0" * 64),
+            ("translation", "baseline_sha256", "0" * 64),
+            ("translation", "inputs_checked", 255),
+            ("translation", "output", "0\n" * 256),
+            ("replay", "certificate_sha256", "0" * 64),
+            ("replay", "output", "0\n0\n"),
+        ):
+            with self.subTest(case=case, key=key):
+                altered = json.loads(original)
+                altered["installed"][case][key] = value
+                record.write_text(json.dumps(altered))
+                with self.assertRaisesRegex(ValueError, f"installed.{case}.{key}"):
+                    check_reference.check_record(fresh, record)
+        result = run(*replay)
+        self.assertEqual(result.returncode, 1, result)
+        self.assertIn("installed.replay.output", result.stderr)
+
+    def test_translation_execution_disagrees_with_passing_checks(self):
+        reference = self.reference()
+        with patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
+            import check_reference
+
+        name = "build FILE --require-translation-validation"
+        step = dict(check_reference.cases())[name][-1]
+        faulty = self.work / "faulty"
+        faulty.write_text(f"""#!{sys.executable}
+import hashlib, json, subprocess, sys
+from pathlib import Path
+subprocess.run([{str(self.tool)!r}, *sys.argv[1:]], check=True)
+program = Path("app/program")
+program.write_text('''#!{sys.executable}
+import sys
+for line in sys.stdin:
+    x = int(line.split()[1])
+    y = min(x, 254)
+    assert y == min(x, 254)
+    print(y)
+''')
+manifest = Path("app/build.json")
+report = json.loads(manifest.read_bytes())
+report["artifacts"][0]["sha256"] = hashlib.sha256(program.read_bytes()).hexdigest()
+manifest.write_text(json.dumps(report))
+""")
+        faulty.chmod(0o700)
+        with self.assertRaisesRegex(ValueError, "installed: .*input 255: expected 255, actual 254"):
+            check_reference.compare_cases(reference, faulty, [(name, [step])])
 
     def test_shared_runtime_fault(self):
         reference = self.reference()

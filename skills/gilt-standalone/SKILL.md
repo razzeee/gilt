@@ -158,7 +158,9 @@ Use `.gilt` for sources. Preserve comments when editing by hand.
 The standalone formatter refuses files with comments.
 
 - `gilt check FILE` enumerates up to 65,536 inputs before preconditions
-  for bool, u8, i8, u16 and i16. `gilt test FILE` also runs examples.
+  for bool, u8, i8, u16, i16 and `Option<u8>`. One optional byte has
+  257 inputs: `None` and `Some(0)` through `Some(255)`.
+  `gilt test FILE` also runs examples.
 - `gilt check FILE --edition 1` checks types only. For an edition 1
   project, `gilt test PATH` runs examples. Run `gilt verify` at the
   project root with Z3 and require whole-project scope.

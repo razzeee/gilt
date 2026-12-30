@@ -40,21 +40,54 @@ python3 scripts/reproduce_trial.py compare "$binary" "$source" \
 ```
 
 Two matches give `clean_rebuild: passed` and `independent_rebuild: pending`.
-The command exits 1. Have an independent builder run `build` once on a
-separate clean host with the same inputs. Authenticate the builder, host,
-build procedure and receipt through a trusted channel. A machine ID hash
-can detect reuse but cannot prove independence. After private transfer,
-include the complete third directory:
+The command exits 1. A third local build cannot supply hosted job evidence.
+
+## Compare private job outputs
+
+The [job template](../.github/trial-builds.yml.in) is inactive. It requires a
+private repository and a reviewed Linux x86-64 OCI image with Python, Git,
+the build tools, Z3 and the runtime inspection tools. The primary job runs
+two fresh containers as users 2001 and 2002. A separate GitHub-hosted job
+runs the third as user 2003. Each mounts only the clean checkout read-only
+and builds offline in its own writable layer. The runner copies each result
+into `$RUNNER_TEMP/trial` under the numeric user ID.
+
+The jobs have no transfer step. Their files expire with the runners.
+Hosted verification still needs a reviewed image digest, an authorized
+private collection method and authenticated GitHub records for both jobs.
+Keep the raw receipts and comparison report private even after review of
+the archives. They contain runner and build identifiers.
+
+For collected outputs, create `expected.json` independently of the receipts.
+Use the reviewed image reference and the selected workflow run and commit.
+All five values are strings. For example:
+
+```sh
+cat > "$private/expected.json" <<EOF
+{
+  "repository": "$repository",
+  "run": "$run_id",
+  "attempt": "$run_attempt",
+  "revision": "$commit_sha",
+  "image": "$image_name@sha256:$image_digest"
+}
+EOF
+```
+
+Keep each build directory intact. Compare against the retained candidate:
 
 ```sh
 python3 scripts/reproduce_trial.py compare "$binary" "$source" \
-  "$private/one" "$private/two" "$private/third" > "$private/comparison.json"
+  "$private/2001" "$private/2002" "$private/2003" \
+  --expect "$private/expected.json" > "$private/comparison.json"
 ```
 
-Exit 0 requires all three builds to match. The comparison checks the binary
+Exit 0 means `private_comparison: passed`. The comparison checks the binary
 archive, manifest and source archive in that order. `mismatch.offset` is
 the first differing byte in the file, counted from zero. For a changed tar
 member, `tar_offset` counts bytes in the uncompressed stream and `entry`
 names the expected member. A compression change alone also fails.
-Byte equality leaves host qualification, contract verification and release
-authorization to their separate checks.
+The receipts alone cannot authenticate a GitHub run. Even a match leaves
+`independent_rebuild: pending`. The hosted check requires separate jobs
+with isolated state. It makes no claim about physical machines and needs
+no second operator.

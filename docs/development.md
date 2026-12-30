@@ -59,6 +59,23 @@ For another comparison, pass named groups of reviewed steps to
 [`check_reference.py`](../scripts/check_reference.py). Keep the expected
 output fixed when you change the program.
 
+On Linux x86-64, record the verified builds and repeat the comparison with
+the same reference binary and standalone stage:
+
+```sh
+scripts/dev build ./stage
+scripts/dev python3 scripts/check_reference.py ./target/debug/gilt ./stage/gilt-driver --record-gates gates.json
+scripts/dev python3 scripts/check_reference.py ./target/debug/gilt ./stage/gilt-driver --replay-gates gates.json
+```
+
+Use the path to your Cargo binary if you set a different target directory.
+Recording requires a new file. Replay reruns the reviewed cases and compares
+the compiler, source, contract and executable hashes, check limits and results
+with the record. The reference translation checker simulates all 256 `u8`
+inputs for the direct identity build. A separate C build replays the Boolean
+identity certificate. The comparison runs both executables and checks each
+output against the input, even when the build reports success.
+
 The [reference workflow](../.github/workflows/reference.yml) checks each
 frozen Rust test against the Cargo run that must execute it. To inspect
 local results, capture both output streams from those three commands in
@@ -636,6 +653,20 @@ also checks installed-only behavior such as signed byte enumeration,
 invalid arguments and interruption during web startup after a native
 build. These checks need GCC and Z3. Set `CC` and `GILT_Z3` to select them.
 Run the comparison separately for each relocated installation.
+
+The workflow runs `--version`, `-V` and `skills` with an empty `PATH`.
+It checks the installed version against `VERSION` and the guide against
+`skills/gilt-standalone/SKILL.md`. The pinned reference reports `0.1.0`
+and prints its own guide.
+
+For a single file, `gilt-driver check FILE --edition 1` and
+`gilt-driver check FILE --jsonl` check types only. Use
+`gilt-driver check FILE --json` for exhaustive verification. The boundary
+example passes the type check and fails exhaustive verification at 255.
+The installed driver rejects
+`--cli-version 2 check` with `unsupported-command`. It also reports
+`unsupported-option` for unknown editions and CLI versions. The comparison
+records these differences as promotion blockers.
 
 Add `--builds` to include the build matrix. The comparison checks the
 published files against the requested targets and runs byte identity on

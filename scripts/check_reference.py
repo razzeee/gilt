@@ -4,15 +4,31 @@ from pathlib import Path
 
 from compiler_version import reference_version
 import installed_workflows as workflows
-from installed_builds import OUTPUT, runtime_failure
+from installed_builds import OUTPUT, runtime_failure, stage_digest
 from linux_manifest import digest
+from linux_notices import strict_json
 from release_policy import require_compatibility
 
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
-TAGGED = "unsupported exhaustive domain"
+def scalar_cases():
+    source = """fn offset(x:int8)->byte ensures convert<int16>(result)==x+128; {
+    convert<uint8>(convert<int16>(x)+128)
+}
+test endpoints {offset(-128)==0 && offset(127)==255 && convert<uint16>(256)==256}
+"""
+    verified = {"name": "offset", "status": "verified", "admitted_inputs": 256, "total_inputs": 256}
+    expected = {"schema_version": 1, "evidence_kind": "exhaustive-verification", "status": "passed",
+                "tests_passed": 1, "diagnostics": [], "functions": [verified]}
+    yield "signed byte offset", [workflows.Step("test input.gilt --json", {"input.gilt": source}, stdout=expected)]
+    faulty = source.replace("convert<int16>(x)+128", "if x==127 {254} else {convert<int16>(x)+128}")
+    failure = {"code": "postcondition", "message": "postcondition of `offset` does not hold",
+               "start": 32, "end": 61, "counterexample": {"x": 127}}
+    failed = expected | {"status": "failed", "functions": [verified | {"status": "failed"}],
+                         "tests_passed": 0, "diagnostics": [failure]}
+    yield "signed byte offset at 127", [workflows.Step("check input.gilt --json", {"input.gilt": faulty}, 1, failed)]
 
 
 def record_cases():
@@ -50,8 +66,10 @@ def cases(producer=""):
     yield valid, [dict(workflows.file_cases())[valid]]
     exhaustive = dict(workflows.exhaustive_cases())
     for name in ("check FILE --json (byte witnesses)", "check FILE --json (arithmetic)",
-                 "vacuous precondition", "exhaustive domain above 65536", "unsupported exhaustive domain"):
+                 "vacuous precondition", "exhaustive domain above 65536"):
         yield name, exhaustive[name][1]
+    yield "check Option<u8> identity", list(workflows.optional_byte_cases())
+    yield from scalar_cases()
     reviewed = workflows.reviewed(producer)
     for name in ("check [PATH] --json", "test [PATH] --failed --jsonl",
                  "verify [PATH] --trusted-ref REF --json", "prove FILE --baseline FILE --json",
@@ -104,6 +122,12 @@ def failure(role, step, row, contract):
         code = {"invalid": 1, "fault": 1 if role == "production" else 2}.get(outcome, 0)
         if not code:
             output = "0\n1\n" if outcome == "replay" else OUTPUT
+            if not detail and outcome in ("translation", "replay"):
+                actual = row.get("results", {}).get("native", "")
+                for index, (expected, observed) in enumerate(zip(output.splitlines(), actual.splitlines())):
+                    if expected != observed:
+                        detail = f"input {index}: expected {expected}, actual {observed}"
+                        break
             detail = detail or mismatch("results", dict.fromkeys(step.targets, output), row.get("results"))
         if not detail:
             actual = {key: value for key, value in row.items() if key not in ("input", "argv")}
@@ -112,16 +136,32 @@ def failure(role, step, row, contract):
             f"{detail or 'exit mismatch'}; files: {step.files}")
 
 
-def compare(reference, standalone):
+def gate_result(step, row):
+    report = row["manifest"]
+    artifact, = report["artifacts"]
+    result = dict(source_sha256=report["source_sha256"], baseline_sha256=report["baseline_sha256"],
+                  program_sha256=row["digests"]["program"], output=row["results"]["native"],
+                  command=step.command, source_proof=report["source_proof"]["status"])
+    if step.outcome == "translation":
+        return result | {key: artifact[key] for key in (
+            "translation_validation", "translation_checker", "translation_timeout_ms", "inputs_checked")}
+    return result | {key: report["replay"][key] for key in (
+        "certificate_sha256", "checker", "status", "limits")}
+
+
+def check_record(gates, path):
+    if detail := mismatch("gates", gates, strict_json(path.read_bytes())):
+        raise ValueError(detail)
+
+
+def compare(reference, standalone, gates=None):
     inventory = json.loads((ROOT / "bootstrap/capabilities.json").read_text())
-    if inventory["outcomes"].get(TAGGED) != {
-            "status": "failed", "function_status": "inconclusive", "exit": 1, "code": "unsupported-domain"
-    } or inventory["exhaustive"]["types"] != ["bool", "u8", "i8", "u16", "i16"]:
-        raise ValueError("unsupported exhaustive domain: trial limit changed, review the comparison")
-    return compare_cases(reference, standalone, cases(digest(reference)))
+    if inventory.get("exhaustive", {}).get("types") != ["bool", "u8", "i8", "u16", "i16", "Option<u8>"]:
+        raise ValueError("Option<u8> exhaustive domain: trial limit changed, review the comparison")
+    return compare_cases(reference, standalone, cases(digest(reference)), gates=gates)
 
 
-def compare_cases(reference, standalone, reviewed):
+def compare_cases(reference, standalone, reviewed, *, gates=None):
     differences = []
     count = 0
     for name, steps in reviewed:
@@ -133,17 +173,18 @@ def compare_cases(reference, standalone, reviewed):
             rows = workflows.observe(tool, steps, role, reference)
             observations[role] = rows
             for step, row in zip(steps, rows):
-                contract = "production" if name == TAGGED and row.get("exit") == 0 else role
-                if not workflows.matches([row], [step], contract):
-                    failures.append(failure(role, step, row, contract))
+                if not workflows.matches([row], [step], role):
+                    failures.append(failure(role, step, row, role))
                     break
+                if gates is not None and getattr(step, "outcome", None) in ("translation", "replay"):
+                    gates[role][step.outcome] = gate_result(step, row)
             else:
                 if len(rows) != len(steps):
                     failures.append(f"{role}: expected {len(steps)} results, got {len(rows)}")
         if failures:
             raise ValueError(f"{name}: unexpected result\n" + "\n".join(failures))
         shared = all(isinstance(step, workflows.Step) and not step.reference for step in steps)
-        if (shared or name == TAGGED) and workflows.differences(observations, steps):
+        if shared and workflows.differences(observations, steps):
             differences.append(name)
         count += len(steps)
     if not count:
@@ -155,11 +196,29 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("reference", type=Path)
     parser.add_argument("standalone", type=Path)
+    evidence = parser.add_mutually_exclusive_group()
+    evidence.add_argument("--record-gates", type=Path, metavar="FILE")
+    evidence.add_argument("--replay-gates", type=Path, metavar="FILE")
     args = parser.parse_args()
     try:
         version = reference_version(ROOT)
-        count, differences = compare(args.reference.resolve(), args.standalone.resolve())
+        reference, standalone = args.reference.resolve(), args.standalone.resolve()
+        gates = None
+        if args.record_gates or args.replay_gates:
+            gates = {"reference_sha256": digest(reference), "standalone_sha256": digest(standalone),
+                     "stage_sha256": stage_digest(standalone.parent),
+                     "production": {}, "installed": {}}
+        count, differences = compare(reference, standalone, gates)
         require_compatibility(version, differences)
+        if gates is not None:
+            for role in ("production", "installed"):
+                if gates[role].keys() != {"translation", "replay"}:
+                    raise ValueError(f"{role}: missing translation or replay evidence")
+            if args.record_gates:
+                with args.record_gates.open("x") as output:
+                    json.dump(gates, output, indent=2)
+            else:
+                check_record(gates, args.replay_gates)
         print(json.dumps({"version": version, "cases": count, "differences": differences}))
     except (OSError, ValueError) as error:
         raise SystemExit(str(error))
