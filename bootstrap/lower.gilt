@@ -63,6 +63,7 @@ program {
     let total_tokens = tokens;
     size = 0;
     let binding[];
+    let arity[];
     let words[];
     let slot[];
     let address[];
@@ -166,7 +167,6 @@ program {
         let kw_extern = 111568023286382;
         let u32 = 7680818;
         let external = 261;
-        let arity[];
         while kind[pos] == identifier && value[pos] == kw_extern {
             if library == 0 && expand == 0 {
                 print("unsupported external call: use runtime --backend c --library /path/to/library.so without --verify");
