@@ -1502,7 +1502,9 @@ the matches. Return JSON with the same row format as the local catalog:
 
 Use unique unsigned 64-bit decimal strings for IDs. Send `{"rows":[]}`
 to clear previous matches. When a request fails, the last accepted query
-and its rows stay together. The browser needs permission to read the
+and its rows stay together. Select **Retry** to repeat the failed search.
+Any edits in the query field stay there for your next search.
+The browser needs permission to read the
 response if the service uses a different origin.
 
 Use a fixed HTTPS endpoint or `http://127.0.0.1:PORT/path`. Redirects
@@ -1513,6 +1515,8 @@ development files. Build `live` as above. The compiler checks
 ticket may publish a reply. To test delivery and ordering in Chromium,
 run `node tests/application-live.cjs /path/to/gilt-driver` with
 `playwright-core` available and `CHROMIUM` set to the browser executable.
+Run `node tests/application-retry.cjs /path/to/gilt-driver` with the same
+settings to check recovery after timeouts and invalid responses.
 
 ## Serve the catalog without JavaScript in the browser
 

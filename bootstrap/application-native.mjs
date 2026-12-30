@@ -166,6 +166,8 @@ static GtkWidget *create_list(List *list, const char *name) {
     gtk_label_set_wrap(list->output, TRUE);
     gtk_label_set_wrap_mode(list->output, PANGO_WRAP_WORD_CHAR);
     gtk_box_append(GTK_BOX(box), output);
+    ${service ? `retry = gtk_button_new_with_label("Retry");
+    gtk_box_append(GTK_BOX(box), retry);` : ""}
     GtkWidget *rows = gtk_list_box_new();
     gtk_accessible_update_property(GTK_ACCESSIBLE(rows), GTK_ACCESSIBLE_PROPERTY_LABEL, name, -1);
     gtk_list_box_set_selection_mode(GTK_LIST_BOX(rows), GTK_SELECTION_NONE);
@@ -195,7 +197,8 @@ static void update_list(List *list, int spacing) {
     unsigned status = list->status(state, count);
     if (status >= list->count) g_error("unknown list status");
     char *text = format_query(list->statuses[status], submitted);
-    ${service ? `if (notice) {
+    ${service ? `gtk_widget_set_visible(retry, failed_query != NULL);
+    if (notice) {
         char *previous = text;
         text = accepted ? g_strconcat(notice, " ", previous, NULL) : g_strdup(notice);
         g_free(previous);
@@ -321,6 +324,7 @@ static void completed(GObject *source, GAsyncResult *result, gpointer data) {
     g_clear_pointer(&notice, g_free);
     if (g_get_monotonic_time() >= search->deadline || !replace_rows(&list${index}, parser)) {
         notice = format_query(${literal(failure)}, search->query);
+        failed_query = g_steal_pointer(&search->query);
         render(state);
         return;
     }
@@ -339,6 +343,7 @@ static void search_rows(const char *value) {
                        g_get_monotonic_time() + ${timeoutMs} * 1000};
     g_free(notice);
     notice = format_query(${literal(loading)}, value);
+    g_clear_pointer(&failed_query, g_free);
     render(state);
     GTask *task = g_task_new(NULL, NULL, completed, NULL);
     g_task_set_task_data(task, search, free_search);
@@ -406,7 +411,10 @@ static U state;
 static gboolean rendering;
 ${submit ? `static char *submitted;
 static gboolean required;` : ""}
-${service ? "static char *notice;\nstatic gboolean accepted;" : ""}
+${service ? `static char *notice;
+static char *failed_query;
+static GtkWidget *retry;
+static gboolean accepted;` : ""}
 ${lists(controls, model.state, service)}
 ${preference ? storage(preference) : ""}
 
@@ -429,7 +437,13 @@ static void dispatch(U message) {
     g_error("application exceeded 65536 messages in one activation");
 }
 
-${service ? liveList(service, controls, submit) : ""}
+${service ? `${liveList(service, controls, submit)}
+
+static void retry_search(GtkButton *button, gpointer data) {
+    if (!failed_query) return;
+    gtk_entry_grab_focus_without_selecting(GTK_ENTRY(widgets[${field}]));
+    search_rows(failed_query);
+}` : ""}
 static void toggled(GtkSwitch *widget, GParamSpec *property, gpointer data) {
     if (rendering) return;
     dispatch(*(U *)data);
@@ -466,6 +480,7 @@ static void activate(GtkApplication *app, gpointer data) {
     gtk_widget_set_margin_end(box, 18);
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroll), box);
 ${controls.map((item, index) => append(item, index, controls, toggle)).join("\n")}
+    ${service ? `g_signal_connect(retry, "clicked", G_CALLBACK(retry_search), NULL);` : ""}
     ${submit ? `submitted = g_strdup("");` : ""}
     render(gilt_initial());
     ${preference ? `if (should_toggle()) dispatch(actions[${toggle}]);` : ""}
@@ -484,6 +499,7 @@ int main(int argc, char **argv) {
     int status = g_application_run(G_APPLICATION(app), argc, argv);
     ${submit ? "g_free(submitted);" : ""}
     ${service ? `g_free(notice);
+    g_free(failed_query);
     g_clear_object(&response);
     if (accepted) g_free(list${controls.findIndex(c => c.service)}.items);` : ""}
     g_object_unref(app);
