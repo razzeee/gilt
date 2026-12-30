@@ -5,7 +5,7 @@ import {dirname, join, resolve} from "node:path";
 import {fileURLToPath} from "node:url";
 import {checkReleaseVersion, compareReleases, guidePaths, readHistory, readInputs} from "./release.mjs";
 import {tmpdir} from "node:os";
-import {description, resolvePackage, withPure} from "./package.mjs";
+import {description, layout, promise, resolvePackage, withPure} from "./package.mjs";
 
 function overview(source) {
     const lines = [];
@@ -137,21 +137,6 @@ export function documentation({api, inputs, proof, manifest = JSON.parse(inputs[
 function escape(text) {
     return text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
         .replaceAll('"', "&quot;").replaceAll("'", "&#39;");
-}
-
-function layout([type, data]) {
-    if (data.kind === "integer") return `${type}: ${data.min}..=${data.max}`;
-    if (data.kind === "union") return `${type}: ` + data.variants.map(([name, payload]) =>
-        payload ? `${name}(${payload})` : name).join(" | ");
-    return type;
-}
-
-function promise(symbol) {
-    if (!symbol) return "Not exported";
-    const {id, parameters, returns} = symbol;
-    const signature = `${id}(${parameters.map(pair => pair.join(": ")).join(", ")}) -> ${returns}`;
-    const clauses = ["requires", "ensures"].flatMap(key => symbol[key].map(expr => `  ${key} ${expr}`));
-    return [signature, ...clauses].join("\n");
 }
 
 function renderHistory({introduced, history}) {

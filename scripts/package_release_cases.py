@@ -187,9 +187,15 @@ class PackageRelease:
         source.write_text(original)
         guides = self.manifest.parent / "guides"
         guides.mkdir()
-        (guides / "start.md").write_text("# Start\n\n[Discount](#main.missing)\n")
+        (guides / "start.md").write_text("# Start\n\n[Discount](#main.missing)\n[Again](#main.missing)\n")
         self.approve()
-        self.assertEqual(self.inspect_release(1)["diagnostics"][0]["code"], "broken-link")
+        issues = self.inspect_release(1)["diagnostics"]
+        self.assertEqual(len(issues), 2)
+        human = subprocess.run(self.command, text=True, capture_output=True)
+        self.assertEqual(human.returncode, 1)
+        for issue in issues:
+            self.assertEqual(issue["code"], "broken-link")
+            self.assertIn(f"shop 1.1.0: guides/start.md: bytes {issue['start']}..{issue['end']}", human.stderr)
         self.assertEqual(self.history.read_bytes(), previous)
         self.assertFalse((self.history.parent / "1.1.0.json").exists())
 
@@ -524,6 +530,54 @@ class PackageRelease:
         for item in ("package major", "app.gilt: run calls main.identity", "upgrade_failure", "identity(x)", "31"):
             self.assertIn(item, human.stdout)
 
+    def test_package_consumer_removed_call(self):
+        self.consumer_upgrade()
+        self.caller(30)
+        source = self.manifest.parent / "src/main.gilt"
+        contracts = self.manifest.parent / "contracts.json"
+        self.export_symbols("copy")
+        for private in (True, False):
+            source.write_text((installed_builds.IDENTITY + "\n" if private else "") +
+                              installed_builds.IDENTITY.replace("identity", "copy"))
+            data = json.loads(installed_builds.PROJECT["contracts.json"])
+            functions = data["src/main.gilt"]["functions"]
+            functions["copy"] = functions["identity"]
+            if not private:
+                del functions["identity"]
+                (self.manifest.parent / "expected.gilt").write_text("test typical { copy(7) == 7 }\n")
+            contracts.write_text(json.dumps(data))
+            report = self.inspect_release(1)
+            self.assertEqual(report["status"], "upgrade_failure")
+            self.assertEqual(report["proposed"]["status"], "failed")
+            self.assertEqual(report["proposed"]["calls"], report["locked"]["calls"])
+            self.assertIn("main.identity", str(report["proposed"]["diagnostics"]))
+        app = self.work / "app.gilt"
+        app.write_text(app.read_text().replace("identity(x)", "identity(30)"))
+        self.assertEqual(self.inspect_release(1)["status"], "existing_failure")
+
+    def test_package_consumer_typed_call(self):
+        self.consumer_upgrade()
+        self.caller(30)
+        (self.manifest.parent / "src/main.gilt").write_text(installed_builds.IDENTITY.replace("u8", "u16"))
+        (self.manifest.parent / "contracts.json").write_text(
+            installed_builds.PROJECT["contracts.json"].replace("u8", "u16"))
+        report = self.inspect_release(1)
+        self.assertEqual(report["status"], "upgrade_failure")
+        self.assertEqual(report["proposed"]["diagnostics"][0]["source"], "app.gilt")
+        self.assertEqual(report["proposed"]["calls"], report["locked"]["calls"])
+
+    def test_package_consumer_baseline_extension(self):
+        self.consumer_upgrade()
+        self.caller(30)
+        alias = self.work / "caller.proof"
+        self.command = (*self.command[:-1], alias)
+        for linked in (False, True):
+            if linked:
+                alias.symlink_to(self.work / "trusted.gilt")
+            message = self.inspect_release(2)["diagnostics"][0]["message"]
+            for text in ("rename", "caller.proof", ".gilt"):
+                self.assertIn(text, message)
+
     def test_package_consumer_existing_failure(self):
         self.consumer_upgrade()
         self.caller(30)
@@ -736,6 +790,22 @@ class PackageRelease:
         report = self.inspect_release(3)
         self.assertIsNone(report["minimum_version"])
         self.assertIn("unsafe", report["changes"][0]["reason"])
+        change, = report["changes"]
+        witness = change["witness"]
+        self.assertEqual((witness["kind"], witness["revision"], witness["clause"]),
+                         ("unsafe_contract", "new", "ensures"))
+        self.assertIn(int(witness["result"]), range(51, 256))
+        self.assertIn(int(witness["inputs"]["x"]), range(256))
+        self.assertIn("valid(result)", change["expression"])
+        self.set_release_version("2.0.0")
+        self.command = (*self.command[:2], "publish", *self.command[3:])
+        self.approve()
+        issue, = self.inspect_release(3)["diagnostics"]
+        self.assertEqual(issue["witness"], witness)
+        human = subprocess.run(self.command, text=True, capture_output=True)
+        self.assertEqual(human.returncode, 3)
+        for text in ("main.identity", "new", "ensures", "valid(result)", "hypothetical", "x=", "result="):
+            self.assertIn(text, human.stderr)
 
     def test_package_diff_ranges(self):
         source = self.release_project()

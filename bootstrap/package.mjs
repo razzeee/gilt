@@ -30,6 +30,12 @@ export function description(source, start) {
     return prose.reverse().join("\n");
 }
 
+export function projectDiagnostics(report) {
+    return report.results.filter(row => ["failed", "error", "incomplete"].includes(row.status))
+        .map(row => ({file: row.id, code: row.code ?? row.phase, message: row.detail ?? `${row.phase} ${row.status}`,
+            ...row.diagnostic}));
+}
+
 function projectFiles(root) {
     try {
         const output = execFileSync(join(stage, "gilt-driver"), ["check", "--json"],
@@ -38,9 +44,7 @@ function projectFiles(root) {
     } catch (error) {
         if (!error.stdout?.length) throw error;
         const report = JSON.parse(error.stdout);
-        const diagnostics = report.results.filter(row => row.status !== "passed").map(row => ({
-            file: row.id, code: row.code ?? "project", message: row.detail ?? row.status, ...row.diagnostic
-        }));
+        const diagnostics = projectDiagnostics(report);
         throw Object.assign(Error("project check failed"), {diagnostics, exit: report.exit});
     }
 }
@@ -66,6 +70,21 @@ export function withPure(source, inspect) {
     }
 }
 
+function apiRow(row, names, size) {
+    if (!/^\d+ \d+ \d+ \d+( \d+)* :( \d+)*$/.test(row)) throw Error("invalid API row");
+    const [header, body] = row.split(" :");
+    const [start, end, bodyStart, bodyEnd, ...contracts] = header.split(" ").map(Number);
+    if (!(start < bodyStart && bodyStart < bodyEnd && bodyEnd < end && end <= size))
+        throw Error("invalid declaration or body range");
+    const lookup = index => {
+        if (index >= names.length) throw Error("unknown call in API row");
+        return names[index];
+    };
+    const contractCalls = contracts.map(lookup);
+    const calls = [...contractCalls, ...body.split(" ").slice(1).map(lookup)];
+    return {start, end, bodyStart, bodyEnd, calls, contractCalls};
+}
+
 export function readModule(root, file, module) {
     const source = readFileSync(join(root, file));
     try {
@@ -73,14 +92,12 @@ export function readModule(root, file, module) {
         const {functions} = JSON.parse(contracts);
         const names = Object.keys(functions);
         const rows = api.trim().split("\n");
+        if (names.length && rows.length !== names.length) throw Error("incorrect API row count");
         const entries = new Map();
         for (const [index, name] of names.entries()) {
-            const [header, bodyCalls] = rows[index].split(" :");
-            const [start, end, first, last, ...contractCalls] = header.split(" ").map(Number);
-            const calls = [...contractCalls, ...bodyCalls.split(" ").slice(1).map(Number)];
-            entries.set(name, {id: `${module}.${name}`, module, name, file, start, end, ...functions[name],
-                body: source.subarray(first, last).toString(), calls: calls.map(i => names[i]),
-                contractCalls: contractCalls.map(i => names[i])});
+            const {bodyStart, bodyEnd, ...entry} = apiRow(rows[index], names, source.length);
+            entries.set(name, {id: `${module}.${name}`, module, name, file, ...entry, ...functions[name],
+                body: source.subarray(bodyStart, bodyEnd).toString()});
         }
         return {entries, source};
     } catch (cause) {
@@ -176,23 +193,38 @@ export function resolvePackage(path = ".") {
     return {root, manifest, files, inputs, api: {schema_version: 1, name, version, exports, types, definitions}};
 }
 
+export function layout([type, data]) {
+    if (data.kind === "integer") return `${type}: ${data.min}..=${data.max}`;
+    if (data.kind === "union") return `${type}: ` + data.variants.map(([name, payload]) =>
+        payload ? `${name}(${payload})` : name).join(" | ");
+    return type;
+}
+
+export function promise(symbol) {
+    if (!symbol) return "Not exported";
+    const {id, parameters, returns} = symbol;
+    const signature = `${id}(${parameters.map(pair => pair.join(": ")).join(", ")}) -> ${returns}`;
+    const clauses = ["requires", "ensures"].flatMap(key => symbol[key].map(expr => `  ${key} ${expr}`));
+    return [signature, ...clauses].join("\n");
+}
+
 export function showPromise(entry, prefix = "") {
-    const parameters = entry.parameters.map(pair => pair.join(": ")).join(", ");
-    console.log(`${prefix}${entry.id}(${parameters}) -> ${entry.returns}`);
-    for (const clause of ["requires", "ensures"]) {
-        for (const expression of entry[clause]) console.log(`  ${clause} ${expression}`);
-    }
+    console.log(prefix + promise(entry));
     if (entry.dependencies.length) console.log(`  depends on ${entry.dependencies.join(", ")}`);
 }
 
 function show(api) {
     console.log(`${api.name} ${api.version}`);
     for (const entry of Object.values(api.exports)) showPromise(entry);
-    for (const [type, layout] of Object.entries(api.types)) {
-        if (layout.kind === "integer") console.log(`${type}: ${layout.min}..=${layout.max}`);
-        if (layout.kind === "union") console.log(`${type}: ` + layout.variants.map(([name, payload]) =>
-            payload ? `${name}(${payload})` : name).join(" | "));
-    }
+    for (const pair of Object.entries(api.types))
+        if (["integer", "union"].includes(pair[1].kind)) console.log(layout(pair));
+}
+
+export function showWitness(witness) {
+    const args = Object.entries(witness.inputs).map(([name, value]) => `${name}=${value}`);
+    if (witness.result !== undefined) args.push(`result=${witness.result}`);
+    if (witness.kind === "unsafe_contract") return `hypothetical: ${args.join(", ")}`;
+    return `${args.join(", ")} allowed by ${witness.allowed_by}, not an observed execution`;
 }
 
 async function main() {
@@ -224,7 +256,10 @@ async function main() {
         if (json) console.log(JSON.stringify({schema_version: 1, status, exit, diagnostics}));
         else for (const issue of diagnostics) {
             const witness = Object.entries(issue.counterexample ?? {}).map(([key, value]) => `${key}=${value}`);
-            console.error([issue.file, issue.field, issue.message, issue.expression, witness.join(", ")].filter(Boolean).join(": "));
+            const version = issue.name && `${issue.name} ${issue.version}`;
+            const range = issue.start != null && `bytes ${issue.start}..${issue.end}`;
+            console.error([version, issue.file, issue.field, range, issue.message, issue.expression,
+                issue.witness ? showWitness(issue.witness) : witness.join(", ")].filter(Boolean).join(": "));
         }
         process.exitCode = exit;
     }

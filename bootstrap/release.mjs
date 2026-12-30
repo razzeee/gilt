@@ -6,7 +6,7 @@ import {tmpdir} from "node:os";
 import {basename, dirname, isAbsolute, join, normalize} from "node:path";
 import {fileURLToPath} from "node:url";
 import {isDeepStrictEqual} from "node:util";
-import {description, readModule, resolvePackage, showPromise, withPure} from "./package.mjs";
+import {description, projectDiagnostics, readModule, resolvePackage, showPromise, showWitness, withPure} from "./package.mjs";
 
 const driver = fileURLToPath(new URL("gilt-driver", import.meta.url));
 const digest = bytes => createHash("sha256").update(bytes).digest("hex");
@@ -73,9 +73,7 @@ function verify(root) {
     if (!run.stdout) throw Object.assign(Error(run.stderr || "verification incomplete"), {exit: 3, status: "incomplete"});
     const report = JSON.parse(run.stdout);
     if (run.status !== 0 || report.status !== "passed") {
-        const diagnostics = report.results.filter(row => ["failed", "error", "incomplete"].includes(row.status))
-            .map(row => ({file: row.id, code: row.code ?? row.phase, message: row.detail ?? `${row.phase} ${row.status}`,
-                ...row.diagnostic}));
+        const diagnostics = projectDiagnostics(report);
         throw Object.assign(Error("candidate verification failed"), {diagnostics, exit: run.status, status: report.status});
     }
     return report;
@@ -277,7 +275,7 @@ function completeComparison(previous, candidate) {
     const report = compareReleases(previous, candidate);
     if (report.exit) throw Object.assign(Error("incomplete comparison"), {
         status: report.status, exit: report.exit, diagnostics: report.changes.filter(change => !change.bump)
-            .map(({id, reason}) => ({field: id, message: reason}))
+            .map(({id, reason, expression, witness}) => ({field: id, message: reason, expression, witness}))
     });
     return report;
 }
@@ -427,14 +425,24 @@ function comparePromises(previous, candidate, id) {
             (mk (val r) (holds post) (safe post) (and domain (holds pre)) (=> domain (safe pre))))`,
         relation(previous, old, "old", args), relation(candidate, current, "new", args)
     ].join("\n");
-    const unsafe = ["old", "new"].map(side =>
-        `(or (not (given ${side})) (and (admitted ${side}) ${side}_range (not (defined ${side}))))`);
-    const safety = solve(`${base}\n(assert (or ${unsafe.join(" ")}))\n(check-sat)`);
-    if (safety !== "unsat") throw Error(safety === "sat" ? "unsafe contract expression" : `comparison incomplete: ${safety}`);
     const entries = {old, new: current};
     const scalar = (type, value) => type === "bool" ? String(value === "1") : value;
     const inputs = (side, model) => Object.fromEntries(entries[side].parameters.map(([name, type], i) =>
         [name, scalar(type, model[i])]));
+    for (const [revision, entry] of Object.entries(entries)) {
+        const safety = {
+            requires: `(not (given ${revision}))`,
+            ensures: `(and (admitted ${revision}) ${revision}_range (not (defined ${revision})))`
+        };
+        for (const [clause, condition] of Object.entries(safety)) {
+            const model = counterexample(base, condition, variables);
+            if (!model) continue;
+            const witness = {kind: "unsafe_contract", revision, clause, inputs: inputs(revision, model)};
+            if (clause === "ensures") witness.result = scalar(entry.returns, model.at(-1));
+            return {bump: null, reason: `unsafe contract expression in ${revision} ${clause}`,
+                expression: entry[clause].join("; "), witness};
+        }
+    }
     for (const [from, to, bump] of [["old", "new", "major"], ["new", "old", "minor"]]) {
         const values = counterexample(base, `(and (admitted ${from}) (not (admitted ${to})))`, variables);
         if (values) {
@@ -566,18 +574,16 @@ export function comparePackage(command, args, json) {
                 const entry = change[side];
                 if (entry) showPromise(entry, `  ${side} ${entry.file}:${entry.start}..${entry.end} `);
             }
-            const witness = change.witness;
-            if (witness) {
-                const args = Object.entries(witness.inputs).map(([name, value]) => `${name}=${value}`);
-                if (witness.kind === "allowed_result") args.push(`result=${witness.result}`);
-                console.log(`  ${args.join(", ")} allowed by ${witness.allowed_by}, not an observed execution`);
-            }
+            if (change.witness) console.log(`  ${showWitness(change.witness)}`);
         }
     }
     process.exitCode = report.exit;
 }
 
-function checkCaller(record, file, caller, trusted) {
+function checkCaller(record, file, caller, trusted, lockedCalls) {
+    const removed = lockedCalls?.filter(call => !Object.hasOwn(record.api.exports, call.callee));
+    if (removed?.length) return {status: "failed", calls: lockedCalls,
+        diagnostics: removed.map(({caller, callee}) => ({source: file, message: `${caller}: ${callee} is not exported`}))};
     const root = mkdtempSync(join(tmpdir(), "gilt-consumer-"));
     try {
         if (record.files.length !== 1) throw Error("expected a single dependency module");
@@ -588,9 +594,12 @@ function checkCaller(record, file, caller, trusted) {
         writeFileSync(join(root, "dependency.gilt"), dependency);
         writeFileSync(join(root, "caller.gilt"), caller);
         writeFileSync(join(root, "modules.json"), '[{"file":"dependency.gilt"},{"file":"caller.gilt","imports":[0]}]');
-        const workspace = JSON.parse(execFileSync(driver, ["workspace", "modules.json"],
-            {cwd: root, input: "", stdio: "pipe"}));
-        if (!workspace.typechecked || workspace.checked !== 2)
+        const check = spawnSync(driver, ["workspace", "modules.json"], {cwd: root, input: "", encoding: "utf8"});
+        if (!check.stdout) throw Error(check.error?.message || check.stderr || "workspace check incomplete");
+        const workspace = JSON.parse(check.stdout);
+        if (lockedCalls && check.status === 1 && workspace.checked === 2 && !workspace.errors[0] && workspace.errors[1])
+            return {status: "failed", calls: lockedCalls, diagnostics: [{source: file, message: workspace.errors[1]}]};
+        if (check.status !== 0 || !workspace.typechecked || workspace.checked !== 2)
             throw Error(`workspace type check failed: ${JSON.stringify(workspace.errors)}`);
         writeFileSync(join(root, "source.gilt"), source);
         writeFileSync(join(root, "baseline.gilt"), baseline);
@@ -647,7 +656,9 @@ export function consumer(args, json) {
     }
     const workspace = realpathSync(option("--workspace"));
     const version = option("--locked");
-    const baseline = realpathSync(option("--baseline"));
+    const supplied = option("--baseline");
+    if (supplied.endsWith(".proof")) throw Error(`rename ${supplied} to use the .gilt extension`);
+    const baseline = realpathSync(supplied);
     const store = option("--store");
     if (args.length > 1 || args[0]?.startsWith("-")) throw Error("expected one proposed package");
     const candidate = verifyCandidate(args[0]);
@@ -679,11 +690,14 @@ export function consumer(args, json) {
             source_sha256: digest(caller), baseline_sha256: digest(trusted)};
         report.locked = checkCaller(locked, file, caller, trusted);
         report.calls = report.locked.calls;
-        report.proposed = checkCaller(candidate, file, caller, trusted);
+        if (report.locked.status === "failed") {
+            report.status = "existing_failure";
+            report.exit = 1;
+        }
+        report.proposed = checkCaller(candidate, file, caller, trusted, report.calls);
         if (!isDeepStrictEqual(report.calls, report.proposed.calls)) throw Error("resolved package calls changed");
-        if (!report.package.exit && report.locked.status !== "incomplete" && report.proposed.status !== "incomplete") {
-            report.status = report.locked.status === "failed" ? "existing_failure" :
-                report.proposed.status === "failed" ? "upgrade_failure" : "passed";
+        if (!report.package.exit && report.locked.status === "passed" && report.proposed.status !== "incomplete") {
+            report.status = report.proposed.status === "failed" ? "upgrade_failure" : "passed";
             report.exit = report.status === "passed" ? 0 : 1;
         }
     } catch (error) {
