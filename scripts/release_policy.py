@@ -64,6 +64,7 @@ class Result:
     workflow: Workflow
     status: str
     differences: tuple[str, ...] = ()
+    promotion_run: str | None = None
 
 
 @dataclass(frozen=True)
@@ -111,12 +112,16 @@ class Policy:
             raise ValueError("compatibility: expected a passing check for this candidate and workflow")
         require_compatibility(candidate.version, result.differences)
 
-    def require_promotion_checks(self, candidate, checks):
+    def require_promotion_checks(self, candidate, checks, *, host, run):
         if not isinstance(candidate, Candidate):
             raise ValueError("Missing candidate identity")
+        if host != candidate.target:
+            raise ValueError(f"Promotion host {host} differs from candidate target {candidate.target}")
+        if not isinstance(run, str) or not run.strip():
+            raise ValueError("Missing promotion run ID")
         self._require_checks(candidate, checks, (
             "self_hosted", "rust_reference", "compatibility", "native_host",
-        ))
+        ), promotion_run=run)
 
     def require_signing(self, candidate, review, checks, tag, *, performance_claims=()):
         self.require_qualification(candidate, review, checks)
@@ -134,7 +139,9 @@ class Policy:
         self.require_signing(candidate, review, checks, tag, performance_claims=performance_claims)
         self._require_checks(candidate, checks, ("provenance",))
 
-    def _require_checks(self, candidate, checks, names):
+    def _require_checks(self, candidate, checks, names, *, promotion_run=None):
         for name in names:
-            if checks.get(name) != Result(name, candidate, self.workflow, "passed"):
-                raise ValueError(f"{name}: expected a passing check for this candidate and workflow")
+            if checks.get(name) != Result(name, candidate, self.workflow, "passed",
+                                          promotion_run=promotion_run):
+                scope = f" in promotion run {promotion_run}" if promotion_run else ""
+                raise ValueError(f"{name}: expected a passing check for this candidate and workflow{scope}")
