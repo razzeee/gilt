@@ -13,6 +13,24 @@ from release_policy import require_compatibility
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def scalar_cases():
+    source = """fn offset(x:int8)->byte ensures convert<int16>(result)==x+128; {
+    convert<uint8>(convert<int16>(x)+128)
+}
+test endpoints {offset(-128)==0 && offset(127)==255 && convert<uint16>(256)==256}
+"""
+    verified = {"name": "offset", "status": "verified", "admitted_inputs": 256, "total_inputs": 256}
+    expected = {"schema_version": 1, "evidence_kind": "exhaustive-verification", "status": "passed",
+                "tests_passed": 1, "diagnostics": [], "functions": [verified]}
+    yield "signed byte offset", [workflows.Step("test input.gilt --json", {"input.gilt": source}, stdout=expected)]
+    faulty = source.replace("convert<int16>(x)+128", "if x==127 {254} else {convert<int16>(x)+128}")
+    failure = {"code": "postcondition", "message": "postcondition of `offset` does not hold",
+               "start": 32, "end": 61, "counterexample": {"x": 127}}
+    failed = expected | {"status": "failed", "functions": [verified | {"status": "failed"}],
+                         "tests_passed": 0, "diagnostics": [failure]}
+    yield "signed byte offset at 127", [workflows.Step("check input.gilt --json", {"input.gilt": faulty}, 1, failed)]
+
+
 def cases(producer=""):
     valid = "test FILE --json (repaired identity)"
     yield valid, [dict(workflows.file_cases())[valid]]
@@ -21,6 +39,7 @@ def cases(producer=""):
                  "vacuous precondition", "exhaustive domain above 65536"):
         yield name, exhaustive[name][1]
     yield "check Option<u8> identity", list(workflows.optional_byte_cases())
+    yield from scalar_cases()
     reviewed = workflows.reviewed(producer)
     for name in ("check [PATH] --json", "test [PATH] --failed --jsonl",
                  "verify [PATH] --trusted-ref REF --json", "prove FILE --baseline FILE --json",

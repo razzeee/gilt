@@ -23,6 +23,36 @@ def archive(data, timestamp=0):
 
 
 class Difference(unittest.TestCase):
+    def test_job_refuses_local_or_public_execution(self):
+        for env in ({}, dict(GITHUB_ACTIONS="true", TRIAL_PRIVATE="false",
+                            RUNNER_ENVIRONMENT="github-hosted")):
+            result = subprocess.run([sys.executable, reproduce_trial.__file__, "job"],
+                                    env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("requires a private GitHub-hosted job", result.stderr)
+
+    def test_private_jobs_share_only_read_only_inputs(self):
+        template = reproduce_trial.ROOT / ".github/trial-builds.yml.in"
+        workflow = template.read_text()
+        self.assertEqual(workflow.count("runs-on: ubuntu-24.04"), 2)
+        self.assertEqual(workflow.count("github.event.repository.private == true"), 2)
+        self.assertNotRegex(workflow, r"upload|download|cache|needs:|secrets\.")
+        for job, users in (("primary", [2001, 2002]), ("independent", [2003])):
+            self.assertIn(f"  {job}:\n", workflow)
+            image = "registry.example/gilt@sha256:" + "d" * 64
+            commands = reproduce_trial.containers(job, image)
+            self.assertEqual(len(commands), len(users))
+            for uid, command in zip(users, commands):
+                self.assertIn(f"--user={uid}:{uid}", command)
+                self.assertIn("--network=none", command)
+                self.assertIn("--pull=never", command)
+                self.assertIn(image, command)
+                mounts = [arg for arg in command if arg.startswith("--mount=")]
+                self.assertEqual(len(mounts), 1)
+                self.assertTrue(mounts[0].endswith(",dst=/input,readonly"))
+        with self.assertRaises(ValueError):
+            reproduce_trial.containers("primary", "registry.example/gilt:latest")
+
     @unittest.skipUnless(os.environ.get("GILT_TEST_REPRODUCE"), "requires a C build")
     def test_build_records_both_archives_and_manifest(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -66,7 +96,9 @@ class Compare(unittest.TestCase):
         self.metadata = Path(f"{self.binary}.json")
         self.binary.write_bytes(archive(b"abc"))
         self.source.write_bytes(archive(b"source"))
-        inputs = dict(revision="1" * 40, toolchain=dict(gcc="test"))
+        inputs = dict(revision="1" * 40, toolchain=dict(gcc="test"),
+                      archive_sha256=hashlib.sha256(self.binary.read_bytes()).hexdigest(),
+                      inputs={name: "a" * 64 for name in reproduce_trial.INPUTS})
         self.metadata.write_text(json.dumps(inputs))
         self.builds = []
         for i in range(3):
@@ -93,13 +125,14 @@ class Compare(unittest.TestCase):
         self.assertEqual(report["independent_rebuild"], "pending")
         self.assertEqual(len(report["builds"]), 2)
 
-    def test_only_a_distinct_host_can_complete_the_comparison(self):
+    def test_a_distinct_host_hash_cannot_replace_job_evidence(self):
         first, second, third = self.builds
         self.assertIn("reused host", self.compare(first, second, first)["error"])
         self.assertIn("same host", self.compare(first, third)["error"])
         self.assertIn("different users", self.compare(first, first)["error"])
-        report = self.compare(*self.builds, status=0)
-        self.assertEqual(report["independent_rebuild"], "passed")
+        report = self.compare(*self.builds)
+        self.assertIn("job evidence", report["error"])
+        self.assertEqual(report["independent_rebuild"], "failed")
 
     def test_build_inputs_and_receipts_must_agree(self):
         receipt = self.builds[-1] / "build.json"
@@ -111,6 +144,74 @@ class Compare(unittest.TestCase):
                 report = self.compare(*self.builds)
                 self.assertEqual(report["independent_rebuild"], "failed")
                 self.assertIn(field, report["error"])
+
+    def job_records(self):
+        expected = self.binary.parent / "expected.json"
+        inputs = dict(revision="1" * 40, image="registry.example/gilt@sha256:" + "d" * 64,
+                      repository="example/gilt", run="321", attempt="2")
+        expected.write_text(json.dumps(inputs))
+        for i, folder in enumerate(self.builds):
+            receipt = folder / "build.json"
+            job = dict(inputs, name="primary" if i < 2 else "independent",
+                       runner="github-hosted", container=str(i + 1) * 64,
+                       clean=True, network="none", writable_mounts=[])
+            receipt.write_text(json.dumps(json.loads(receipt.read_bytes()) |
+                                          dict(uid=2001 + i, job=job)))
+        return expected
+
+    def test_matching_private_records_do_not_authenticate_hosted_jobs(self):
+        expected = self.job_records()
+        report = self.compare(*self.builds, "--expect", expected, status=0)
+        self.assertEqual(report["private_comparison"], "passed")
+        self.assertEqual(report["independent_rebuild"], "pending")
+        self.assertIn("job evidence", self.compare(*self.builds)["error"])
+        receipt = self.builds[0] / "build.json"
+        row = json.loads(receipt.read_bytes())
+        del row["job"]
+        receipt.write_text(json.dumps(row))
+        self.assertIn("missing job evidence", self.compare(*self.builds, "--expect", expected)["error"])
+
+    def test_matching_receipts_cannot_choose_their_own_image_or_revision(self):
+        expected = self.job_records()
+        inputs = json.loads(expected.read_bytes())
+        for change in (dict(revision="2" * 40), dict(image="example/gilt:latest"),
+                       dict(image="registry.example/gilt@sha256:" + "b" * 64)):
+            expected.write_text(json.dumps(inputs | change))
+            self.assertIn("error", self.compare(*self.builds, "--expect", expected))
+
+    def test_isolation_and_run_inputs_are_required_for_every_job(self):
+        expected = self.job_records()
+        for folder in self.builds:
+            path = folder / "build.json"
+            original = json.loads(path.read_bytes())
+            for key, value in (("image", "registry.example/gilt:latest"),
+                               ("image", "registry.example/gilt@sha256:" + "e" * 64),
+                               ("runner", "self-hosted"), ("run", "322"), ("attempt", "1"),
+                               ("name", "other"), ("repository", "another/gilt"),
+                               ("clean", 1), ("network", "bridge"), ("writable_mounts", ["cache"]),
+                               ("container", "2" * 64 if folder == self.builds[0] else "1" * 64)):
+                with self.subTest(folder=folder.name, key=key):
+                    path.write_text(json.dumps(original | {"job": original["job"] | {key: value}}))
+                    report = self.compare(*self.builds, "--expect", expected)
+                    self.assertEqual(report["independent_rebuild"], "failed")
+            path.write_text(json.dumps(original))
+
+    def test_identical_bytes_on_shared_storage_do_not_count_as_separate_outputs(self):
+        expected = self.job_records()
+        path = self.builds[2] / self.source.name
+        path.unlink()
+        path.hardlink_to(self.builds[0] / self.source.name)
+        self.assertIn("shared", self.compare(*self.builds, "--expect", expected)["error"])
+
+    def test_a_second_copy_of_the_binary_cannot_replace_the_source(self):
+        expected = self.job_records()
+        self.source = self.binary
+        for folder in self.builds:
+            path = folder / "build.json"
+            record = json.loads(path.read_bytes())
+            del record["sha256"]["source.tar.gz"]
+            path.write_text(json.dumps(record))
+        self.assertIn("distinct", self.compare(*self.builds, "--expect", expected)["error"])
 
     def test_relabeling_a_local_build_does_not_make_it_independent(self):
         first, second, third = self.builds

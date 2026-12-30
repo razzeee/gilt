@@ -3,14 +3,21 @@
   "bootstrap": [
     {
       "before": "28cb40e0d83ee81bb0152aa2d489e2dd8f2af9a1978af8ce9730436f8efbd009",
-      "after": "763e888096b1642a643bee6db64e870997c098643ba4256635c8972e196a619a",
+      "after": "1fc69e7b76279608cafdda73e67f0e940abe60307d72209709ba450ba19f84cf",
+      "kind": "compatibility",
+      "need": "Match integer conversion inference for literals and check the destination range in contracts while preserving mathematical arithmetic in the operand.",
+      "test": "scripts/test_self_host.py:test_scalar_contract_conversion"
+    },
+    {
+      "before": "1fc69e7b76279608cafdda73e67f0e940abe60307d72209709ba450ba19f84cf",
+      "after": "80291a7b9441c7a07efd4f245b4b4e709621c12747d43be471c43aed5f1139e0",
       "kind": "compatibility",
       "need": "Match the reference exhaustive checker for None and every Some byte and report the failing case and payload.",
       "test": "scripts/test_self_host.py:test_exhaustive_optional_byte_identity"
     },
     {
-      "before": "763e888096b1642a643bee6db64e870997c098643ba4256635c8972e196a619a",
-      "after": "eb6342426c99bb09a0ac0a90fa6f34e2c9997373fc060021117af3ec39040143",
+      "before": "80291a7b9441c7a07efd4f245b4b4e709621c12747d43be471c43aed5f1139e0",
+      "after": "5f745d047b26eb05c1adde29c1d1c795199a1e3b94b374c8c597cc7044336f26",
       "kind": "compatibility",
       "need": "Include the optional byte domain in the standalone compiler's offline guidance.",
       "test": "scripts/test_self_host.py:test_driver_help_and_targets"

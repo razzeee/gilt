@@ -20,6 +20,7 @@ import installed_gates
 import installed_proofs
 
 
+PRODUCTION_SHA256 = "638931288c89ede46b7f767a7728421ce7565f605b08a93ea67085fbf04b2a52"
 BOUNDARY = """fn identity(x: u8) -> u8
     ensures result == x;
 {
@@ -65,7 +66,7 @@ def tools(group):
 
 def project_output(command, rows, failed=False):
     status = ("passed", "failed", "invalid", "incomplete")[failed]
-    summary = {"schema_version": 2, "event": "summary", "command": command.split()[0],
+    summary = {"schema_version": 2, "event": "summary", "command": command.removeprefix("--cli-version 2 ").split()[0],
                "exit": int(failed), "status": status, "rerun": ["gilt", *command.split()]}
     if command.endswith(" --json"):
         return summary | {"results": rows}
@@ -227,7 +228,13 @@ def project_cases():
     for edition, stream in product(("", " --edition 1"), ("", " --json", " --jsonl")):
         command = f"check .{edition}{stream}"
         rows = [{"phase": "types", "id": f"tests/{name}.gilt", "status": "passed"} for name in "ab"]
-        yield f"check [PATH]{edition}{stream}", [Step(command, files, stdout=project_output(command, rows))]
+        checks = []
+        if edition or stream == " --jsonl":
+            single = f"check boundary.gilt{edition}{stream}"
+            types = [{"phase": "types", "id": "boundary.gilt", "status": "passed"}]
+            checks.append(Step(single, {"boundary.gilt": BOUNDARY}, stdout=project_output(single, types)))
+        checks.append(Step(command, files, stdout=project_output(command, rows)))
+        yield f"check [PATH]{edition}{stream}", checks
         for selector, listing, output in product(("", " --filter TEXT", " --exact ID", " --failed"),
                                                  ("", " --list"), ("", " --show-output")):
             entry = f"test [PATH]{edition}{selector}{listing}{output}{stream}"
@@ -241,7 +248,21 @@ def project_cases():
             state = ([two] if retry else None) if listing else []
             step = Step(command, repaired if retry else files | repaired,
                         stdout=project_output(command, rows), retry=state)
-            yield entry, [prepare, step] if retry else [step]
+            steps = [prepare, step] if retry else [step]
+            if (edition or stream == " --jsonl") and not (selector or listing or output):
+                single = f"test broken.gilt{edition}{stream}"
+                failed = {"phase": "test", "status": "failed", "id": "broken.gilt::two"}
+                selection = count | {"selected": 1, "detail": "1 selected, 0 filtered out"}
+                if stream:
+                    reports = [diagnostic | {"id": "broken.gilt"}, failed, selection]
+                    expected = project_output(single, reports, 1)
+                else:
+                    error = "error[test-failed]: test `two` expected true, got false\n --> broken.gilt:1:12\n"
+                    excerpt = "1 | test two { false }\n  |            ^^^^^\n"
+                    expected = error + excerpt + project_output(single, [failed, selection], 1)
+                steps.insert(0, Step(single, {"broken.gilt": "test two { false }\n"}, 1, expected,
+                                     retry=[failed["id"]]))
+            yield entry, steps
 
 
 def verification_cases():
@@ -320,8 +341,9 @@ def invalid_builds():
         yield "reject build " + label, ("standalone", [
             Step(command, files, 2, stdout, "" if stdout else BUILD_USAGE, unchanged=True)])
     yield "reject unsupported target or backend", ("standalone", [
-        Step(f"build {installed_builds.SOURCE} --{option} unknown --out app", installed_builds.FILES,
-             2, stderr=unsupported(option), unchanged=True) for option in ("target", "backend")])
+        Step(f"build {installed_builds.SOURCE} --{option} unknown --out app", installed_builds.FILES | prior,
+             2, stderr=unsupported(option), unchanged=True)
+        for prior in ({}, {"app/program": "previous"}) for option in ("target", "backend")])
     module = "gilt: use --target web or --target wasm with --emit module and no native backend\n"
 
     def reject(flags, error, installed=BUILD_USAGE):
@@ -354,9 +376,21 @@ def invalid_builds():
     yield "timeout without required check", ("rejections", timeouts)
 
 
-def command_cases():
+def command_cases(producer):
     def digest(expected):
         return lambda text: hashlib.sha256(text.encode()).hexdigest() == expected
+
+    root = Path(__file__).resolve().parents[1]
+    version = "gilt " + (root / "VERSION").read_text().rstrip("\n") + "\n"
+    pinned = producer == PRODUCTION_SHA256
+    for flag in ("--version", "-V"):
+        yield flag, ("production", [Step(flag, {}, stdout=version, env={"PATH": ""}, unchanged=True,
+                                         reference=(0, "gilt 0.1.0\n" if pinned else version, ""))])
+    guide = (root / "skills/gilt-standalone/SKILL.md").read_bytes().decode()
+    reference_guide = (digest("8f065676ac956135c327708a6e6de5d7921b00a42bbe689b72ea67dd06370e3a")
+                       if pinned else (root / "skills/gilt/SKILL.md").read_bytes().decode())
+    yield "skills", ("production", [Step("skills", {}, stdout=guide, env={"PATH": ""}, unchanged=True,
+                                         reference=(0, reference_guide, ""))])
 
     file_only_usage = digest("35f61636d0aa302180ad31c37b251e4db25a816532df421cdcada8bbba0d9494")
 
@@ -712,7 +746,7 @@ def reviewed(producer=""):
         "[unsupported-limit] one replay certificate requires a single source\nverify: invalid\n",
         unchanged=True, reference_command="--cli-version 2 build . --out refused --require-replay proof.json",
         reference=(2, "error  command  build\none replay certificate requires a single source\nbuild: invalid\n", ""))])
-    cases.update(command_cases())
+    cases.update(command_cases(producer))
     cases.update({entry: ("production", [step]) for entry, step in file_cases()})
     cases.update({entry: ("standalone", build_steps(build)) for entry, build in installed_builds.cases()})
     identity = "fn identity(x:u8)->u8 ensures result==x; {x}\n"
@@ -736,10 +770,36 @@ def reviewed(producer=""):
         cases["reject " + entry] = ("standalone", [Step(command, inputs, 2, stderr=error, unchanged=True)])
     message = "invalid project arguments; use --edition 1 and see gilt --help for supported options"
     result = {"phase": "command", "id": "check", "status": "error", "code": "unsupported-option", "detail": message}
+    versions = []
+    files = {"boundary.gilt": BOUNDARY, "previous/program": "previous",
+             "gilt.json": json.dumps({"edition": 1, "sources": ["boundary.gilt"],
+                                      "verify": {"proof": "required", "contracts": "contracts.json"}})}
     for suffix in ("", " --json", " --jsonl"):
         command = "check . --unknown" + suffix
         cases["reject invalid arguments"][1].append(
             Step(command, installed_builds.PROJECT, 2, project_output(command, [result], 2), unchanged=True))
+        for path, (option, value) in product((".", "boundary.gilt"), (("--edition", 1), ("--cli-version", 2))):
+            command = f"check {path} {option} 99{suffix}"
+            error = {"phase": "command", "id": "check", "status": "error", "detail": f"expected {option} {value}"}
+            versions.append(Step(command, files, 2, project_output(command, [result], 2), unchanged=True,
+                                 reference=(2, project_output(command, [error], 2), "")))
+        checks = []
+        message = "expected a command. Run gilt --help for usage."
+        structured = suffix == " --json"
+        refusal = {"status": "invalid", "diagnostics": [{"code": "unsupported-command", "message": message}]}
+        for path, scope in (("boundary.gilt", "file"), (".", "project")):
+            command = f"--cli-version 2 check {path}{suffix}"
+            rows = [{"phase": "scope", "id": scope, "status": "selected"},
+                    {"phase": "policy", "id": "types", "status": "selected"},
+                    *({"phase": phase, "id": "types", "status": "skipped"}
+                      for phase in ("examples", "exhaustive", "proof", "baseline")),
+                    {"phase": "source", "id": "boundary.gilt", "status": "selected"},
+                    {"phase": "types", "id": "boundary.gilt", "status": "passed"}]
+            checks.append(Step(command, files, 2, refusal if structured else "",
+                               "" if structured else unsupported("command", message + "\n"),
+                               unchanged=True, reference=(0, project_output(command, rows), "")))
+        cases["--cli-version 2 check [PATH]" + suffix] = ("production", checks)
+    cases["unknown edition or CLI version"] = ("rejections", versions)
     return cases | {
         "interrupted publication": ("standalone", [
             Step(build + " --target native --target web --out app", inputs, -signal.SIGTERM, unchanged=True),

@@ -13,7 +13,7 @@ import installed_workflows
 
 
 REVISION = "3ba8704bca6c9e6160d8b2c20406d68f8b2422aa"
-PRODUCTION_SHA256 = "638931288c89ede46b7f767a7728421ce7565f605b08a93ea67085fbf04b2a52"
+PRODUCTION_SHA256 = installed_workflows.PRODUCTION_SHA256
 REQUIRED = tuple(" ".join(filter(None, (replay, validation)))
                  for replay in ("", "--require-replay FILE", "--require-replay FILE --replay-timeout-ms N")
                  for validation in ("", "--require-translation-validation",
