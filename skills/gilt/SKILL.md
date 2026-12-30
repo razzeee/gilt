@@ -1229,6 +1229,16 @@ Reuse `let left = clock.remaining_ns(end);` at each stage. The result is
 zero at expiry and thereafter. A clock failure or overflow stops execution
 with status 2.
 
+For plaintext TCP on Linux, use the Cargo compiler's native C backend.
+Import `std.v1.tcp` and `std.v1.clock`. With `bytes data[64];` and
+deadlines from `clock.deadline_ns`, bind `let peer = tcp.connect(1,port,end);`.
+Argument 1 must be a numeric IPv4 or IPv6 address. Use ports 1 through
+65535. On `peer.ok`, bind `let sent = tcp.write(peer,data,0,64,until);`
+and `let done = tcp.close(peer);`. Check both outcomes. Even on failure,
+`sent.count` gives the prefix accepted locally. Each write starts at the
+specified offset. TCP never reconnects. Calls require serial execution
+outside readers, proof, task scopes and tracing.
+
 For a bounded GET, import `std.v1.http` and `std.v1.clock`. With
 `bytes data[64];` and a deadline `end`, bind
 `let r = http.get(1,data,64,4096,250,end);`. Pass a trusted `https://` URL
@@ -1362,7 +1372,7 @@ For cooperative task tests, compile the generated C with
 recorded clock readings and stdout outcomes without repeating writes.
 Diagnostics use the trace's task IDs across scopes and still go to stderr.
 Replay checks runtime failure reasons. Recording and replay reject file and
-document input, live `std.v1.http`, `std.v1.stream`, `read_lists` and `write_lists`
+document input, live `std.v1.http`, `std.v1.tcp`, `std.v1.stream`, `read_lists` and `write_lists`
 before opening the trace or running the program.
 For scoped GET tests only, supply `GILT_TASK_HTTP` in both modes. Use
 argument strings as response bodies. Script logical task IDs followed by
