@@ -1073,6 +1073,13 @@ static U join_task(size_t slot) {
 }
 #endif
 static U checked(U i,U n) { if(i>=n) fail("index out of range"); return i; }
+static uint32_t external_u32(U value,const char *name,unsigned argument) {
+    if(value>UINT32_MAX) {
+        fprintf(stderr,"%s argument %u out of u32 range: %" PRIu64 "\n",name,argument,value);
+        exit(2);
+    }
+    return (uint32_t)value;
+}
 static U checked_byte(U value,U at) {
     if(value>255) {
         char message[96];

@@ -168,29 +168,18 @@ program {
         let u32 = 7680818;
         let external = 261;
         while kind[pos] == identifier && value[pos] == kw_extern {
-            if library == 0 && expand == 0 {
-                print("unsupported external call: use runtime --backend c --library /path/to/library.so without --verify");
-                assert(0);
-            }
             let name = pos+1;
             let stop = close[pos+2];
             let valid = kind[name] == identifier && kind[pos+2] == 40 &&
                 kind[stop+1] == identifier && value[stop+1] == u32 && kind[stop+2] == 59;
-            let previous = declared;
-            while previous {
-                let width = end[name]-begin[name];
-                if width == end[previous]-begin[previous] {
-                    let j = 0;
-                    while j < width && byte(begin[name]+j) == byte(begin[previous]+j) { j = j+1; }
-                    if j == width {
-                        write("unsupported duplicate external declaration at byte "); print(original[name]);
-                        assert(0);
-                    }
-                }
-                previous = value[previous];
-            }
             let i = pos+3;
-            if library { write("extern uint32_t gilt_native_"); write(name); write("("); }
+            if library {
+                write("#define gilt_name_native_"); write(name); write(" "); emit(34);
+                let j = begin[name];
+                while j < end[name] { emit(byte(j)); j = j+1; }
+                emit(34); print("");
+                write("extern uint32_t gilt_native_"); write(name); write("(");
+            }
             while valid && i < stop {
                 valid = kind[i] == identifier && value[i] == u32;
                 arity[name] = arity[name]+1;
@@ -209,20 +198,15 @@ program {
             }
             if library {
                 if arity[name] == 0 { write("void"); }
-                write(") __asm__("); emit(34);
-                i = begin[name];
-                while i < end[name] { emit(byte(i)); i = i+1; }
-                emit(34); print(");");
+                write(") __asm__(gilt_name_native_"); write(name); print(");");
             }
-            kind[name] = external;
-            value[name] = declared;
-            declared = name;
             pos = stop+3;
         }
         let body = pos;
         if library && body == 2 { print("unsupported --library: declare an external function first"); assert(0); }
-        if body > 2 { annotated = 1; }
+        if body > 2 { annotated = 1; pos = 2; }
         while pos < tokens {
+            if pos < body { pos = pos+1; }
             if kind[pos] == 123 { binding[close[pos]] = declared; }
             if kind[pos] == 125 { declared = binding[pos]; }
             if kind[pos] == identifier {
@@ -237,18 +221,26 @@ program {
                         if j == width { binding[pos] = other; }
                     }
                 }
-                if kind[pos-1] == kw_let {
+                if pos < body || kind[binding[pos]] == external {
+                    let declaration = pos < body;
+                    let missing = declaration && library == 0 && expand == 0;
+                    if missing || (declaration && binding[pos]) ||
+                        (declaration == 0 && (kind[pos-1] != 61 || kind[pos+1] != 40 || kind[close[pos+1]+1] != 59)) {
+                        write("unsupported external call at bytes "); write(original[pos]); write(".."); write(original[pos]+width); write(": ");
+                        k = begin[pos];
+                        while k < end[pos] { emit(byte(k)); k = k+1; }
+                        if missing { print(": use runtime --backend c --library /path/to/library.so without --verify"); }
+                        else { if declaration { print(": duplicate external declaration"); }
+                            else { print(": assign the result to a variable"); } }
+                        assert(0);
+                    }
+                    kind[pos] = external;
+                }
+                if pos < body || kind[pos-1] == kw_let {
                     assert(binding[pos] == 0);
                     value[pos] = declared;
                     declared = pos;
                     binding[pos] = pos;
-                }
-                if kind[binding[pos]] == external {
-                    kind[pos] = external;
-                    if kind[pos-1] != 61 || kind[pos+1] != 40 || kind[close[pos+1]+1] != 59 {
-                        print("unsupported external call: assign the result to a variable");
-                        assert(0);
-                    }
                 }
                 if binding[pos] == 0 && width == 9 {
                     let prefix = 0;
@@ -265,6 +257,7 @@ program {
                     assert(0);
                 }
             }
+            if pos < body { pos = close[pos+1]+2; }
             pos = pos+1;
         }
 

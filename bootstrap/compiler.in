@@ -495,7 +495,7 @@ v2925=add(v2925,1ULL);
 if(fputs((char[]){40,0},sink)<0)exit(2);
 v2925=add(v2472,2ULL);
 while(((U)(v2925<v2819))){
-if(fputs((char[]){99,104,101,99,107,101,100,40,0},sink)<0)exit(2);
+if(fputs((char[]){101,120,116,101,114,110,97,108,95,117,51,50,40,0},sink)<0)exit(2);
 if(((U)(v185[checked(v2925,32768)]==v107))){
 if(fprintf(sink,(char[]){37,108,108,117,0},(unsigned long long)(v191[checked(v2925,32768)]))<0)exit(2);
 if(fputs((char[]){85,76,76,0},sink)<0)exit(2);
@@ -505,7 +505,15 @@ if(!(((U)(((U)(((U)(((U)(v185[checked(v2925,32768)]==v117))&&v1087[checked(v2925
 if(fputs((char[]){118,0},sink)<0)exit(2);
 if(fprintf(sink,(char[]){37,108,108,117,0},(unsigned long long)(v1087[checked(v2925,32768)]))<0)exit(2);
 }
-if(fputs((char[]){44,52,50,57,52,57,54,55,50,57,54,85,76,76,41,0},sink)<0)exit(2);
+if(fputs((char[]){44,103,105,108,116,95,110,97,109,101,95,0},sink)<0)exit(2);
+U v3052=v197[checked(v2472,32768)];
+while(((U)(v3052<v203[checked(v2472,32768)]))){
+if(fputc(checked(v122[checked(v3052,65536)],256),sink)==EOF)exit(2);
+v3052=add(v3052,1ULL);
+}
+if(fputs((char[]){44,0},sink)<0)exit(2);
+if(fprintf(sink,(char[]){37,108,108,117,0},(unsigned long long)(((sub(v2925,v2472))/nonzero(2ULL))))<0)exit(2);
+if(fputs((char[]){41,0},sink)<0)exit(2);
 v2925=add(v2925,1ULL);
 if(((U)(v2925<v2819))){
 if(!(((U)(((U)(v185[checked(v2925,32768)]==44ULL))&&((U)(add(v2925,1ULL)<v2819))))))exit(2);
@@ -517,15 +525,15 @@ if(fputs((char[]){41,41,0},sink)<0)exit(2);
 }
 else{
 if(((U)(v2806==v117))){
-U v3105=v1087[checked(v2472,32768)];
-if(!(((U)(v3105!=v1426))))exit(2);
+U v3157=v1087[checked(v2472,32768)];
+if(!(((U)(v3157!=v1426))))exit(2);
 if(fputs((char[]){118,0},sink)<0)exit(2);
-if(fprintf(sink,(char[]){37,108,108,117,0},(unsigned long long)(v3105))<0)exit(2);
-if(((U)(v1093[checked(v3105,32768)]>0ULL))){
+if(fprintf(sink,(char[]){37,108,108,117,0},(unsigned long long)(v3157))<0)exit(2);
+if(((U)(v1093[checked(v3157,32768)]>0ULL))){
 if(!(((U)(((U)(v185[checked(add(v2472,1ULL),32768)]==91ULL))&&((U)(v209[checked(add(v2472,1ULL),32768)]==v2819))))))exit(2);
 if(fputs((char[]){91,99,104,101,99,107,101,100,40,0},sink)<0)exit(2);
 v1351[checked(v1357,512)]=4ULL;
-v1339[checked(v1357,512)]=v3105;
+v1339[checked(v1357,512)]=v3157;
 v2814=add(v2472,2ULL);
 }
 else{
@@ -591,33 +599,33 @@ if(((U)(v2464==2ULL))){
 if(fputs((char[]){41,41,0},sink)<0)exit(2);
 }
 if(((U)(v2464==3ULL))){
-U v3470=v122[checked(v197[checked(v2472,32768)],65536)];
-if(((U)(((U)(((U)(v3470==43ULL))||((U)(v3470==45ULL))))||((U)(v3470==42ULL))))){
+U v3522=v122[checked(v197[checked(v2472,32768)],65536)];
+if(((U)(((U)(((U)(v3522==43ULL))||((U)(v3522==45ULL))))||((U)(v3522==42ULL))))){
 if(fputs((char[]){44,0},sink)<0)exit(2);
 }
-if(((U)(v3470==47ULL))){
+if(((U)(v3522==47ULL))){
 if(fputs((char[]){47,110,111,110,122,101,114,111,40,0},sink)<0)exit(2);
 }
-if(((U)(v3470==37ULL))){
+if(((U)(v3522==37ULL))){
 if(fputs((char[]){37,110,111,110,122,101,114,111,40,0},sink)<0)exit(2);
 }
-if(((U)(v3470==38ULL))){
+if(((U)(v3522==38ULL))){
 if(fputs((char[]){38,38,0},sink)<0)exit(2);
 }
-if(((U)(v3470==124ULL))){
+if(((U)(v3522==124ULL))){
 if(fputs((char[]){124,124,0},sink)<0)exit(2);
 }
-if(((U)(v3&&(((U)(((U)(v3470==38ULL))||((U)(v3470==124ULL)))))))){
+if(((U)(v3&&(((U)(((U)(v3522==38ULL))||((U)(v3522==124ULL)))))))){
 if(fputs((char[]){48,33,61,0},sink)<0)exit(2);
 }
-if(((U)(v3470==33ULL))){
+if(((U)(v3522==33ULL))){
 if(fputs((char[]){33,61,0},sink)<0)exit(2);
 }
-if(((U)(v3470==61ULL))){
+if(((U)(v3522==61ULL))){
 if(fputs((char[]){61,61,0},sink)<0)exit(2);
 }
-if(((U)(((U)(v3470==60ULL))||((U)(v3470==62ULL))))){
-if(((U)(v3470==60ULL))){
+if(((U)(((U)(v3522==60ULL))||((U)(v3522==62ULL))))){
+if(((U)(v3522==60ULL))){
 if(fputs((char[]){60,0},sink)<0)exit(2);
 }
 else{
@@ -635,11 +643,11 @@ if(fputs((char[]){41,93,0},sink)<0)exit(2);
 }
 if(((U)(v2464==5ULL))){
 if(fputs((char[]){44,40,99,104,97,114,91,93,41,123,0},sink)<0)exit(2);
-U v3668=add(v197[checked(v2472,32768)],1ULL);
-while(((U)(v3668<sub(v203[checked(v2472,32768)],1ULL)))){
-if(fprintf(sink,(char[]){37,108,108,117,0},(unsigned long long)(v122[checked(v3668,65536)]))<0)exit(2);
+U v3720=add(v197[checked(v2472,32768)],1ULL);
+while(((U)(v3720<sub(v203[checked(v2472,32768)],1ULL)))){
+if(fprintf(sink,(char[]){37,108,108,117,0},(unsigned long long)(v122[checked(v3720,65536)]))<0)exit(2);
 if(fputs((char[]){44,0},sink)<0)exit(2);
-v3668=add(v3668,1ULL);
+v3720=add(v3720,1ULL);
 }
 if(fputs((char[]){48,125,41,0},sink)<0)exit(2);
 }

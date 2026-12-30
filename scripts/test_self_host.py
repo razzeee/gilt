@@ -3278,11 +3278,14 @@ fn button_play(state: u8) -> u8 { if (state == 3) { 9 } else { 7 } }
             for check in ("startup", "execution", "translation_validation"):
                 self.assertEqual(artifact[check], "not-run")
 
-    def test_runtime_library(self):
+    def build_library(self, definition):
         library = self.work / "lib version.so"
         run("gcc", "-shared", "-fPIC", "-x", "c", "-", "-o", library,
-            input="#include <stdint.h>\nuint32_t wgpuGetVersion(void){return UINT32_MAX;}",
-            check=True)
+            input=f"#include <stdint.h>\n{definition}", check=True)
+        return library
+
+    def test_runtime_library(self):
+        library = self.build_library("uint32_t wgpuGetVersion(void){return UINT32_MAX;}")
         run(self.tool, "runtime", ROOT / "examples/wgpu_version.gilt", "--backend", "c",
             "--library", library, "--out", self.out, check=True)
         self.assertEqual(run(self.out / "program", check=True).stdout, "4294967295\n")
@@ -3290,10 +3293,7 @@ fn button_play(state: u8) -> u8 { if (state == 3) { 9 } else { 7 } }
         self.assertEqual(report["source_proof"]["status"], "not-run")
 
     def test_runtime_library_arguments(self):
-        library = self.work / "adapter.so"
-        run("gcc", "-shared", "-fPIC", "-x", "c", "-", "-o", library,
-            input="#include <stdint.h>\nuint32_t mix(uint32_t a,uint32_t b){return 10*a+b;}",
-            check=True)
+        library = self.build_library("uint32_t mix(uint32_t a,uint32_t b){return 10*a+b;}")
         self.source.write_text("""program {
             extern mix(u32, u32) u32;
             let x = arg(1);
@@ -3305,17 +3305,16 @@ fn button_play(state: u8) -> u8 { if (state == 3) { 9 } else { 7 } }
         self.assertEqual(run(self.out / "program", "2", check=True).stdout, "63\n")
         overflow = run(self.out / "program", "4294967296")
         self.assertEqual((overflow.returncode, overflow.stdout), (2, ""))
+        self.assertIn("mix argument 1 out of u32 range: 4294967296", overflow.stderr)
 
     def test_runtime_library_rejections(self):
-        library = self.work / "adapter.so"
-        run("gcc", "-shared", "-fPIC", "-x", "c", "-", "-o", library,
-            input="unsigned readValue(void){return 0;}", check=True)
+        library = self.build_library("unsigned readValue(void){return 0;}")
         link = ("--library", library)
         source = "program { extern readValue() u32; let x = readValue(); assert(x == 1); }"
         for program, flags, reason in [
             (source, ("--library", self.work / "missing.so"), "missing.so"),
             (source.replace("readValue", "missingSymbol"), link, "missingSymbol"),
-            (source, (), "--library"),
+            (source, (), "at bytes 17..26: readValue: use runtime --backend c --library"),
             (source, (*link, "--backend", "direct"), "--backend c"),
             (source, (*link, "--verify"), "cannot verify external calls"),
             (source, ("--verify",), "without --verify"),
@@ -3323,7 +3322,8 @@ fn button_play(state: u8) -> u8 { if (state == 3) { 9 } else { 7 } }
             (source.replace("() u32", "(ptr) u32"), link, "unsupported external signature"),
             (source.replace("() u32", "(u32) u32"), link, "expected 1 u32"),
             (source.replace("= readValue()", "= readValue(1)"), link, "expected 0 u32"),
-            (source.replace("= readValue()", "= readValue() + 1"), link, "assign the result"),
+            (source.replace("= readValue()", "= readValue() + 1"), link,
+             "at bytes 42..51: readValue: assign the result"),
             (source.replace("let x", "extern readValue(u32) u32; let x"), link, "duplicate"),
         ]:
             with self.subTest(program=program, flags=flags):

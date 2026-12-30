@@ -390,13 +390,16 @@ program {
                                     write("(");
                                     j = a + 2;
                                     while j < stop {
-                                        write("checked(");
+                                        write("external_u32(");
                                         if kind[j] == number { write(value[j]); write("ULL"); }
                                         else {
                                             assert(kind[j] == identifier && binding[j] && binding[j] != init && capacity[binding[j]] == 0);
                                             write("v"); write(binding[j]);
                                         }
-                                        write(",4294967296ULL)");
+                                        write(",gilt_name_");
+                                        let name = begin[a];
+                                        while name < end[a] { emit(source[name]); name = name + 1; }
+                                        write(","); write((j - a) / 2); write(")");
                                         j = j + 1;
                                         if j < stop {
                                             assert(kind[j] == 44 && j + 1 < stop);
