@@ -17,13 +17,20 @@ PACKAGE = [sys.executable, ROOT / "scripts/package_trial.py"]
 
 
 class TrialInventory(unittest.TestCase):
-    def test_package_records_the_highest_runtime_floor_in_both_fields(self):
+    def test_supported_minimum_is_independent_of_binary_requirements(self):
         data = json.loads((ROOT / "bootstrap/capabilities.json").read_bytes())
         requirements = [{"glibc_min": v, "libraries": ["libc.so.6"]} for v in ("2.38", "2.9", "2.36")]
         fields = package_trial.runtime_fields(data, requirements)
-        self.assertEqual(fields["runtime"]["glibc_min"], "2.38")
-        self.assertEqual(fields["capabilities"], data | {"host": data["host"].replace("2.36", "2.38")})
-        self.assertIn("glibc 2.36", data["host"])
+        self.assertEqual(fields["runtime"]["glibc_min"], "2.44")
+        self.assertEqual(fields["runtime"]["glibc_required"], "2.38")
+        self.assertEqual(fields["capabilities"], data)
+        self.assertIn("glibc 2.44", data["host"])
+
+    def test_newer_helper_blocks_the_package(self):
+        data = json.loads((ROOT / "bootstrap/capabilities.json").read_bytes())
+        requirements = [{"glibc_min": v, "libraries": ["libc.so.6"]} for v in ("2.44", "2.45")]
+        with self.assertRaisesRegex(ValueError, "2.45.*2.44"):
+            package_trial.runtime_fields(data, requirements)
 
     def test_only_the_independent_build_can_supply_package_members(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -75,9 +82,10 @@ class TrialPackage(unittest.TestCase):
             versions = [line.split("GLIBC_")[1].split()[0] for line in symbols.splitlines()
                         if "Name: GLIBC_" in line and "Flags: none" in line]
             floor = max(versions, key=lambda v: list(map(int, v.split("."))))
-            self.assertEqual(manifest["runtime"]["glibc_min"], floor)
+            self.assertEqual(manifest["runtime"]["glibc_min"], "2.44")
+            self.assertEqual(manifest["runtime"]["glibc_required"], floor)
             data = json.loads((ROOT / "bootstrap/capabilities.json").read_bytes())
-            self.assertEqual(manifest["capabilities"], data | {"host": data["host"].replace("2.36", floor)})
+            self.assertEqual(manifest["capabilities"], data)
             self.assertFalse((trial / "stage").exists())
             trap = work / "gilt"
             trap.write_text("#!/bin/sh\n: > called\nexit 99\n")

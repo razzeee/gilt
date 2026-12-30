@@ -83,15 +83,29 @@ the trusted workflow. A failed decision raises `ValueError`. Stop on any error.
    obligations. An ordinary edit can reuse unchanged inventory approval,
    but both checks must cover the new bytes.
 2. `require_qualification` also requires the self-hosted and Rust reference
-   checks, compatibility and performance decisions, clean and independent
-   rebuilds, a native host run and an upgrade check. Each must report
-   `passed`. A performance decision covers the applicable release policy.
-   It does not establish a performance claim.
+   checks, compatibility, clean and independent rebuilds, a native host run
+   and an upgrade check. Each must report `passed`.
 3. `require_signing` also requires an authorized maintainer's protected
    `vVERSION` tag in that repository at the tested revision on `main` or
    reachable from it. The tag cannot replace human review.
 4. `require_publication` also requires `provenance` to pass offline
    verification of GitHub artifact attestations for the tested bytes.
+
+## Performance claims
+
+Release, default promotion and Rust retirement require no benchmark receipt,
+idle approval or performance budget. Missing, inconclusive and over-budget
+measurements leave these decisions unchanged.
+
+Before signing and again before publication, the trusted caller must review
+the release material and pass each performance claim verbatim in the
+`performance_claims` tuple. For example, `performance_claims=("Cold builds took 4 s",)`
+requires a passing `performance_claim:Cold builds took 4 s` result for the
+same candidate and workflow. Issue that result only after verifying that
+the measurements support the wording, workload and conditions. Keep
+cross-language comparisons in [Split](https://github.com/razzeee/language-benchmarks).
+Remove unsupported claims before proceeding. Omit the argument for a release
+without claims.
 
 ## Verify a trial offline
 
@@ -145,6 +159,12 @@ remain pending.
 
 ## Install and select a trial
 
+The GNU/Linux x86-64 trial requires glibc 2.44 or later. Check your host
+with `getconf GNU_LIBC_VERSION`. Even if `runtime.glibc_required` reports
+2.38, the installer rejects glibc 2.43. Only a clean native run on glibc
+2.44 can qualify the trial. A change to `runtime.glibc_min` requires
+explicit review of the support policy and a new inventory approval.
+
 On GNU/Linux x86-64, use the function above with a private directory you
 own. Keep each download and its independent verification inputs for later
 switches. Every operation repeats offline verification.
@@ -196,6 +216,12 @@ every byte witness, arithmetic failures, a vacuous contract and input limits.
 The alpha exception `unsupported exhaustive domain` covers only exhaustive
 checking of `Option<u8>` identity. Rust verifies 257 inputs. The standalone
 compiler must report `unsupported-domain` and an inconclusive function.
+
+The [transfer workflow check](../scripts/check_workflow.py) requires all
+three rounds of example, cold proof and session proof results. Both proof
+methods must reject all three seeded defects. The example tests miss them.
+The modular check also replays solver queries and checks that a leaf refactor
+preserves caller obligations. These checks use no timing thresholds.
 
 Only record `rust_reference` as passed after the entire workflow succeeds.
 Repeat the comparison with the installed candidate. Bind its `differences`

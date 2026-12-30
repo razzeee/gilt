@@ -281,7 +281,6 @@ def main():
         text=True).strip()
     blockers = {
         "inventory_review": "Review production commands, targets and rejections at the release revision",
-        "performance": "Maintainer review of cold builds and repeated edits required",
         "dependencies": "Maintainer review of external dependencies required",
         "rollback": "Maintainer review of restoring the previous compiler required",
         "clean_hosts": "Independent clean-host evidence for both relocated stages required",

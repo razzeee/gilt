@@ -15,6 +15,7 @@ import tarfile
 import tempfile
 
 from linux_manifest import digest
+from trial_inputs import check_runtime
 from trial_stages import HOST, installation_digest
 from verify_linux import install
 
@@ -129,6 +130,11 @@ def exercise(work, root, metadata, report):
         driver = root / "gilt"
 
 
+def at_supported_minimum(runtime, glibc):
+    check_runtime(runtime)
+    return glibc == "glibc " + runtime["glibc_min"]
+
+
 def main():
     parser = argparse.ArgumentParser(description="Exercise a private standalone trial offline")
     parser.add_argument("archive", type=Path)
@@ -154,16 +160,19 @@ def main():
         root = f"gilt-{metadata['version']}-source"
         if source.extractfile(f"{root}/trial.json").read() != manifest:
             parser.error("source lock differs from trial manifest")
+    glibc = os.confstr("CS_GNU_LIBC_VERSION") if args.mode == "native" else None
+    at_minimum = at_supported_minimum(metadata["runtime"], glibc)
     stages = dict(c=args.c_sha256, direct=args.direct_sha256)
     if any(not re.fullmatch("[0-9a-f]{64}", value) for value in stages.values()):
         parser.error("expected independent stage SHA-256 digests")
     report = dict(date=date.today().isoformat(), mode=args.mode, host=HOST,
                   archive_sha256=metadata["archive_sha256"], manifest_sha256=args.manifest_sha256,
                   source_sha256=args.source_sha256, revision=metadata["revision"],
-                  glibc_min=metadata["runtime"]["glibc_min"], expected_stages=stages,
+                  glibc_min=metadata["runtime"]["glibc_min"],
+                  glibc_required=metadata["runtime"]["glibc_required"], expected_stages=stages,
                   clean=args.clean, checks={}, qualified=False)
     if args.mode == "native":
-        report["glibc"] = os.confstr("CS_GNU_LIBC_VERSION")
+        report["glibc"] = glibc
         try:
             if any(name != "lo" for _, name in socket.if_nameindex()):
                 raise ValueError("disconnect external network interfaces before running")
@@ -176,7 +185,7 @@ def main():
                                                trial=False, activate=False, remove=False),
                             metadata, standalone=True)
                 exercise(work, prefix / args.archive.name.removesuffix(".tar.gz"), metadata, report)
-            report["qualified"] = args.clean and report["glibc"] == "glibc " + report["glibc_min"]
+            report["qualified"] = args.clean and at_minimum
         except (OSError, ValueError, subprocess.CalledProcessError) as error:
             report["error"] = str(error)
     print(json.dumps(report, sort_keys=True))

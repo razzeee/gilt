@@ -144,6 +144,10 @@ def install(args, manifest, *, standalone=False):
     if (args.host != "x86_64-unknown-linux-gnu" or platform.system() != "Linux"
             or platform.machine() != "x86_64"):
         raise ValueError(f"incompatible host for {args.host}")
+    if standalone:
+        from trial_inputs import check_runtime
+
+        check_runtime(manifest["runtime"])
     libc, version = platform.libc_ver()
     minimum = manifest["runtime"]["glibc_min"]
     if libc != "glibc" or tuple(map(int, version.split("."))) < tuple(map(int, minimum.split("."))):
