@@ -200,7 +200,6 @@ program {
     let is_test[];
     let header_at[];
     let body_at[];
-    let parameter_return[];
     let pre_at[];
     let post_at[];
     let requires_count[];
@@ -629,7 +628,6 @@ program {
             seq = seq + 1;
             let begin = param_count;
             let wasm_slots = 0;
-            let tagged_type = 0;
             let result_type = boolean;
             let j = 0;
             if test {
@@ -654,8 +652,6 @@ program {
                     if diagnose { write(first[pos+2]); write(" "); write(last[pos+2]); print(" invalid parameter type"); }
                     assert(t == string_type || t == boolean || t == small || t == short || t == wide || (t > 0 && t <= f64));
                     params[param_count] = t;
-                    if t < 16 && tagged_type == 0 { tagged_type = pos+2; }
-                    if web && t >= 16 && t <= 20 { parameter_return[id] = 1; }
                     if wasm {
                         wasm_slots = wasm_slots + 1 + (t < 16);
                         if wasm_slots > 1000 { print("!Wasm export exceeds 1000 parameter slots"); assert(0); }
@@ -676,19 +672,12 @@ program {
                 }
                 assert(word[pos+1] == 11582);
                 result_type = declared[pos+2];
-                if result_type < 16 && tagged_type == 0 { tagged_type = pos+2; }
-                if web && result_type >= 16 && result_type <= 20 { parameter_return[id] = 1; }
                 if diagnose { write(first[pos+2]); write(" "); write(last[pos+2]); print(" invalid return type"); }
                 assert(result_type == string_type || result_type == boolean || result_type == small ||
                        result_type == short || result_type == wide || (result_type > 0 && result_type <= f64));
                 pos = pos + 2 + width[pos+2];
             }
             let count = param_count - begin;
-            if parameter_return[id] && tagged_type {
-                write(first[tagged_type]); write(" "); write(last[tagged_type+width[tagged_type]-1]);
-                print(" web requires scalar parameters and return types with signed integers or u32");
-                assert(0);
-            }
             arity[id] = count;
             offset[id] = begin;
             ret[id] = result_type;
@@ -1144,7 +1133,6 @@ program {
                 let nodes = 1;
                 if declarations && body { nodes = 0; }
                 let self_call = 0;
-                let has_parameter = 0;
                 left[0] = lo;
                 right[0] = hi;
                 context[0] = 0;
@@ -1337,7 +1325,7 @@ program {
                         if atom == narrow {
                             assert(close[a+4] == b-1);
                             ty[n] = word[a+2];
-                            if spec { assert(ty[n] != f32 && ty[n] != f64 && (direct || js || wasm || object) == 0); }
+                            if spec { assert(ty[n] != f32 && ty[n] != f64 && (direct || wasm || object) == 0); }
                             left[base] = a+5; right[base] = b-1;
                             nodes = nodes+1;
                         }
@@ -1406,25 +1394,6 @@ program {
                         }
                     }
                     degree[n] = nodes-base;
-                    if web {
-                        let op = operator[n];
-                        let allowed = (op != 2 || parameter_return[index[n]] == 0) &&
-                                      (op != narrow || ty[n] > 20);
-                        if parameter_return[id] {
-                            allowed = body && op == 1;
-                            if spec {
-                                if op == 1 { has_parameter = 1; }
-                                allowed = (n == 0 && op == 15677) ||
-                                          (n && (op == 1 || op == result_kw));
-                            }
-                        }
-                        if allowed == 0 {
-                            print("");
-                            write(first[lo]); write(" "); write(last[hi-1]);
-                            print(" web supports signed integers and u32 only in scalar parameter returns with optional equality contracts on parameters and result");
-                            assert(0);
-                        }
-                    }
                     j = base;
                     while j < nodes {
                         parent[j] = n;
@@ -1439,12 +1408,6 @@ program {
                     }
                     if spec && (ty[n] == small || ty[n] == short || ty[n] == wide || (ty[n] >= 16 && ty[n] <= 20)) { ty[n] = 0; }
                     n = n+1;
-                }
-                if parameter_return[id] && spec && has_parameter == 0 {
-                    print("");
-                    write(first[lo]); write(" "); write(last[hi-1]);
-                    print(" web requires at least one parameter in each signed integer or u32 equality");
-                    assert(0);
                 }
                 parent[0] = nodes;
                 if tail && body && declarations == 0 { assert(self_call > 0); }
@@ -1496,7 +1459,7 @@ program {
                         } else {
                             if from_int == 0 { operator[n] = 277+(source == f64); }
                         }
-                        if direct || js { assert(source == short && ty[n] == small); }
+                        if direct { assert(source == short && ty[n] == small); }
                     }
                     if degree[n] >= 2 && op != 2 && op != 260 {
                         if op == if_kw { assert(ty[base] == boolean); base = base+1; }
@@ -2091,12 +2054,12 @@ program {
                                         if ty[n] < 20 { write("-"); write(limit); write("LL-1"); } else { write("0"); }
                                         write(","); write(limit); write("ULL,");
                                     }
-                                    if js { write("calc(43,255n,0n,"); }
+                                    if js { write("calc(43,"); write(limit); write("n,0n,"); }
                                 }
                                 if op == negate {
                                     if smt { write("(b45 "); write(limit); write(" (num 0)"); }
                                     if native { write("signed_calc(45,"); write(limit); write("LL,0,"); }
-                                    if js { write("(-"); }
+                                    if js { write("calc(45,"); write(limit); write("n,0n,"); }
                                 }
                                 if degree[n] > 0 && op != 3 && op != 4 && op != narrow && op != negate {
                                     if smt {

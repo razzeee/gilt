@@ -77,17 +77,15 @@ The runner must record which backend built each stage.
 
 ### Check standalone web restrictions
 
-For `i8`, `i16`, `i32`, `i64` and `u32`, export a function that returns
-a scalar parameter directly. Contracts can compare two parameters for
-equality. An `ensures` clause can also compare `result` with a parameter.
-Call the export from JavaScript. Check failures with `--json` and verify
+For `i8`, `i16`, `i32`, `i64` and `u32`, call the exports from JavaScript.
+Check failures with `--json` and verify
 that none publishes new output or changes an existing build:
 
-- Test each restriction separately: safe arithmetic such as `x + 0`,
+- Run safe arithmetic such as `x + 0`,
   a checked conversion, a call from gilt, a non-equality clause such as
   `ensures result <= x;` and a result-only clause such as
-  `ensures result == result;`. Require a passing source proof followed
-  by web target rejection in each case.
+  `ensures result == result;`. Require a passing source proof and compare
+  the returned values and types with fixed expectations in Node.
 - Use an unsupported tagged payload such as `Option<i32>`. Require
   source rejection at the payload type.
 - Negate an unrestricted `i8`. Require proof failure with `x = -128`.

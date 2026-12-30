@@ -197,11 +197,8 @@ For JavaScript, run `second/gilt-driver build FILE --baseline REVIEWED
 --target web --out web-app`. Node loads the module and runs its named
 examples before publication. Import `web-app/program.mjs` in a separate
 caller. Use `gilt-js-v2` values: booleans, Numbers for integers through
-32 bits and BigInts for 64-bit integers. For signed integers or `u32`,
-return a scalar parameter directly. Optional `requires` and `ensures`
-clauses can compare parameters for equality. An `ensures` clause can
-also compare `result` with a parameter. Call these exports from JavaScript
-only. Pass `Option` and `Result` as `[tag, payload]`
+32 bits and BigInts for 64-bit integers. Integer arithmetic and conversions
+check the declared width. Pass `Option` and `Result` as `[tag, payload]`
 with `bool`, `u8` or `u64` payloads. Use `[0, 0n]` for `None`.
 For total functions without `requires`, use `second/gilt-driver build
 FILE --baseline REVIEWED --target wasm --out wasm-app`. Put `clang`,

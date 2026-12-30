@@ -2834,11 +2834,10 @@ before publishing `program.mjs` and `build.json` together. The report
 records startup separately. The caller above runs after publication, so
 `execution` and `translation_validation` remain `not-run`.
 
-For signed integers and `u32`, the installed web driver accepts scalar
-functions that return a parameter directly. Each optional contract must
-compare parameters for equality or compare `result` with a parameter.
-Call these functions from JavaScript. Calls in gilt, arithmetic and
-conversions on these types require a different backend. Review the
+The installed web driver checks integer arithmetic and conversions at
+the declared width. For example, `convert<i16>(x) + 1` can return 128
+for `x: i8` equal to 127. `convert<i16>(x + 1)` overflows before the
+conversion. To check the JavaScript argument and result types, review the
 signatures and contracts in `scripts/release_integers.gilt`. Keep that
 file fixed and build a working copy:
 
