@@ -102,6 +102,64 @@ class PackageRelease:
             self.assertEqual(report["calls"], [{"file": "app.gilt", "caller": "run", "callee": "main.identity"}])
             self.assertEqual({p: p.read_bytes() for p in self.work.rglob("*") if p.is_file()}, before)
         self.assertEqual(int(report["proposed"]["diagnostics"][0]["counterexample"]["x"]), 31)
+        human = subprocess.run(self.command, cwd=self.work, text=True, capture_output=True, timeout=60)
+        self.assertEqual(human.returncode, 1)
+        for item in ("package major", "app.gilt: run calls main.identity", "upgrade_failure", "identity(x)", "31"):
+            self.assertIn(item, human.stdout)
+
+    def test_package_consumer_existing_failure(self):
+        self.consumer_upgrade()
+        self.caller(30)
+        app = self.work / "app.gilt"
+        app.write_text(app.read_text().replace("identity(x)", "identity(30)"))
+        report = self.inspect_release(1)
+        self.assertEqual(report["status"], "existing_failure")
+        self.assertEqual(report["locked"]["status"], "failed")
+        self.assertEqual(report["proposed"]["status"], "failed")
+        app.write_text(app.read_text().replace("result == x", "result == 30"))
+        self.assertEqual(self.inspect_release(3)["status"], "incomplete")
+
+    def test_package_consumer_coverage(self):
+        package = self.consumer_upgrade()
+        self.caller(30)
+        for name, text in [
+            ("modules.json", '[{"file":"shop.gilt"},{"file":"app.gilt","imports":[0]},{"file":"extra.gilt"}]'),
+            ("shop.gilt", installed_builds.IDENTITY + "\n"),
+            ("trusted.gilt", "fn run(x:u8)->u8 {x}\n"),
+            ("app.gilt", "fn run(x:u8)->u8 {x}\n"),
+        ]:
+            path = self.work / name
+            original = path.read_bytes()
+            path.write_text(text)
+            report = self.inspect_release(3)
+            self.assertEqual(report["status"], "incomplete")
+            self.assertEqual(report["package"], package)
+            self.assertEqual(path.read_text(), text)
+            path.write_bytes(original)
+
+    def test_package_consumer_weak_guarantee(self):
+        self.consumer_upgrade()
+        self.caller(30)
+        source = self.manifest.parent / "src/main.gilt"
+        source.write_text(installed_builds.IDENTITY.replace("== x", ">= x"))
+        path = self.manifest.parent / "contracts.json"
+        contracts = json.loads(path.read_text())
+        contracts["src/main.gilt"]["functions"]["identity"].update(requires=[], ensures=["(result >= x)"])
+        path.write_text(json.dumps(contracts))
+        report = self.inspect_release(3)
+        self.assertEqual(report["locked"]["status"], "passed")
+        self.assertEqual(report["proposed"]["status"], "incomplete")
+        self.assertEqual(report["package"]["bump"], "major")
+
+    def test_package_consumer_fixed_example(self):
+        self.consumer_upgrade()
+        self.caller(30)
+        for name in ("app.gilt", "trusted.gilt"):
+            path = self.work / name
+            path.write_text(path.read_text().replace("run(30) == 30", "run(30) == 29"))
+        report = self.inspect_release(1)
+        self.assertEqual(report["status"], "existing_failure")
+        self.assertIn("edge", str(report["locked"]["diagnostics"]))
 
     def test_package_diff_content(self):
         source = self.release_project()

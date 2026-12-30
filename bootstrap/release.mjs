@@ -5,7 +5,7 @@ import {tmpdir} from "node:os";
 import {dirname, isAbsolute, join, normalize} from "node:path";
 import {fileURLToPath} from "node:url";
 import {isDeepStrictEqual} from "node:util";
-import {resolvePackage, showPromise, withPure} from "./package.mjs";
+import {readModule, resolvePackage, showPromise, withPure} from "./package.mjs";
 
 const driver = fileURLToPath(new URL("gilt-driver", import.meta.url));
 const digest = bytes => createHash("sha256").update(bytes).digest("hex");
@@ -397,6 +397,133 @@ export function diff(args, json) {
                 console.log(`  ${args.join(", ")} allowed by ${witness.allowed_by}, not an observed execution`);
             }
         }
+    }
+    process.exitCode = report.exit;
+}
+
+function checkCaller(record, file, caller, trusted) {
+    const root = mkdtempSync(join(tmpdir(), "gilt-consumer-"));
+    try {
+        if (record.files.length !== 1) throw Error("expected a single dependency module");
+        const dependency = record.inputs[record.files[0]];
+        const prefix = dependency + "\n";
+        const source = prefix + caller;
+        const baseline = prefix + trusted;
+        writeFileSync(join(root, "dependency.gilt"), dependency);
+        writeFileSync(join(root, "caller.gilt"), caller);
+        writeFileSync(join(root, "modules.json"), '[{"file":"dependency.gilt"},{"file":"caller.gilt","imports":[0]}]');
+        const workspace = JSON.parse(execFileSync(driver, ["workspace", "modules.json"],
+            {cwd: root, input: "", stdio: "pipe"}));
+        if (!workspace.typechecked || workspace.checked !== 2)
+            throw Error(`workspace type check failed: ${JSON.stringify(workspace.errors)}`);
+        writeFileSync(join(root, "source.gilt"), source);
+        writeFileSync(join(root, "baseline.gilt"), baseline);
+        const {entries} = readModule(root, "source.gilt", "consumer");
+        const offset = Buffer.byteLength(prefix);
+        const calls = [];
+        for (const entry of entries.values()) {
+            if (entry.start < offset) continue;
+            if (entry.contractCalls.length) throw Error(`${entry.name}: unsupported calls in consumer requirements`);
+            for (const name of new Set(entry.calls)) {
+                if (entries.get(name).start >= offset) continue;
+                const target = Object.values(record.api.exports).find(item => item.name === name);
+                if (!target) throw Error(`${entry.name}: ${name} is not exported`);
+                calls.push({file, caller: entry.name, callee: target.id});
+            }
+        }
+        if (!calls.length) throw Error(`${file}: no resolved calls to package exports`);
+        const run = spawnSync(driver, ["prove", "source.gilt", "--baseline", "baseline.gilt", "--json"],
+            {cwd: root, encoding: "utf8", maxBuffer: 16777216});
+        if (!run.stdout) throw Error(run.stderr || "consumer proof incomplete");
+        const proof = JSON.parse(run.stdout);
+        const locate = issue => issue.start >= offset ?
+            {...issue, source: file, start: issue.start - offset, end: issue.end - offset} : issue;
+        const diagnostics = proof.diagnostics.map(locate);
+        const functions = proof.functions ?? [];
+        const complete = proof.proof_mode === "inline" && proof.source_sha256 === digest(source) &&
+            proof.baseline_sha256 === digest(baseline) && functions.length === entries.size &&
+            [...entries.keys()].every(name => functions.some(fn => fn.name === name && fn.status === "verified" &&
+                fn.non_vacuity === "sat" && fn.counterexample_query === "unsat"));
+        let passed = run.status === 0 && proof.status === "passed" && complete;
+        if (passed) {
+            const modular = spawnSync(driver, ["prove", "source.gilt", "--modular", "--json"],
+                {cwd: root, encoding: "utf8", maxBuffer: 16777216});
+            if (!modular.stdout) throw Error(modular.stderr || "modular proof incomplete");
+            const result = JSON.parse(modular.stdout);
+            passed = modular.status === 0 && result.status === "passed" && result.proof_mode === "modular" &&
+                result.solver_checks === entries.size * 2;
+            diagnostics.push(...result.diagnostics.map(locate));
+        }
+        const failed = run.status === 1 && (functions.some(fn => fn.counterexample_replayed) ||
+            diagnostics.some(issue => issue.source === file && issue.message.startsWith("failed test: ")));
+        return {status: passed ? "passed" : failed ? "failed" : "incomplete", calls, diagnostics,
+            tests_passed: proof.tests_passed};
+    } finally {
+        rmSync(root, {recursive: true, force: true});
+    }
+}
+
+export function consumer(args, json) {
+    function option(flag) {
+        const i = args.indexOf(flag);
+        if (i < 0 || !args[i + 1] || args[i + 1].startsWith("-")) throw Error(`expected ${flag} VALUE`);
+        return args.splice(i, 2)[1];
+    }
+    const workspace = realpathSync(option("--workspace"));
+    const version = option("--locked");
+    const baseline = realpathSync(option("--baseline"));
+    const store = option("--store");
+    if (args.length > 1 || args[0]?.startsWith("-")) throw Error("expected one proposed package");
+    const candidate = verifyCandidate(args[0]);
+    const history = readHistory(store, candidate.api.name);
+    const locked = history.find(row => row.api.version === version);
+    if (!locked) throw Error(`missing locked release ${version}`);
+    checkReleaseVersion(version, candidate.api.version);
+    const report = {schema_version: 1, workspace, package: compareReleases(history.at(-1), candidate),
+        status: "incomplete", exit: 3, calls: [], locked: null, proposed: null};
+    try {
+        const modules = JSON.parse(readFileSync(workspace));
+        const dependency = modules[0]?.file, file = modules[1]?.file;
+        if (!isDeepStrictEqual(modules, [{file: dependency}, {file, imports: [0]}]))
+            throw Error("expected one locked module and one direct consumer");
+        const read = path => {
+            if (path.endsWith(".proof")) throw Error(`rename ${path} to use the .gilt extension`);
+            if (!path.endsWith(".gilt")) throw Error(`expected a .gilt source: ${path}`);
+            const bytes = readFileSync(path);
+            if (!Buffer.from(bytes.toString()).equals(bytes)) throw Error(`${path}: expected UTF-8`);
+            return bytes.toString();
+        };
+        const input = name => realpathSync(join(dirname(workspace), local(name)));
+        if (locked.files.length !== 1 || read(input(dependency)) !== locked.inputs[locked.files[0]])
+            throw Error(`${dependency}: expected the exact locked module for ${version}`);
+        if (input(file) === baseline) throw Error("supply a separate trusted caller baseline");
+        const caller = read(input(file)), trusted = read(baseline);
+        report.scope = {file, version, proof_modes: ["inline", "modular"],
+            source_sha256: digest(caller), baseline_sha256: digest(trusted)};
+        report.locked = checkCaller(locked, file, caller, trusted);
+        report.calls = report.locked.calls;
+        report.proposed = checkCaller(candidate, file, caller, trusted);
+        if (!isDeepStrictEqual(report.calls, report.proposed.calls)) throw Error("resolved package calls changed");
+        if (!report.package.exit && report.locked.status !== "incomplete" && report.proposed.status !== "incomplete") {
+            report.status = report.locked.status === "failed" ? "existing_failure" :
+                report.proposed.status === "failed" ? "upgrade_failure" : "passed";
+            report.exit = report.status === "passed" ? 0 : 1;
+        }
+    } catch (error) {
+        report.reason = error.message;
+    }
+    if (json) console.log(JSON.stringify(report));
+    else {
+        console.log(`${report.package.name}: package ${report.package.bump ?? "incomplete"}`);
+        console.log(`${workspace}: ${report.status} (inline and modular checks)`);
+        for (const call of report.calls) console.log(`${call.file}: ${call.caller} calls ${call.callee}`);
+        for (const side of ["locked", "proposed"]) {
+            const result = report[side];
+            console.log(`${side}: ${result?.status ?? "unchecked"}`);
+            for (const issue of result?.diagnostics ?? [])
+                console.log(`${issue.source}: ${issue.message} ${issue.expression ?? ""} ${JSON.stringify(issue.counterexample ?? {})}`);
+        }
+        if (report.reason) console.log(report.reason);
     }
     process.exitCode = report.exit;
 }

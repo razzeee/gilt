@@ -3,7 +3,7 @@ import {existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, w
 import {tmpdir} from "node:os";
 import {basename, dirname, join, relative, resolve} from "node:path";
 import {fileURLToPath} from "node:url";
-import {baseline, diff} from "./release.mjs";
+import {baseline, consumer, diff} from "./release.mjs";
 
 const runner = fileURLToPath(import.meta.url);
 const stage = dirname(runner);
@@ -55,7 +55,7 @@ export function withPure(source, inspect) {
     }
 }
 
-function readModule(root, file, module) {
+export function readModule(root, file, module) {
     const source = readFileSync(join(root, file));
     try {
         const [contracts, api] = withPure(source, pure => [pure("contracts"), pure("api")]);
@@ -190,7 +190,9 @@ if (process.argv[1] && resolve(process.argv[1]) === runner) {
     if (json) args.splice(args.indexOf("--json"), 1);
     try {
         const command = args.shift();
-        if (command === "baseline") {
+        if (command === "consumer") {
+            consumer(args, json);
+        } else if (command === "baseline") {
             baseline(args, json);
         } else if (command === "diff") {
             diff(args, json);
