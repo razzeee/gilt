@@ -860,7 +860,16 @@ program {
                     named = head == 125779785511524 || head/65536 == 1701737837;
                 }
             }
-            if verify == 0 && (arg_is(1,"caseTokens") || arg_is(1,"caseId")) {
+            if verify && (arg_is(1,"codeScan") || arg_is(1,"types") || arg_is(1,"checked") ||
+                arg_is(1,"examples") || arg_is(1,"snapshot") || arg_is(1,"match") || arg_is(1,"scalar")) {
+                lines(28) {
+                    let i = 0;
+                    let head = 0;
+                    while i < 6 && i < length { head = head*256+byte(i); i = i+1; }
+                    named = head == 125779785511524 || head/65536 == 1701737837;
+                }
+            }
+            if arg_is(1,"caseTokens") || arg_is(1,"caseId") || arg_is(1,"caseTests") {
                 lines(23) {
                     let i = 0;
                     let head = 0;
@@ -875,7 +884,7 @@ program {
                         else { print("run tokens 11 0 project tokens $0 $1"); }
                     }
                     else {
-                        if verify { print("run normalizedFile 11 0 project results $0"); }
+                        if verify { print("assign typed 22 2"); }
                         else {
                             write("run checked 3 0 ");
                             if named { write("named "); } else { write("pure "); }
@@ -900,13 +909,18 @@ program {
                     lines(12) { while n < length { id[n] = byte(n); n = n+1; } }
                 }
             }
+            if arg_is(1,"typed") { print("run normalizedFile 11 0 project results $0"); }
             if arg_is(1,"normalizedFile") {
                 if ok { print("compare newline 0 11"); } else { problem = 8; }
             }
             if arg_is(1,"newline") && ok { print("run documented 11 0 project documented $0 $1"); }
             if arg_is(1,"documented") && ok { print("run codeScan 12 0 scan $11 0 0"); }
             if arg_is(1,"codeScan") {
-                if ok { write("run formatted 13 0 pure $2 $12 fmt 0 "); print(budgets[0]); }
+                if ok {
+                    write("run formatted 13 0 ");
+                    if named { write("named "); } else { write("pure "); }
+                    write("$2 $12 fmt 0 "); print(budgets[0]);
+                }
                 else { problem = 8; }
             }
             if arg_is(1,"formatted") && ok { print("compare canonical 11 13"); }
@@ -917,7 +931,11 @@ program {
                 while i < n { emit(id[i]); i = i+1; }
                 emit(10);
             }
-            if arg_is(1,"types") { write("run checked 3 0 pure $2 $1 tests 0 "); print(budgets[0]); }
+            if arg_is(1,"types") {
+                write("run checked 3 0 ");
+                if named { write("named "); } else { write("pure "); }
+                write("$2 $1 tests 0 "); print(budgets[0]);
+            }
             if arg_is(1,"checked") || failed {
                 if ok && verify && failed == 0 {
                     print("append lint");
@@ -991,8 +1009,8 @@ program {
                 } else {
                     if failed == 0 && arg_is(2,"2") {
                         write("run trace 3 0 ");
-                        if verify { write("pure $2 $1 "); }
-                        else { if named { write("named $11 $1 "); } else { write("pure $11 $1 "); } }
+                        if named { write("named "); } else { write("pure "); }
+                        if verify { write("$2 $1 "); } else { write("$11 $1 "); }
                         if test { write("diagnose-file "); write(arg(10)); } else { write("diagnose 0"); }
                         write(" "); print(budgets[0]);
                     } else { problem = 8; }
@@ -1099,7 +1117,9 @@ program {
                 if ok { print("assign lintNext 11 13"); } else { problem = 8; }
             }
             if arg_is(1,"examples") {
-                write("run identities 12 0 pure $2 $1 test-ids $9 "); print(budgets[0]);
+                write("run identities 12 0 ");
+                if named { write("named "); } else { write("pure "); }
+                write("$2 $1 test-ids $9 "); print(budgets[0]);
             }
             if arg_is(1,"executed") || arg_is(1,"trustedRun") {
                 if ok {
@@ -1343,6 +1363,9 @@ program {
                 if ok { print("run proof 2 0 project tokens $0 $1"); } else { problem = 8; }
             }
             if arg_is(1,"proof") {
+                if ok { print("assign signature 22 2"); } else { problem = 8; }
+            }
+            if arg_is(1,"signature") {
                 if ok { print("run snapshot 12 0 baseline $27 lookup $9"); } else { problem = 8; }
             }
             if arg_is(1,"snapshot") || arg_is(1,"replayContract") {
@@ -1362,7 +1385,11 @@ program {
                             emit(10);
                         } else {
                             if replay && arg_is(1,"snapshot") { print("run replayContract 33 0 baseline $27 replay-contract $9"); }
-                            else { write("run contracts 11 0 pure $2 $1 contracts 0 "); print(budgets[0]); }
+                            else {
+                                write("run contracts 11 0 ");
+                                if named { write("named "); } else { write("pure "); }
+                                write("$2 $1 contracts 0 "); print(budgets[0]);
+                            }
                         }
                     }
                     else {
@@ -1420,8 +1447,9 @@ program {
             }
             if arg_is(1,"headers") && ok == 0 { problem = 8; }
             if (arg_is(1,"match") && problem == 0 && (version == 0 || ok == 0)) || (arg_is(1,"headers") && problem == 0) {
-                if ok { write("run locations 11 0 pure $2 $1 locations 0 "); }
-                else { write("run spans 13 0 pure $2 $1 review 0 "); }
+                if ok { write("run locations 11 0 "); } else { write("run spans 13 0 "); }
+                if named { write("named "); } else { write("pure "); }
+                if ok { write("$2 $1 locations 0 "); } else { write("$2 $1 review 0 "); }
                 print(budgets[0]);
             }
             if arg_is(1,"spans") {
@@ -1439,7 +1467,11 @@ program {
                 }
             }
             if arg_is(1,"scalar") {
-                if ok { write("run query 11 0 pure $2 $1 proof 0 "); print(budgets[0]); }
+                if ok {
+                    write("run query 11 0 ");
+                    if named { write("named "); } else { write("pure "); }
+                    write("$2 $1 proof 0 "); print(budgets[0]);
+                }
                 else { problem = 8; }
             }
             if arg_is(1,"query") {
@@ -1565,6 +1597,7 @@ program {
                 if ok { print("assign function 19 11"); } else { problem = 8; }
             }
             let admission = 0;
+            let named_failure = 0;
             let target = 0;
             let row = 0;
             let lo = 0;
@@ -1597,11 +1630,12 @@ program {
                         while byte(i) != 32 { hi = hi*10+(byte(i)-48); i = i+1; }
                         i = i+1;
                         admission = byte(i) == 97 && inconclusive == 0;
+                        named_failure = byte(i) == 115 && byte(i+6) == 45 && inconclusive == 0;
                         if byte(i) == 105 && inconclusive == 0 { inconclusive = 3; }
                         while byte(i) != 32 { i = i+1; }
                         i = i+1;
                         while i < length && byte(i) != 32 { fn[width] = byte(i); width = width+1; i = i+1; }
-                        if arg_is(1,"location") && admission == 0 && inconclusive == 0 {
+                        if arg_is(1,"location") && admission == 0 && inconclusive == 0 && named_failure == 0 {
                             print("store params 20");
                             i = i+1;
                             while i < length { emit(byte(i)); i = i+1; }
@@ -1658,13 +1692,14 @@ program {
                     while i < length && byte(i) != 32 { hi = hi*10+(byte(i)-48); i = i+1; }
                 }
             }
-            if problem == 0 && (changed || bad_example || inconclusive || admission || arg_is(1,"classified")) {
+            if problem == 0 && (changed || bad_example || inconclusive || admission || named_failure || arg_is(1,"classified")) {
                 print("store issueData 13");
                 write(lo); write(" "); write(hi); write(" ");
                 if changed { write("contract-changed"); }
                 if bad_example { write("type"); }
                 if inconclusive { write("proof-inconclusive"); }
                 if admission { write("vacuous-contract"); }
+                if named_failure { write("safety"); }
                 if arg_is(1,"classified") && ok {
                     lines(28) {
                         if byte(0) == 49 { write("postcondition"); } else { write("safety"); }

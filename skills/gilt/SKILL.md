@@ -157,7 +157,12 @@ with Z3 before creating the file. Review the contracts independently
 before trusting them. Keep that file fixed while editing the candidate.
 Use `second/gilt-driver prove examples/transfer.gilt --baseline
 examples/transfer.contracts.json --json` for an inline proof with Z3.
-The driver replays each counterexample before reporting it. A failed
+For records and enums, use `second/gilt-driver prove
+examples/inventory-adjust.gilt --baseline
+examples/inventory-adjust.contracts.json --json`. The snapshot pins
+reachable field and case order as well as payload types. Inline proofs
+over named values report failures without a replayed input. The driver
+replays scalar counterexamples before reporting them. A failed
 proof exits 1, including solver errors and `unknown` answers. Treat
 `inconclusive` functions as unproved. An `incomplete` result exits 2.
 Z3 and hashing require `pidfd_open` for timeouts.
