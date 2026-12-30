@@ -4,10 +4,10 @@
 
 **Blocked by:** 05: Consume a local gilt package
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Requirements:** REQ-native, REQ-host, REQ-life
 
-- [ ] Exercise fixed-width scalars, borrowed input and output ranges, opaque handles and status results. Check invalid lengths, short output, failed initialization and cleanup.
-- [ ] Reject undeclared calls, expired handles, raw pointers, arbitrary symbols, unsupported modes and calls from pure code.
-- [ ] Inspect review evidence for signatures, effects, adapter and library identities. Reject missing or changed dependencies before publication. Build an unrelated application without the fixture installed.
+- [x] Exercise fixed-width scalars, borrowed input and output ranges, opaque handles and status results. Check invalid lengths, short output, failed initialization and cleanup.
+- [x] Reject undeclared calls, expired handles, raw pointers, arbitrary symbols, unsupported modes and calls from pure code.
+- [x] Inspect review evidence for signatures, effects, adapter and library identities. Reject missing or changed dependencies before publication. Build an unrelated application without the fixture installed.
