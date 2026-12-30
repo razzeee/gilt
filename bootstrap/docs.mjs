@@ -3,6 +3,7 @@ import {createHash} from "node:crypto";
 import {lstatSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync} from "node:fs";
 import {dirname, join, resolve} from "node:path";
 import {fileURLToPath} from "node:url";
+import {guidePaths, readInputs} from "./release.mjs";
 import {tmpdir} from "node:os";
 import {resolvePackage, withPure} from "./package.mjs";
 
@@ -133,8 +134,9 @@ export function documentation({api, inputs, proof, manifest}) {
         exports[id] = {...symbol, description: description(Buffer.from(source), start),
             proof: proofFor(proof[file], symbol.name), examples: []};
     }
+    const guides = Object.fromEntries(Object.entries(inputs).filter(([file]) => /^guides\/[^/]*\.md$/.test(file)));
     const diagnostics = selectedExamples(exports, inputs, manifest?.package?.examples);
-    return {schema_version: 1, name, version, types, modules, exports, diagnostics};
+    return {schema_version: 1, name, version, types, modules, exports, guides, diagnostics};
 }
 
 function escape(text) {
@@ -181,6 +183,15 @@ h1 { border-block-end:3px solid var(--link); padding-block-end:1rem; margin-bloc
 h2 { font-size:1.6rem }
 h3 { font-size:1.25rem }
 nav a { display:block; margin-block:.4rem }
+nav strong { display:block; margin-block-start:1.25rem }
+nav strong:first-child { margin-block-start:0 }
+search { margin-block-end:2rem }
+label { display:block; font-weight:600 }
+input { font:inherit; inline-size:100%; padding:.45rem .75rem; margin-block:.4rem;
+  background:var(--page); color:var(--ink); border:1px solid var(--link); border-radius:.3rem }
+input::placeholder { color:var(--ink); opacity:.7 }
+output { display:block }
+ul { margin:0; padding-inline-start:1.25rem }
 a { color:var(--link); text-underline-offset:.2em }
 :focus-visible { outline:3px solid var(--link); outline-offset:3px }
 section,article { margin-block-end:2.5rem }
@@ -193,27 +204,117 @@ nav { margin-block-end:2rem }
   div { display:grid; grid-template-columns:1fr minmax(0,72ch); gap:3rem }
 }`;
 
-export function renderDocs({name, version, modules, exports, types}) {
+function guidePages({name, version, guides}) {
+    return Object.entries(guides).map(([file, text], i) => {
+        const heading = /^# ([^\r\n]+)\r?\n?/.exec(text);
+        return {page: `${name}-${version}-guide-${i+1}.html`, title: heading?.[1] ?? file.slice(7, -3),
+            body: text.slice(heading?.[0].length ?? 0)};
+    });
+}
+
+function renderGuide({title, body}, api) {
+    const blocks = body.trim().split(/\r?\n\r?\n/).map(block => {
+        if (block.startsWith("## ")) return `<h3>${escape(block.slice(3))}</h3>`;
+        const prose = escape(block).replace(/`([^`\n]+)`|\[([^\]\n]+)\]\(#([\w./-]+)\)/g,
+            (_, code, label, id) => code ? `<code>${code}</code>` : `<a href="${api}#${id}">${label}</a>`);
+        return `<p class="prose">${prose}</p>`;
+    });
+    return `<h2>${escape(title)}</h2>${blocks.join("\n")}`;
+}
+
+function renderApi({modules, exports, types}) {
+    const symbols = Object.values(exports);
+    return `${Object.entries(modules).map(([module, {overview, proof_status}]) => `<section id="module-${escape(module)}">
+<h2>${escape(module)}</h2><p class="prose">${escape(overview)}</p>
+${proof_status === "passed" ? "" : `<p>Module verification ${escape(proof_status)}.</p>`}
+${symbols.filter(s => s.module === module).map(renderSymbol).join("\n")}</section>`).join("\n")}
+<section id="types"><h2>Types</h2>
+<pre><code>${escape(Object.entries(types).map(layout).join("\n"))}</code></pre></section>`;
+}
+
+function searchScript(packages) {
+    const entries = [];
+    for (const {docs, page, guides, label} of packages) {
+        function add(title, href, text) {
+            entries.push({label: `${label}: ${title}`, href, text});
+        }
+        for (const [module, {overview}] of Object.entries(docs.modules))
+            add(module, `${page}#module-${module}`, overview);
+        for (const {id, description} of Object.values(docs.exports))
+            add(id, `${page}#${id}`, description);
+        add("Types", `${page}#types`, Object.entries(docs.types).map(layout).join("\n"));
+        for (const guide of guides) add(guide.title, guide.page, guide.body);
+    }
+    return `const entries = ${JSON.stringify(entries).replaceAll("<", "\\u003c")};
+function searchDocs(query) {
+    const term = query.trim().toLowerCase();
+    if (!term) return [];
+    return entries.filter(({label, text}) => (label + " " + text).toLowerCase().includes(term))
+        .map(({label, href}) => ({label, href}));
+}
+if (typeof document !== "undefined") {
+    const input = document.querySelector("input[type=search]");
+    const results = document.querySelector("search ul");
+    const count = document.querySelector("search output");
+    function update() {
+        const hits = searchDocs(input.value);
+        count.textContent = !input.value.trim() ? "" : hits.length === 0 ? "No results" :
+            hits.length === 1 ? "1 result" : hits.length + " results";
+        results.replaceChildren();
+        for (const {label, href} of hits) {
+            const link = document.createElement("a");
+            link.textContent = label;
+            link.href = href;
+            const item = document.createElement("li");
+            item.append(link);
+            results.append(item);
+        }
+    }
+    input.addEventListener("input", update);
+    update();
+}
+`;
+}
+
+function renderPage({docs, page, guides}, packages, guide) {
+    const {name, version, exports} = docs;
+    const api = guide ? page : "";
     const title = escape(`${name} ${version}`);
     const symbols = Object.values(exports);
     return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${title} | gilt API</title><style>${style}</style></head>
+<title>${guide ? `${escape(guide.title)} | ` : ""}${title} | gilt API</title><style>${style}</style>
+<script defer src="search.js"></script></head>
 <body><h1>${title}</h1>
-<div><nav aria-label="Public API"><strong>Public API</strong>
-${symbols.map(({id}) => `<a href="#${escape(id)}">${escape(id)}</a>`).join("\n")}
-<a href="#types">Types</a></nav>
-<main>${Object.entries(modules).map(([module, {overview, proof_status}]) => `<section>
-<h2>${escape(module)}</h2><p class="prose">${escape(overview)}</p>
-${proof_status === "passed" ? "" : `<p>Module verification ${escape(proof_status)}.</p>`}
-${symbols.filter(s => s.module === module).map(renderSymbol).join("\n")}</section>`).join("\n")}
-<section id="types"><h2>Types</h2>
-<pre><code>${escape(Object.entries(types).map(layout).join("\n"))}</code></pre></section>
+<search><label for="query">Search package documentation</label>
+<input type="search" id="query" placeholder="Symbol or phrase">
+<output for="query"></output><ul></ul></search>
+<div><nav aria-label="Documentation"><strong>Public API</strong>
+${symbols.map(({id}) => `<a href="${api}#${escape(id)}">${escape(id)}</a>`).join("\n")}
+<a href="${api}#types">Types</a>
+${guides.length ? "<strong>Guides</strong>" : ""}
+${guides.map(({page, title}) => `<a href="${page}">${escape(title)}</a>`).join("\n")}
+${packages.length > 1 ? "<strong>Packages</strong>" + packages.map(({page, label}) =>
+        `<a href="${page}">${escape(label)}</a>`).join("\n") : ""}</nav>
+<main>${guide ? renderGuide(guide, api) : renderApi(docs)}
 </main></div></body></html>\n`;
 }
 
-function preview(root, docs, open) {
+export function renderSite(records) {
+    const packages = records.map((docs, i) => ({
+        docs, label: `${docs.name} ${docs.version}`, guides: guidePages(docs),
+        page: i ? `${docs.name}-${docs.version}.html` : "index.html"
+    }));
+    const files = new Map([["search.js", searchScript(packages)]]);
+    for (const pkg of packages) {
+        for (const guide of pkg.guides) files.set(guide.page, renderPage(pkg, packages, guide));
+        files.set(pkg.page, renderPage(pkg, packages));
+    }
+    return files;
+}
+
+function preview(root, files, open) {
     let dir = root;
     for (const part of [".gilt", "docs"]) {
         dir = join(dir, part);
@@ -223,9 +324,8 @@ function preview(root, docs, open) {
     const page = join(dir, "index.html");
     const tmp = mkdtempSync(join(dir, "preview-"));
     try {
-        const output = join(tmp, "index.html");
-        writeFileSync(output, renderDocs(docs));
-        renameSync(output, page);
+        for (const [file, text] of files) writeFileSync(join(tmp, file), text);
+        for (const file of files.keys()) renameSync(join(tmp, file), join(dir, file));
     } finally {
         rmSync(tmp, {recursive: true, force: true});
     }
@@ -234,26 +334,54 @@ function preview(root, docs, open) {
         throw Error(`xdg-open could not open ${page}`);
 }
 
+function projectDocs({root, api, inputs, manifest}) {
+    const proof = Object.fromEntries(Object.entries(inputs).map(([file, source]) =>
+        [file, prove(root, file, source)]));
+    return documentation({api, inputs: {...inputs, ...readInputs(root, guidePaths(root))}, proof, manifest});
+}
+
 if (process.argv[1] && resolve(process.argv[1]) === runner) {
     const args = process.argv.slice(3);
     const json = args.includes("--json");
-    if (json) args.splice(args.indexOf("--json"), 1);
-    const open = args.includes("--open");
-    if (open) args.splice(args.indexOf("--open"), 1);
     try {
-        if ((json && open) || args.length > 1 || args[0]?.startsWith("-"))
-            throw Error("usage: gilt docs [PROJECT] [--open | --json]");
-        const {root, api, inputs, manifest} = resolvePackage(args[0]);
-        const proof = Object.fromEntries(Object.entries(inputs).map(([file, source]) =>
-            [file, prove(root, file, source)]));
-        const docs = documentation({api, inputs, proof, manifest});
-        if (json) console.log(JSON.stringify(docs));
-        else {
-            preview(root, docs, open);
-            for (const issue of docs.diagnostics)
-                console.error(`${issue.file}: ${issue.field ?? `bytes ${issue.start}..${issue.end}`}: ${issue.message}`);
+        const include = [];
+        const positional = [];
+        for (let i = 0; i < args.length; i++) {
+            if (args[i] !== "--include") positional.push(args[i]);
+            else {
+                const path = args[++i];
+                if (!path || path.startsWith("-")) throw Error("--include requires a project directory");
+                include.push(path);
+            }
         }
-        if (docs.diagnostics.length) process.exitCode = 1;
+        const open = positional.includes("--open");
+        if (json) positional.splice(positional.indexOf("--json"), 1);
+        if (open) positional.splice(positional.indexOf("--open"), 1);
+        if ((json && (open || include.length)) || positional.length > 1 || positional[0]?.startsWith("-"))
+            throw Error("usage: gilt docs [PROJECT] [--include PROJECT ...] [--open] or gilt docs [PROJECT] --json");
+        const project = resolvePackage(positional[0]);
+        const docs = projectDocs(project);
+        if (json) {
+            console.log(JSON.stringify(docs));
+            if (docs.diagnostics.length) process.exitCode = 1;
+        } else {
+            const records = [docs, ...include.map(path => projectDocs(resolvePackage(path)))];
+            const seen = new Set();
+            for (const {name, version} of records) {
+                const key = `${name} ${version}`;
+                if (seen.has(key)) throw Error(`duplicate package: ${key}`);
+                seen.add(key);
+            }
+            preview(project.root, renderSite(records), open);
+            for (const {name, version, diagnostics} of records) {
+                if (diagnostics.length) process.exitCode = 1;
+                for (const issue of diagnostics) {
+                    const location = issue.field ?? `bytes ${issue.start}..${issue.end}`;
+                    const prefix = include.length ? `${name} ${version}: ` : "";
+                    console.error(`${prefix}${issue.file}: ${location}: ${issue.message}`);
+                }
+            }
+        }
     } catch (error) {
         const diagnostics = error.diagnostics ?? [{code: "docs", message: error.message}];
         const exit = error.exit ?? 2;
