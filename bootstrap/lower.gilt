@@ -229,7 +229,7 @@ program {
                         write("unsupported external call at bytes "); write(original[pos]); write(".."); write(original[pos]+width); write(": ");
                         k = begin[pos];
                         while k < end[pos] { emit(byte(k)); k = k+1; }
-                        if missing { print(": use runtime --backend c --library /path/to/library.so without --verify"); }
+                        if missing { print(": use runtime --backend c --library ABSOLUTE_PATH without --verify"); }
                         else { if declaration { print(": duplicate external declaration"); }
                             else { print(": assign the result to a variable"); } }
                         assert(0);

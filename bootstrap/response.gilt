@@ -40,8 +40,9 @@ program {
             print("");
             print("## Call a native library");
             print("");
-            print("Use `gilt runtime probe.gilt --backend c --library /absolute/path/libwgpu_native.so --out probe`");
-            print("with `program { extern wgpuGetVersion() u32; let v = wgpuGetVersion(); print(v); }`.");
+            print("Save `program { extern wgpuGetVersion() u32; let v = wgpuGetVersion(); print(v); }`");
+            print("as `probe.gilt`. Replace `ABSOLUTE_PATH` with the full path to `libwgpu_native.so`.");
+            print("Run `gilt runtime probe.gilt --backend c --library ABSOLUTE_PATH --out probe`.");
             print("Run `probe/program` to print the version. Declare functions first. Match the");
             print("C header exactly. Only `uint32_t` results and `uint32_t` arguments are");
             print("supported. Pass literals or scalar variables. Assign each result to a");

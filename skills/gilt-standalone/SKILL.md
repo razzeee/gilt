@@ -36,8 +36,9 @@ repeat both commands. Both should fail at 255.
 
 ## Call a native library
 
-Use `gilt runtime probe.gilt --backend c --library /absolute/path/libwgpu_native.so --out probe`
-with `program { extern wgpuGetVersion() u32; let v = wgpuGetVersion(); print(v); }`.
+Save `program { extern wgpuGetVersion() u32; let v = wgpuGetVersion(); print(v); }`
+as `probe.gilt`. Replace `ABSOLUTE_PATH` with the full path to `libwgpu_native.so`.
+Run `gilt runtime probe.gilt --backend c --library ABSOLUTE_PATH --out probe`.
 Run `probe/program` to print the version. Declare functions first. Match the
 C header exactly. Only `uint32_t` results and `uint32_t` arguments are
 supported. Pass literals or scalar variables. Assign each result to a

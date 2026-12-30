@@ -149,7 +149,7 @@ def check_guidance(data, response):
         "--version", "--help", "samples keep.gilt", "check keep.gilt --json", "check FILE",
         "test FILE", "check FILE --edition 1", "test PATH", "verify", "lsp",
         "prove FILE --baseline TRUSTED.json", "build --list-targets",
-        "runtime probe.gilt --backend c --library /absolute/path/libwgpu_native.so --out probe",
+        "runtime probe.gilt --backend c --library ABSOLUTE_PATH --out probe",
         "init counter --app counter",
         "replay counter increment increment",
         "init checklist --app checklist",
