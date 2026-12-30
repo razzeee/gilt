@@ -1516,6 +1516,54 @@ fn check(x:u64)->u64
         self.assertIn("native exe c available cc", listing.splitlines())
         self.assertIn("wasm module c available clang, available wasm-ld, missing node", listing.splitlines())
 
+    def test_catalog_search_contract(self):
+        catalog = ROOT / "examples/catalog"
+        baseline = catalog / "search.contracts.json"
+        source = catalog / "search.gilt"
+        trusted = baseline.read_bytes()
+
+        def prove(candidate, exit_code, status, env=None):
+            result = run(self.tool, "prove", candidate, "--baseline", baseline, "--json", env=env)
+            self.assertEqual(result.returncode, exit_code, result)
+            report = json.loads(result.stdout)
+            self.assertEqual(report["status"], status, report)
+            self.assertEqual(baseline.read_bytes(), trusted)
+            return report
+
+        report = prove(source, 0, "passed")
+        decisions = json.loads(trusted)["functions"]
+        self.assertEqual({f["name"]: f["status"] for f in report["functions"]},
+                         dict.fromkeys(decisions, "verified"))
+
+        text = source.read_text()
+        self.source.write_text(text.replace("active && ticket == epoch", "ticket == epoch"))
+        issue = prove(self.source, 1, "failed")["diagnostics"][0]
+        self.assertEqual(issue["message"], "counterexample: publish")
+        inputs = issue["counterexample"]
+        self.assertEqual(inputs["active"], "0")
+        self.assertEqual(inputs["ticket"], inputs["epoch"])
+
+        self.source.write_text(text.replace("result == (active && (ticket == epoch))", "true"))
+        issue = prove(self.source, 1, "failed")["diagnostics"][0]
+        self.assertEqual(issue["message"], "contract changed")
+
+        solver = self.work / "solver"
+        unknown = "printf '" + "sat\\nunknown\\n" * len(decisions) + "'"
+        for answer, message in [(unknown, "unknown"), ("exit 124", "timeout")]:
+            with self.subTest(message=message):
+                solver.write_text("#!/bin/sh\nif [ \"$1\" = -version ]; then echo 'Z3 version fixture'; "
+                                  f"else cat >/dev/null; {answer}; fi\n")
+                solver.chmod(0o700)
+                report = prove(source, 2, "incomplete", dict(os.environ, GILT_Z3=str(solver)))
+                self.assertIn(message, report["diagnostics"][0]["message"])
+
+    def test_catalog_search_histories(self):
+        catalog = ROOT / "examples/catalog"
+        run(self.tool, "build", catalog / "search.gilt", "--baseline",
+            catalog / "search.contracts.json", "--target", "web", "--emit", "module",
+            "--out", self.out, check=True)
+        run("node", catalog / "check-search.mjs", self.out / "program.mjs", check=True)
+
     def test_driver_baseline(self):
         source = self.source
         driver = self.tool
