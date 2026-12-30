@@ -1,5 +1,5 @@
 import {execFileSync} from "node:child_process";
-import {join} from "node:path";
+import {dirname, join} from "node:path";
 import {fileURLToPath} from "node:url";
 
 function literal(text) {
@@ -209,7 +209,7 @@ function liveList({url, maxBytes, maxRows, timeoutMs}, controls, submit) {
     return `
 #include <json-glib/json-glib.h>
 #define GILT_APPLICATION_HTTP
-#include "http.c"
+#include <http.c>
 
 typedef struct {
     U ticket, message;
@@ -444,5 +444,5 @@ export function buildNative(compiled, directory) {
     }
     const header = fileURLToPath(new URL("./scalar.h", import.meta.url));
     execFileSync(process.env.CC || "gcc", ["-std=gnu11", "-O2", "-include", header,
-        "-I", resolve(header, ".."), "-x", "c", "-", "-o", join(directory, "program"), ...flags], {input: application(compiled)});
+        "-I", dirname(header), "-x", "c", "-", "-o", join(directory, "program"), ...flags], {input: application(compiled)});
 }

@@ -5,7 +5,7 @@ import {tmpdir} from "node:os";
 import {basename, dirname, join, relative, resolve} from "node:path";
 import {fileURLToPath} from "node:url";
 import {buildNative} from "./application-native.mjs";
-import {buildWeb} from "./application-web.mjs";
+import {buildServer, buildWeb} from "./application-web.mjs";
 
 const runner = fileURLToPath(import.meta.url);
 const stage = dirname(runner);
@@ -108,7 +108,7 @@ export async function fetchRows({url, maxBytes, maxRows, timeoutMs}, query) {
     }
 }
 
-function bindings(functions, bodies, file, source, root) {
+function bindings(functions, bodies, file, source, root, targets) {
     const spans = new Map(bodies.trim().split("\n").map(line => {
         const [name, start, end] = line.split(" ");
         return [name, [+start, +end]];
@@ -133,6 +133,7 @@ function bindings(functions, bodies, file, source, root) {
     expect("update", [state, message], [state]);
     const effect = Object.hasOwn(functions, "effect");
     if (effect) expect("effect", [state, message], [`Option<${message}>`]);
+    if (targets.includes("server")) expect("http_status", ["bool", "bool", "bool"], ["u16"]);
     const controls = [];
     const output = {text: scalars, button: [message], switch: [message], notice: ["bool"],
         field: ["bool"], submit: [message], list: ["bool"]};
@@ -219,7 +220,7 @@ export function compileApplication(project, targets = ["native"]) {
             throw diagnostic(file, source, +start, +end, reason.join(" "));
         }
         const {functions} = JSON.parse(pure("contracts"));
-        const model = bindings(functions, pure("bodies"), file, source, root);
+        const model = bindings(functions, pure("bodies"), file, source, root, targets);
         let searchProof;
         if (model.service) {
             const policy = readFileSync(join(root, "search.gilt"));
@@ -351,24 +352,33 @@ export function mount(model, api, commit, transport = fetchRows) {
             draining = false;
         }
     }
+    activate.dispose = () => {
+        if (model.service) active = api.cancel_active(active);
+        actions.clear();
+    };
     return activate;
 }
 
 function build(project, args) {
+    const hosts = new Map([
+        ["native", {emit: buildNative, service: "gtk4"}],
+        ["web", {emit: buildWeb, service: "dom"}],
+        ["server", {emit: buildServer, service: "node:http"}],
+    ]);
     const targets = [];
     let output;
     for (let i = 0; i < args.length; i++) {
         if (args[i] === "--json") continue;
         if (args[i] === "--target") {
             const name = args[++i];
-            if (!["native", "web"].includes(name)) throw Error(`unsupported application target: ${name}`);
+            if (!hosts.has(name)) throw Error(`unsupported application target: ${name}`);
             if (!targets.includes(name)) targets.push(name);
         } else if (args[i] === "--out" && !output) {
             output = args[++i];
         } else throw Error(`unexpected application build option: ${args[i]}`);
     }
     if (!targets.length || !output || output.startsWith("-"))
-        throw Error("usage: gilt build PROJECT --target native|web [--target web] --out NEW_DIRECTORY [--json]");
+        throw Error("usage: gilt build PROJECT --target native|web|server [--target ...] --out NEW_DIRECTORY [--json]");
     const root = realpathSync(project);
     const compiled = compileApplication(root, targets);
     const {application, source, manifest} = compiled;
@@ -390,7 +400,7 @@ function build(project, args) {
         source_proof: {status: proof.status},
         search_proof: compiled.searchProof,
         targets: targets.map(target => ({target,
-            required_services: [target === "native" ? "gtk4" : "dom",
+            required_services: [hosts.get(target).service,
                 ...(service ? ["std.v1.http", "json", "std.v1.clock"] : [])],
             limits: {messages_per_activation: 65536, http: service}})),
     };
@@ -401,8 +411,7 @@ function build(project, args) {
         for (const target of targets) {
             const directory = targets.length === 1 ? tmp : join(tmp, target);
             if (directory !== tmp) mkdirSync(directory);
-            const emit = target === "native" ? buildNative : buildWeb;
-            emit(compiled, directory);
+            hosts.get(target).emit(compiled, directory);
             if (target === "native") accessSync(join(directory, "program"), constants.X_OK);
         }
         writeFileSync(join(tmp, "build.json"), JSON.stringify(report, null, 2) + "\n");

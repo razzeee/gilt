@@ -81,7 +81,14 @@ async function check(compiler) {
         await finish(latest, {rows: []});
         assert.equal(await status.innerText(), "No books match missing.");
         assert.equal(await links.count(), 0);
-        assert.deepEqual(requests, ["first", term, "old", "missing"]);
+        await page.goto(url);
+        const previous = await submit("previous");
+        await page.goBack();
+        await page.getByText("Enter a title or leave it blank to see all books.").waitFor();
+        await finish(previous, {rows: [row]});
+        assert.equal(await status.innerText(), "Enter a title or leave it blank to see all books.");
+        assert.equal(await links.count(), 0);
+        assert.deepEqual(requests, ["first", term, "old", "missing", "previous"]);
         assert.deepEqual(errors, []);
     } finally {
         await browser?.close();

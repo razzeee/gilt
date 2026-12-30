@@ -90,6 +90,11 @@ Keep `search.gilt` and its reviewed `search.contracts.json` in the project
 root. The build proves the ticket decisions. Test the transport separately.
 Native live builds also need libcurl and JSON-GLib 1.10 development files.
 
+Run `second/gilt-driver build examples/catalog --target server --out catalog-site`
+and `node catalog-site/server.mjs 8000`. Open `http://127.0.0.1:8000/?q=Tokyo`
+with scripts disabled. The server renders the shared view for each GET.
+An absent `q` shows the initial form. An empty `q` shows all books.
+
 On Linux x86-64, install Node.js, Z3, GCC, pkg-config and the GTK 4
 development files. Run `second/gilt-driver build examples/counter --target native --out desktop`
 in the repository. Run `./desktop/program` with the GTK 4 runtime in a
