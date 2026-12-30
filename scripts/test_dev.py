@@ -1,3 +1,4 @@
+import json
 import os
 from pathlib import Path
 import shutil
@@ -181,6 +182,149 @@ class Dev(unittest.TestCase):
     def dev(self, tree, *args, check=True, timeout=10):
         return subprocess.run([tree / "scripts/dev", *args], cwd=self.root, env=self.env,
                               text=True, capture_output=True, check=check, timeout=timeout)
+
+    def suite_fixture(self, tree, cases):
+        shutil.copy2(Path(__file__).with_name("suite.py"), tree / "scripts")
+        (tree / "scripts/test_sample.py").write_text(
+            "import unittest\nclass Sample(unittest.TestCase):\n" + cases)
+        return Path(self.dev(tree, "printenv", "CARGO_TARGET_DIR").stdout.strip()) / "verification"
+
+    def test_full_discovery(self):
+        for tree in (self.main, self.linked):
+            output = self.suite_fixture(tree, """
+    def test_ok(self): pass
+    def test_fail(self): self.fail("private failure details")
+    def test_error(self): raise ValueError()
+    def test_skip(self): self.skipTest("missing fixture")
+""")
+            direct = self.dev(tree, "sh", "-c",
+                              'cd "$GILT_ROOT" && python3 -m unittest discover -s scripts '
+                              "-p 'test_*.py' -v", check=False)
+            run = self.dev(tree, "suite", "full", check=False)
+            self.assertEqual(run.returncode, 1, run)
+            path, = output.glob("*/summary.json")
+            log = path.with_name("tests.log")
+            for file in (path.parent, path, log):
+                self.assertEqual(file.stat().st_mode & 0o077, 0)
+            self.assertEqual(log.read_text().split("\n\n")[0], direct.stderr.split("\n\n")[0])
+            self.assertNotIn("private failure details", path.read_text() + run.stdout)
+            report = json.loads(path.read_text())
+            self.assertEqual(report["counts"]["run"], 4)
+            self.assertEqual(report["failures"], ["test_sample.Sample.test_fail"])
+            self.assertEqual(report["errors"], ["test_sample.Sample.test_error"])
+            self.assertEqual(report["skips"], [{"id": "test_sample.Sample.test_skip",
+                                                 "reason": "missing fixture"}])
+            self.assertEqual(report["tests"], "failed")
+            self.assertEqual(report["coverage"], "failed")
+            self.assertEqual(report["capture"], "complete")
+
+    def test_log_quota(self):
+        for tree, outcome in ((self.main, "passed"), (self.linked, "failed")):
+            output = self.suite_fixture(tree, f"""
+    def test_a(self): pass
+    def test_b(self):
+        import resource, signal
+        signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+        resource.setrlimit(resource.RLIMIT_FSIZE, (1, resource.RLIM_INFINITY))
+        if '{outcome}' == 'failed': self.fail()
+    def test_c(self):
+        import resource
+        resource.setrlimit(resource.RLIMIT_FSIZE, (resource.RLIM_INFINITY,)*2)
+    def test_d(self): pass
+""")
+            run = self.dev(tree, "suite", "full", check=False)
+            self.assertIn("tests.log", run.stderr)
+            path, = output.glob("*/summary.json")
+            report = json.loads(path.read_text())
+            self.assertEqual(report["tests"], outcome)
+            self.assertEqual(report["counts"]["run"], 4)
+            self.assertEqual(report["capture"], "incomplete")
+            self.assertTrue(report["capture_errors"])
+            self.assertEqual(run.returncode, 1 if outcome == "failed" else 2)
+
+    def test_incomplete_suite(self):
+        output = self.suite_fixture(self.main, """
+    def test_interrupt(self): raise KeyboardInterrupt
+""")
+        run = self.dev(self.main, "suite", "full", check=False)
+        self.assertEqual(run.returncode, 130)
+        self.assertIn("capture=incomplete", run.stderr)
+        self.assertFalse(list(output.glob("*/summary.json")))
+        output = self.suite_fixture(self.linked, """
+    def test_limit(self):
+        import resource, signal
+        signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+        resource.setrlimit(resource.RLIMIT_FSIZE, (1, 1))
+        self.fail()
+""")
+        run = self.dev(self.linked, "suite", "full", check=False)
+        self.assertEqual(run.returncode, 3, run)
+        self.assertIn("tests=failed", run.stdout)
+        self.assertIn("summary.json", run.stderr)
+        self.assertIn("capture=incomplete", run.stdout)
+        self.assertFalse(list(output.glob("*/summary.json")))
+
+    def test_suite_preflight(self):
+        output = self.suite_fixture(self.main, """
+    def test_start(self):
+        import pathlib
+        pathlib.Path("started").touch()
+""")
+        output.touch()
+        run = self.dev(self.main, "suite", "full", check=False)
+        self.assertEqual(run.returncode, 3)
+        self.assertIn("capture=incomplete", run.stderr)
+        output.unlink()
+        with self.config.open("a") as config:
+            config.write("gilt_preflight() { return 49; }\n")
+        self.assertEqual(self.dev(self.main, "suite", "full", check=False).returncode, 49)
+        self.assertFalse(output.exists())
+        self.assertFalse((self.main / "started").exists())
+
+    def test_concurrent_suite_records(self):
+        output = self.suite_fixture(self.linked, """
+    def test_pass(self): pass
+""")
+        self.env["GILT_TRIAL_SOURCE"] = "private-input"
+        with subprocess.Popen([self.linked / "scripts/dev", "suite", "full"],
+                              env=self.env, stdout=subprocess.PIPE) as first:
+            second = self.dev(self.linked, "suite", "full")
+            stdout, _ = first.communicate(timeout=10)
+            self.assertEqual(first.returncode, 0)
+        paths = list(output.glob("*/summary.json"))
+        self.assertEqual(len(paths), 2)
+        for path in paths:
+            self.assertIn(str(path.parent), stdout.decode() + second.stdout)
+            self.assertNotIn("private-input", path.read_text())
+            report = json.loads(path.read_text())
+            self.assertEqual(report["version"], 1)
+            self.assertEqual(report["profile"], "full")
+            self.assertEqual(report["selection"], ["test_sample.Sample.test_pass"])
+            for name in ("revision", "tree", "changes", "tools", "inputs", "duration_seconds"):
+                self.assertTrue(report[name], name)
+
+    def test_suite_skip_policy(self):
+        output = self.suite_fixture(self.main, """
+    def test_skip(self):
+        import os
+        self.skipTest(os.getenv("GILT_PREVIOUS_COMPILER", "requires a previous installation"))
+""")
+        (self.main / "scripts/test_sample.py").rename(self.main / "scripts/test_self_host.py")
+        run = self.dev(self.main, "suite", "full", check=False)
+        self.assertEqual(run.returncode, 0, run)
+        self.assertIn("skipped=1", run.stdout)
+        path, = output.glob("*/summary.json")
+        self.assertEqual(json.loads(path.read_text())["coverage"], "passed")
+        self.env["GILT_PREVIOUS_COMPILER"] = "private-compiler"
+        run = self.dev(self.main, "suite", "full", check=False)
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("coverage=failed", run.stdout)
+        for report in output.glob("*/summary.json"):
+            self.assertNotIn("private-compiler", report.read_text())
+        (self.main / "scripts/test_self_host.py").unlink()
+        run = self.dev(self.main, "suite", "full", check=False)
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("run=0", run.stdout)
 
     def test_same_commit_in_two_checkouts(self):
         def settings(tree):
