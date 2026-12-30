@@ -59,6 +59,23 @@ For another comparison, pass named groups of reviewed steps to
 [`check_reference.py`](../scripts/check_reference.py). Keep the expected
 output fixed when you change the program.
 
+On Linux x86-64, record the verified builds and repeat the comparison with
+the same reference binary and standalone stage:
+
+```sh
+scripts/dev build ./stage
+scripts/dev python3 scripts/check_reference.py ./target/debug/gilt ./stage/gilt-driver --record-gates gates.json
+scripts/dev python3 scripts/check_reference.py ./target/debug/gilt ./stage/gilt-driver --replay-gates gates.json
+```
+
+Use the path to your Cargo binary if you set a different target directory.
+Recording requires a new file. Replay reruns the reviewed cases and compares
+the compiler, source, contract and executable hashes, check limits and results
+with the record. The reference translation checker simulates all 256 `u8`
+inputs for the direct identity build. A separate C build replays the Boolean
+identity certificate. The comparison runs both executables and checks each
+output against the input, even when the build reports success.
+
 The [reference workflow](../.github/workflows/reference.yml) checks each
 frozen Rust test against the Cargo run that must execute it. To inspect
 local results, capture both output streams from those three commands in
