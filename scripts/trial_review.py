@@ -74,39 +74,65 @@ def require_privacy(reviewed, workflow, trial, source, output, *, private_values
 
 
 def authenticate(raw, reviewer, signers, signature):
-    verification = subprocess.run(
-        ["ssh-keygen", "-Y", "verify", "-n", "gilt-redistribution-approved-v1",
-         "-I", reviewer, "-f", signers, "-s", signature], input=raw, capture_output=True)
+    if (not isinstance(reviewer, str) or not re.fullmatch(r"[\w.@+-]+", reviewer)
+            or not signers or not signature):
+        raise ValueError("missing redistribution approval")
+    try:
+        lines = Path(signers).read_bytes().splitlines()
+        with tempfile.TemporaryDirectory() as work:
+            allowed = Path(work) / "allowed"
+            allowed.write_bytes(b"".join(line + b"\n" for line in lines
+                                         if line.split(maxsplit=1)[:1] == [reviewer.encode()]))
+            verification = subprocess.run(
+                ["ssh-keygen", "-Y", "verify", "-n", "gilt-redistribution-approved-v1",
+                 "-I", reviewer, "-f", allowed, "-s", signature], input=raw, capture_output=True)
+    except OSError:
+        raise ValueError("cannot verify redistribution approval") from None
     if verification.returncode:
         raise ValueError("invalid redistribution approval")
+    redistribution_scope(raw)
+    return Review(reviewer, "approved", hashlib.sha256(raw).hexdigest())
+
+
+def redistribution_scope(raw):
     scope = strict_json(raw)
     if (scope["grant"] != "Cargo.toml:package.license" or scope["license"] != "GPL-3.0-only"
             or scope["unresolved"] != [] or scope["notices"] != {"LICENSE": GPL3_SHA256}
             or not scope["terms"].strip() or not scope["obligations"].strip()):
         raise ValueError("unresolved redistribution grant, terms or notices")
-    return Review(reviewer, "approved", hashlib.sha256(raw).hexdigest())
+    return scope
 
 
 def require_transfer(policy, trial, source, matching_source, reviewer, signers, signature,
                      *, reviewed, output, private_values):
     privacy = require_privacy(reviewed, policy.workflow, trial, source, output,
                               private_values=private_values)
+    candidate = check_inventory(trial, source)
+    if candidate != reviewed:
+        raise ValueError("trial differs from reviewed candidate")
+    review = authenticate(INVENTORY.read_bytes(), reviewer, signers, signature)
+    result = Result("inventory", candidate, policy.workflow, "passed")
+    policy.require_distribution(candidate, review, {
+        "inventory": result, "matching_source": matching_source, "privacy": privacy})
+    return result
+
+
+def check_inventory(trial, source):
     raw = INVENTORY.read_bytes()
-    review = authenticate(raw, reviewer, signers, signature)
-    scope = strict_json(raw)
+    scope = redistribution_scope(raw)
     root, files = sources(trial)
     manifest = strict_json(files["trial.json"])
     check_runtime(manifest["runtime"])
     candidate = Candidate(manifest["version"], manifest["revision"], manifest["host"],
                           manifest["archive_sha256"], digest(source),
-                          hashlib.sha256(files["trial.json"]).hexdigest(), review.inventory_sha256)
+                          hashlib.sha256(files["trial.json"]).hexdigest(), hashlib.sha256(raw).hexdigest())
     grant = subprocess.check_output(
         ["git", "--no-replace-objects", "show", f"{candidate.revision}:Cargo.toml"], cwd=ROOT)
     if tomllib.loads(grant.decode())["package"]["license"] != scope["license"]:
         raise ValueError("project grant differs from inventory")
     if (scope["component"] != manifest["name"] or scope["version"] != candidate.version
             or scope["host"] != candidate.target or scope["host_tools"] != manifest["toolchain"]
-            or scope["host_runtime"] != manifest["runtime"] or scope["bundled_dependencies"] != []
+            or scope["bundled_dependencies"] != []
             or scope["executables"] != sorted(TOOLS)):
         raise ValueError("component or dependency outside reviewed inventory")
     shared = {name: name for name in scope["shared"]}
@@ -138,9 +164,10 @@ def require_transfer(policy, trial, source, matching_source, reviewer, signers, 
             floors.append(linked["glibc_min"])
             if linked["libraries"] != scope["host_runtime"]["libraries"]:
                 raise ValueError(f"{name}: unreviewed linked dependency")
-    if max(floors, key=lambda v: tuple(map(int, v.split(".")))) != scope["host_runtime"]["glibc_required"]:
-        raise ValueError("unreviewed glibc requirement")
-    result = Result("inventory", candidate, policy.workflow, "passed")
-    policy.require_distribution(candidate, review, {
-        "inventory": result, "matching_source": matching_source, "privacy": privacy})
-    return result
+    measured = max(floors, key=lambda v: tuple(map(int, v.split("."))))
+    expected = scope["host_runtime"]["glibc_required"]
+    if measured != expected:
+        raise ValueError(f"measured glibc {measured}, inventory requires {expected}")
+    if scope["host_runtime"] != manifest["runtime"]:
+        raise ValueError("unreviewed host runtime")
+    return candidate
