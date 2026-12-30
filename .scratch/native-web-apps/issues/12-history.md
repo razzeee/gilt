@@ -6,7 +6,7 @@
 
 **Blocked by:** 07: Search a local catalog
 
-**Status:** ready-for-agent
+**Status:** in-progress
 
 - [ ] Bookmark and reload queries containing non-Latin text, spaces and reserved characters. Confirm exact query and results.
 - [ ] Move back and forward between searches and the idle page without creating duplicate history entries. Open a result in a new tab.

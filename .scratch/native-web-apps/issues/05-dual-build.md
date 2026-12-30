@@ -6,8 +6,8 @@
 
 **Blocked by:** 03: Open the counter on Linux; 04: Open the counter in a browser
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Compare separate and combined builds. Run both outputs and check matching source identity, compiler, targets, services, limits and proof outcomes.
-- [ ] Request a native-only service on web. Check a failing exit status, source location and human and structured diagnostics before publication.
-- [ ] Verify both prior outputs remain byte-identical and runnable after a failed combined build.
+- [x] Compare separate and combined builds. Run both outputs and check matching source identity, compiler, targets, services, limits and proof outcomes.
+- [x] Request a native-only service on web. Check a failing exit status, source location and human and structured diagnostics before publication.
+- [x] Verify both prior outputs remain byte-identical and runnable after a failed combined build.
