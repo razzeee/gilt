@@ -1,6 +1,9 @@
 program {
     let kw_program = 31651020194079085;
     let kw_let = 7103860;
+    let kw_bytes = 422944466291;
+    let kw_slice = 495740085093;
+    let kw_shared = 126892148680036;
     let kw_if = 26982;
     let kw_else = 1701606245;
     let kw_while = 512852847717;
@@ -20,13 +23,14 @@ program {
     let kw_dec = 260;
     let size = 0;
     let review = arg_is(3,"review");
+    let navigation = arg_is(3,"bindings");
     let expand = arg_is(3,"expand");
     let library = arg_is(3,"library");
     let witness = arg_is(3,"witness");
     let prove = arg_is(3,"prove") || witness;
     let budget = 0;
     if library { budget = arg(4); }
-    if review == 0 && prove == 0 && expand == 0 && library == 0 { budget = arg(3); }
+    if navigation == 0 && review == 0 && prove == 0 && expand == 0 && library == 0 { budget = arg(3); }
     let original[];
     let begin[];
     let end[];
@@ -128,6 +132,9 @@ program {
                             j = j+1;
                         }
                         value[tokens] = word;
+                        if navigation && (word == kw_bytes || word == kw_slice || word == kw_shared) {
+                            tag = word;
+                        }
                         if word == kw_program || word == kw_let || word == kw_if || word == kw_else || word == kw_while || word == kw_lines || word == kw_length || word == kw_byte || word == kw_print || word == kw_write || word == kw_emit || word == kw_assert || word == kw_arg || word == kw_arg_is {
                             tag = word;
                         }
@@ -223,7 +230,11 @@ program {
         if body > 2 { annotated = 1; pos = 2; }
         while pos < tokens {
             if pos < body { pos = pos+1; }
-            if kind[pos] == 123 { binding[close[pos]] = declared; }
+            if kind[pos] == 123 {
+                binding[close[pos]] = declared;
+                if navigation && declared && (kind[declared-1] == kw_slice || kind[declared-1] == kw_shared) &&
+                    close[declared+3]+1 == pos { binding[close[pos]] = value[declared]; }
+            }
             if kind[pos] == 125 { declared = binding[pos]; }
             if kind[pos] == identifier {
                 let k = declared;
@@ -252,7 +263,8 @@ program {
                     }
                     kind[pos] = external;
                 }
-                if pos < body || kind[pos-1] == kw_let {
+                if pos < body || kind[pos-1] == kw_let || kind[pos-1] == kw_bytes ||
+                    kind[pos-1] == kw_slice || kind[pos-1] == kw_shared {
                     assert(binding[pos] == 0);
                     value[pos] = declared;
                     declared = pos;
@@ -328,7 +340,24 @@ program {
             let init = 0;
             let top = 0;
             let label_offset = 0;
-            if op == 125 {
+            if op == kw_slice {
+                let name = pos+1;
+                if kind[name] == kw_shared { name = name+1; }
+                let owner = binding[name+2];
+                assert(kind[name] == identifier && kind[name+1] == 61 && kind[name+2] == identifier &&
+                    owner && kind[owner-1] == kw_bytes && kind[name+3] == 91);
+                let stop = close[name+3];
+                assert(kind[stop+1] == 123);
+                let comma = name+4;
+                while comma < stop && kind[comma] != 44 { comma = comma+1; }
+                assert(comma < stop);
+                action[0] = expression; left[0] = name+4; right[0] = comma;
+                action[1] = expression; left[1] = comma+1; right[1] = stop;
+                top = 2;
+                address[name] = address[owner];
+                block[close[stop+1]] = pos;
+                pos = stop+2;
+            } else { if op == 125 {
                 let start = block[pos];
                 let loop = kind[start] == kw_while || kind[start] == kw_lines;
                 if measure[start] {
@@ -448,7 +477,8 @@ program {
                             }
                             pos = stop+2;
                         } else {
-                            if op == kw_let { pos = pos+1; init = pos; }
+                            if op == kw_bytes { assert(kind[pos+2] == 91 && kind[pos+3] == number); }
+                            if op == kw_let || op == kw_bytes { pos = pos+1; init = pos; }
                             if kind[pos] != identifier || (kind[pos+1] != 61 && kind[pos+1] != 91) {
                                 write("unsupported token at bytes "); write(original[pos]); write(".."); write(original[pos]+(end[pos]-begin[pos])); write(": ");
                                 let p = begin[pos];
@@ -458,6 +488,7 @@ program {
                             }
                             assert(kind[pos] == identifier);
                             let id = binding[pos];
+                            if navigation && init == 0 { assert(kind[id-1] != kw_shared); }
                             pos = pos+1;
                             if init && kind[pos] == 91 {
                                 address[id] = count;
@@ -525,6 +556,7 @@ program {
                         }
                     }
                 }
+            }
             }
             while top > 0 {
                 top = top-1;
@@ -916,7 +948,14 @@ program {
             }
             assert(witness || (depth == 0 && path == 0));
         }
-        if prove == 0 && review == 0 && expand == 0 && library == 0 {
+        if navigation {
+            pos = 0;
+            while pos < tokens {
+                if kind[pos] == identifier { print(binding[pos]+1); } else { print(0); }
+                pos = pos+1;
+            }
+        }
+        if navigation == 0 && prove == 0 && review == 0 && expand == 0 && library == 0 {
             words[2] = slots;
             words[3] = (count-4)/2;
             words[1] = 200;
