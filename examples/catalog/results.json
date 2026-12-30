@@ -1,4 +1,6 @@
 {
+  "loading": "Searching for {query}.",
+  "failure": "Could not load books for {query}. Try again.",
   "statuses": [
     "Enter a title or leave it blank to see all books.",
     "All books",

@@ -43,7 +43,7 @@ function render({role, fn, type}, index) {
     gtk_label_set_text(GTK_LABEL(widgets[${index}]), text);`;
 }
 
-function lists(controls, state) {
+function lists(controls, state, service) {
     if (!controls.some(c => c.role === "list")) return "";
     const type = state === "u64" ? "U" : "unsigned";
     return `
@@ -61,12 +61,29 @@ typedef struct {
     unsigned (*visible)(${type}, U, unsigned);
     unsigned (*status)(${type}, U);
     GtkLabel *output;
+    GtkListBox *box;
 } List;
 
 ${controls.map(({role, fn, status, rows, statuses}, i) => role !== "list" ? "" : `
 static Item items${i}[] = {${rows.map(row => `{${row.id}ULL, ${literal(row.title)}, ${literal(row.href)}}`).join(",\n")}};
 static const char *statuses${i}[] = {${statuses.map(literal).join(", ")}};
 static List list${i} = {items${i}, G_N_ELEMENTS(items${i}), statuses${i}, G_N_ELEMENTS(statuses${i}), gilt_${fn}, gilt_${status}};`).join("")}
+
+static void append_rows(List *list) {
+    for (size_t i = 0; i < list->length; i++) {
+        Item *item = &list->items[i];
+        GtkWidget *link = gtk_link_button_new_with_label(item->href, item->title);
+        GtkLabel *label = GTK_LABEL(gtk_button_get_child(GTK_BUTTON(link)));
+        gtk_label_set_wrap(label, TRUE);
+        gtk_label_set_wrap_mode(label, PANGO_WRAP_WORD_CHAR);
+        gtk_label_set_xalign(label, 0);
+        item->row = gtk_list_box_row_new();
+        gtk_list_box_row_set_activatable(GTK_LIST_BOX_ROW(item->row), FALSE);
+        gtk_widget_set_focusable(item->row, FALSE);
+        gtk_list_box_row_set_child(GTK_LIST_BOX_ROW(item->row), link);
+        gtk_list_box_append(list->box, item->row);
+    }
+}
 
 static GtkWidget *create_list(List *list, const char *name) {
     GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
@@ -79,34 +96,34 @@ static GtkWidget *create_list(List *list, const char *name) {
     gtk_accessible_update_property(GTK_ACCESSIBLE(rows), GTK_ACCESSIBLE_PROPERTY_LABEL, name, -1);
     gtk_list_box_set_selection_mode(GTK_LIST_BOX(rows), GTK_SELECTION_NONE);
     gtk_box_append(GTK_BOX(box), rows);
-    for (size_t i = 0; i < list->length; i++) {
-        Item *item = &list->items[i];
-        GtkWidget *link = gtk_link_button_new_with_label(item->href, item->title);
-        GtkLabel *label = GTK_LABEL(gtk_button_get_child(GTK_BUTTON(link)));
-        gtk_label_set_wrap(label, TRUE);
-        gtk_label_set_wrap_mode(label, PANGO_WRAP_WORD_CHAR);
-        gtk_label_set_xalign(label, 0);
-        item->row = gtk_list_box_row_new();
-        gtk_list_box_row_set_activatable(GTK_LIST_BOX_ROW(item->row), FALSE);
-        gtk_widget_set_focusable(item->row, FALSE);
-        gtk_list_box_row_set_child(GTK_LIST_BOX_ROW(item->row), link);
-        gtk_list_box_append(GTK_LIST_BOX(rows), item->row);
-    }
+    list->box = GTK_LIST_BOX(rows);
+    append_rows(list);
     return box;
+}
+
+static char *format_query(const char *template, const char *query) {
+    char **parts = g_strsplit(template, "{query}", -1);
+    char *text = g_strjoinv(query, parts);
+    g_strfreev(parts);
+    return text;
 }
 
 static void update_list(List *list) {
     size_t count = 0;
     for (size_t i = 0; i < list->length; i++) {
         Item *item = &list->items[i];
-        gboolean visible = list->visible(state, item->key, strstr(item->title, submitted) != NULL);
+        gboolean visible = list->visible(state, item->key, ${service ? "TRUE" : "strstr(item->title, submitted) != NULL"});
         gtk_widget_set_visible(item->row, visible);
         if (visible) count++;
     }
     unsigned status = list->status(state, count);
     if (status >= list->count) g_error("unknown list status");
-    char **parts = g_strsplit(list->statuses[status], "{query}", -1);
-    char *text = g_strjoinv(submitted, parts);
+    char *text = format_query(list->statuses[status], submitted);
+    ${service ? `if (notice) {
+        char *previous = text;
+        text = accepted ? g_strconcat(notice, " ", previous, NULL) : g_strdup(notice);
+        g_free(previous);
+    }` : ""}
     if (strcmp(gtk_label_get_text(list->output), text)) {
         gtk_label_set_text(list->output, text);
 #if GTK_CHECK_VERSION(4, 14, 0)
@@ -114,12 +131,136 @@ static void update_list(List *list) {
 #endif
     }
     g_free(text);
-    g_strfreev(parts);
+}`;
+}
+
+function liveList({url, maxBytes, maxRows, timeoutMs}, controls, submit) {
+    const index = controls.findIndex(c => c.service);
+    const {loading, failure} = controls[index];
+    return `
+#include <json-glib/json-glib.h>
+#define GILT_APPLICATION_HTTP
+#include "http.c"
+
+typedef struct {
+    U ticket, message;
+    char *query;
+    gint64 deadline;
+} Search;
+
+static U epoch;
+static gboolean active;
+static JsonParser *response;
+
+static void free_search(gpointer data) {
+    Search *search = data;
+    g_free(search->query);
+    g_free(search);
+}
+
+static void fetch_rows(GTask *task, gpointer source, gpointer data, GCancellable *cancel) {
+    Search *search = data;
+    g_autofree char *escaped = g_uri_escape_string(search->query, NULL, FALSE);
+    g_autofree char *url = g_strconcat(${literal(url)}, "?query=", escaped, NULL);
+    g_autofree guint8 *bytes = g_malloc(${maxBytes} + 1);
+    HttpRequest request = {.data = bytes, .body = ${maxBytes}, .headers = 65536};
+    CURL *curl = curl_easy_init();
+    long status = 0;
+    long ms = (search->deadline - g_get_monotonic_time()) / 1000;
+    gboolean ok = ms > 0 && http_destination_allowed(url) &&
+        configure_url(curl, &request, url, ms) &&
+        !curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, ms) &&
+        !curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L) &&
+        !curl_easy_perform(curl) &&
+        !curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status) &&
+        status >= 200 && status < 300;
+    if (curl) curl_easy_cleanup(curl);
+    bytes[request.result.t_count] = 0;
+    g_autoptr(JsonParser) parser = json_parser_new();
+    json_parser_set_strict(parser, TRUE);
+    if (ok && g_utf8_validate((char *)bytes, request.result.t_count, NULL) &&
+        !strstr((char *)bytes, "\\\\u0000") &&
+        json_parser_load_from_data(parser, (char *)bytes, request.result.t_count, NULL))
+        g_task_return_pointer(task, g_steal_pointer(&parser), g_object_unref);
+    else g_task_return_pointer(task, NULL, NULL);
+}
+
+static const char *string_member(JsonObject *object, const char *key) {
+    JsonNode *value = json_object_get_member(object, key);
+    return value && json_node_get_value_type(value) == G_TYPE_STRING ? json_node_get_string(value) : NULL;
+}
+
+static gboolean replace_rows(List *list, JsonParser *parser) {
+    JsonNode *root = parser ? json_parser_get_root(parser) : NULL;
+    if (!root || !JSON_NODE_HOLDS_OBJECT(root)) return FALSE;
+    JsonNode *node = json_object_get_member(json_node_get_object(root), "rows");
+    if (!node || !JSON_NODE_HOLDS_ARRAY(node)) return FALSE;
+    JsonArray *rows = json_node_get_array(node);
+    guint count = json_array_get_length(rows);
+    if (count > ${maxRows}) return FALSE;
+    g_autofree Item *items = g_new0(Item, count);
+    for (guint i = 0; i < count; i++) {
+        JsonNode *row = json_array_get_element(rows, i);
+        if (!JSON_NODE_HOLDS_OBJECT(row)) return FALSE;
+        JsonObject *object = json_node_get_object(row);
+        const char *id = string_member(object, "id");
+        const char *title = string_member(object, "title");
+        const char *href = string_member(object, "href");
+        guint64 key;
+        if (!id || (*id == '0' && id[1]) || !g_ascii_string_to_unsigned(id, 10, 0, G_MAXUINT64, &key, NULL)
+            || !title || !title[strspn(title, " \\t\\r\\n")] || !href ||
+            !(g_str_has_prefix(href, "https://") || g_str_has_prefix(href, "http://"))) return FALSE;
+        g_autoptr(GUri) uri = g_uri_parse(href, G_URI_FLAGS_NONE, NULL);
+        if (!uri || !g_uri_get_host(uri) || !*g_uri_get_host(uri)) return FALSE;
+        for (guint j = 0; j < i; j++) if (items[j].key == key) return FALSE;
+        items[i] = (Item){key, title, href};
+    }
+    for (size_t i = 0; i < list->length; i++) gtk_list_box_remove(list->box, list->items[i].row);
+    if (accepted) g_free(list->items);
+    g_set_object(&response, parser);
+    list->items = g_steal_pointer(&items);
+    list->length = count;
+    append_rows(list);
+    return TRUE;
+}
+
+static void completed(GObject *source, GAsyncResult *result, gpointer data) {
+    Search *search = g_task_get_task_data(G_TASK(result));
+    gboolean publish = gilt_publish(epoch, active, search->ticket);
+    active = gilt_keep_active(epoch, active, search->ticket);
+    if (!publish) return;
+    g_autoptr(JsonParser) parser = g_task_propagate_pointer(G_TASK(result), NULL);
+    g_clear_pointer(&notice, g_free);
+    if (g_get_monotonic_time() >= search->deadline || !replace_rows(&list${index}, parser)) {
+        notice = format_query(${literal(failure)}, search->query);
+        render(state);
+        return;
+    }
+    accepted = TRUE;
+    g_free(submitted);
+    submitted = g_steal_pointer(&search->query);
+    dispatch(search->message);
+}
+
+static void search_rows(const char *value) {
+    if (!gilt_issue_search(epoch)) return;
+    active = gilt_start_active(epoch, active);
+    epoch = gilt_start_epoch(epoch);
+    Search *search = g_new(Search, 1);
+    *search = (Search){epoch, gilt_${submit.fn}(state, !*value), g_strdup(value),
+                       g_get_monotonic_time() + ${timeoutMs} * 1000};
+    g_free(notice);
+    notice = format_query(${literal(loading)}, value);
+    render(state);
+    GTask *task = g_task_new(NULL, NULL, completed, NULL);
+    g_task_set_task_data(task, search, free_search);
+    g_task_run_in_thread(task, fetch_rows);
+    g_object_unref(task);
 }`;
 }
 
 function application({model, native, title}) {
-    const {controls, effect, message} = model;
+    const {controls, effect, message, service} = model;
     const field = controls.findIndex(c => c.role === "field");
     const submit = controls.find(c => c.role === "submit");
     const name = title.charAt(0).toUpperCase() + title.slice(1);
@@ -137,7 +278,8 @@ static U actions[${controls.length}];
 static U state;
 ${submit ? `static char *submitted;
 static gboolean required;` : ""}
-${lists(controls, model.state)}
+${service ? "static char *notice;\nstatic gboolean accepted;" : ""}
+${lists(controls, model.state, service)}
 
 static void render(U next) {
     char text[32];
@@ -156,6 +298,7 @@ static void dispatch(U message) {
     g_error("application exceeded 65536 messages in one activation");
 }
 
+${service ? liveList(service, controls, submit) : ""}
 static void clicked(GtkButton *button, gpointer data) {
     dispatch(*(U *)data);
 }
@@ -166,9 +309,9 @@ static void submit(GtkWidget *sender, gpointer data) {
         gtk_widget_grab_focus(widgets[${field}]);
         return;
     }
-    g_free(submitted);
+    ${service ? "search_rows(value);" : `g_free(submitted);
     submitted = g_strdup(value);
-    dispatch(gilt_${submit.fn}(state, !*value));
+    dispatch(gilt_${submit.fn}(state, !*value));`}
 }` : ""}
 
 static void activate(GtkApplication *app, gpointer data) {
@@ -202,10 +345,14 @@ int main(int argc, char **argv) {
         g_printerr("Cannot open a display. Run this application in a graphical session with Wayland or X11.\\n");
         return 1;
     }
+    ${service ? "if (curl_global_init(CURL_GLOBAL_DEFAULT)) return 1;" : ""}
     GtkApplication *app = gtk_application_new(NULL, G_APPLICATION_NON_UNIQUE);
     g_signal_connect(app, "activate", G_CALLBACK(activate), NULL);
     int status = g_application_run(G_APPLICATION(app), argc, argv);
     ${submit ? "g_free(submitted);" : ""}
+    ${service ? `g_free(notice);
+    g_clear_object(&response);
+    if (accepted) g_free(list${controls.findIndex(c => c.service)}.items);` : ""}
     g_object_unref(app);
     return status;
 }
@@ -217,13 +364,15 @@ export function buildNative(compiled, directory) {
         throw Error("native applications require Linux x86-64");
     let flags;
     try {
-        flags = execFileSync("pkg-config", ["--cflags", "--libs", "gtk4"], {encoding: "utf8"}).trim().split(/\s+/);
+        const extra = compiled.model.service ? ["libcurl", "json-glib-1.0 >= 1.10"] : [];
+        flags = execFileSync("pkg-config", ["--cflags", "--libs", "gtk4", ...extra], {encoding: "utf8"}).trim().split(/\s+/);
     } catch {
-        throw Error("install pkg-config and the GTK 4 development files to build a native application");
+        const extra = compiled.model.service ? ", libcurl and JSON-GLib 1.10" : "";
+        throw Error(`install pkg-config and the GTK 4${extra} development files to build a native application`);
     }
     const header = fileURLToPath(new URL("./scalar.h", import.meta.url));
     execFileSync(process.env.CC || "gcc", ["-std=gnu11", "-O2", "-include", header,
-        "-x", "c", "-", "-o", join(directory, "program"), ...flags], {input: application(compiled)});
+        "-I", resolve(header, ".."), "-x", "c", "-", "-o", join(directory, "program"), ...flags], {input: application(compiled)});
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

@@ -11,13 +11,9 @@ function run(tool, ...args) {
     return execFileSync(join(stage, tool), args, {stdio: ["ignore", "pipe", "pipe"], maxBuffer: 16777216});
 }
 
-function collection(root, id) {
-    const file = join(root, `${id}.json`);
-    if (realpathSync(file) !== file) throw Error(`expected a project-local list: ${file}`);
-    const {rows, statuses} = JSON.parse(readFileSync(file, "utf8"));
+export function validateRows(rows, file) {
     const valid = value => typeof value === "string" && value.isWellFormed() && !value.includes("\0");
-    if (!Array.isArray(statuses) || !statuses.length || !statuses.every(valid) || !Array.isArray(rows))
-        throw Error(`${file}: expected rows and status strings`);
+    if (!Array.isArray(rows)) throw Error(`${file}: expected rows`);
     const keys = new Set();
     for (const {id, title, href} of rows) {
         if (typeof id !== "string" || !/^(0|[1-9]\d{0,19})$/.test(id) || BigInt(id) > 18446744073709551615n)
@@ -27,7 +23,56 @@ function collection(root, id) {
         if (!valid(title) || !title.trim() || !valid(href) || !/^https?:\/\//.test(href) || !URL.canParse(href))
             throw Error(`${file}: row ${id} needs a title and an HTTP or HTTPS link`);
     }
-    return {rows, statuses};
+    return rows.map(({id, title, href}) => ({id, title, href}));
+}
+
+function collection(root, id) {
+    const file = join(root, `${id}.json`);
+    if (realpathSync(file) !== file) throw Error(`expected a project-local list: ${file}`);
+    const {rows, statuses, service, loading, failure} = JSON.parse(readFileSync(file, "utf8"));
+    const valid = value => typeof value === "string" && value.isWellFormed() && !value.includes("\0");
+    if (!Array.isArray(statuses) || !statuses.length || !statuses.every(valid))
+        throw Error(`${file}: expected rows and status strings`);
+    if (service === undefined) return {rows: validateRows(rows, file), statuses};
+    const {url, maxBytes, maxRows, timeoutMs} = service ?? {};
+    if (!valid(url) || !URL.canParse(url) || new URL(url).href !== url ||
+        !/^(?:http:\/\/127\.0\.0\.1:\d+|https:\/\/[a-z0-9.-]+(?::\d+)?)\/[a-zA-Z0-9/_-]*$/.test(url) ||
+        new URL(url).port === "0") throw Error(`${file}: expected a fixed HTTPS or loopback HTTP service URL`);
+    for (const [key, value, limit] of [["maxBytes", maxBytes, 1048576], ["maxRows", maxRows, 1024],
+                                      ["timeoutMs", timeoutMs, 60000]]) {
+        if (!Number.isInteger(value) || value < 1 || value > limit)
+            throw Error(`${file}: expected ${key} between 1 and ${limit}`);
+    }
+    if (!valid(loading) || !valid(failure)) throw Error(`${file}: expected loading and failure strings`);
+    return {rows: [], statuses, loading, failure, service: {url, maxBytes, maxRows, timeoutMs}};
+}
+
+export async function fetchRows({url, maxBytes, maxRows, timeoutMs}, query) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+        const response = await fetch(`${url}?query=${encodeURIComponent(query)}`, {
+            redirect: "error", credentials: "omit", referrerPolicy: "no-referrer",
+            cache: "no-store", signal: controller.signal,
+        });
+        if (!response.ok || !response.body) throw Error(`GET failed: ${response.status}`);
+        const reader = response.body.getReader();
+        const bytes = new Uint8Array(maxBytes);
+        let length = 0;
+        for (;;) {
+            const {done, value} = await reader.read();
+            if (done) break;
+            if (value.length > maxBytes - length) throw Error("response exceeds maxBytes");
+            bytes.set(value, length);
+            length += value.length;
+        }
+        const {rows} = JSON.parse(new TextDecoder("utf-8", {fatal: true}).decode(bytes.subarray(0, length)));
+        if (rows?.length > maxRows) throw Error("response exceeds maxRows");
+        return validateRows(rows, url);
+    } finally {
+        clearTimeout(timer);
+        controller.abort();
+    }
 }
 
 function bindings(functions, bodies, file, source, root) {
@@ -69,11 +114,14 @@ function bindings(functions, bodies, file, source, root) {
         }
         controls.push(control);
     }
-    if (controls.some(c => ["field", "submit", "list"].includes(c)) &&
+    if (controls.some(c => ["field", "submit", "list"].includes(c.role)) &&
         ["field", "submit"].some(role => controls.filter(c => c.role === role).length !== 1))
         throw Error(`${file}: expected one field_ and one submit_ control`);
     if (!controls.length) throw Error(`${file}: expected text_ or button_ view functions`);
-    return {state, message, effect, controls};
+    const service = controls.find(c => c.service)?.service;
+    if (service && controls.filter(c => c.role === "list").length !== 1)
+        throw Error(`${file}: a live service requires one list`);
+    return {state, message, effect, controls, service};
 }
 
 export function compileApplication(project, targets = ["native"]) {
@@ -100,9 +148,13 @@ export function compileApplication(project, targets = ["native"]) {
         }))
             throw Error(`${application} is outside the project sources`);
         const source = readFileSync(file);
-        const input = save("source.gilt", source);
-        const events = save("events", run("scan", input, "0", "0"));
-        const tokens = save("tokens", run("project", "tokens", input, events));
+        function scan(bytes) {
+            const input = save("source.gilt", bytes);
+            const events = save("events", run("scan", input, "0", "0"));
+            const tokens = save("tokens", run("project", "tokens", input, events));
+            return {events, tokens};
+        }
+        let {events, tokens} = scan(source);
         const pure = mode => run("pure", tokens, events, mode, "0", process.env.GILT_TOKEN_BYTES || "0").toString();
         let code;
         try {
@@ -117,6 +169,14 @@ export function compileApplication(project, targets = ["native"]) {
         }
         const {functions} = JSON.parse(pure("contracts"));
         const model = bindings(functions, pure("bodies"), file, source, root);
+        if (model.service) {
+            const policy = readFileSync(join(root, "search.gilt"));
+            const baseline = readFileSync(join(root, "search.contracts.json"));
+            run("gilt-driver", "prove", save("search.gilt", policy), "--baseline",
+                save("search.contracts.json", baseline));
+            ({events, tokens} = scan(Buffer.concat([source, Buffer.from("\n"), policy])));
+            code = pure("module");
+        }
         const module = readFileSync(join(stage, "scalar.mjs"), "utf8") + "\n" + code;
         const native = targets.includes("native") ? pure("application-c") : undefined;
         return {model, module, source, native, title: basename(root)};
@@ -125,9 +185,10 @@ export function compileApplication(project, targets = ["native"]) {
     }
 }
 
-export function mount(model, api, commit) {
+export function mount(model, api, commit, transport = fetchRows) {
     let state;
     let submitted = "";
+    let epoch = 0n, active = false, failed = false, requested = "", accepted;
     let actions;
     const queue = [];
     let draining = false;
@@ -139,12 +200,16 @@ export function mount(model, api, commit) {
     }
     function render(next) {
         const handlers = new Map();
-        const view = model.controls.map(({id, name, role, fn, rows, statuses, status}) => {
+        const view = model.controls.map(({id, name, role, fn, rows, statuses, status, loading, failure}) => {
             if (role === "list") {
-                const visible = rows.filter(row => api[fn](next, BigInt(row.id), row.title.includes(submitted)));
+                const visible = (accepted ?? rows).filter(row =>
+                    api[fn](next, BigInt(row.id), !!accepted || row.title.includes(submitted)));
                 const template = statuses[api[status](next, BigInt(visible.length))];
                 if (template === undefined) throw Error(`unknown status for ${id}`);
-                return {id, role, name, rows: visible, status: template.replaceAll("{query}", () => submitted)};
+                let label = template.replaceAll("{query}", () => submitted);
+                if (active || failed) label = (active ? loading : failure).replaceAll("{query}", () => requested)
+                    + (accepted ? ` ${label}` : "");
+                return {id, role, name, rows: visible, status: label, ...(failed && {failed})};
             }
             if (role === "field") return {id, role, name, required: api[fn](next), value: submitted};
             if (role === "submit") {
@@ -161,14 +226,38 @@ export function mount(model, api, commit) {
         commit({state, view});
     }
     render(api.initial());
-    return (id, value) => {
+    function activate(id, value) {
         if (!actions.has(id)) throw Error(`unknown button ${id}`);
         const action = actions.get(id);
         if (typeof action === "function") {
             if (typeof value !== "string" || !value.isWellFormed() || /[\r\n\0]/.test(value))
                 throw Error("expected single-line text");
-            queue.push({message: action(value), value});
-        } else queue.push({message: action});
+            if (model.service) {
+                if (!api.issue_search(epoch)) return;
+                active = api.start_active(epoch, active);
+                const ticket = epoch = api.start_epoch(epoch);
+                requested = value;
+                failed = false;
+                render(state);
+                function finish(rows) {
+                    const publish = api.publish(epoch, active, ticket);
+                    active = api.keep_active(epoch, active, ticket);
+                    if (!publish) return;
+                    if (!rows) {
+                        failed = true;
+                        render(state);
+                        return;
+                    }
+                    accepted = rows;
+                    dispatch({message: action(value), value});
+                }
+                return transport(model.service, value).then(finish, () => finish(null));
+            }
+            dispatch({message: action(value), value});
+        } else dispatch({message: action});
+    }
+    function dispatch(event) {
+        queue.push(event);
         if (draining) return;
         draining = true;
         try {
@@ -184,7 +273,8 @@ export function mount(model, api, commit) {
             queue.length = 0;
             draining = false;
         }
-    };
+    }
+    return activate;
 }
 
 if (process.argv[1] === runner) {
@@ -198,7 +288,7 @@ if (process.argv[1] === runner) {
         const field = model.controls.find(c => c.role === "field");
         for (const button of buttons) {
             if (field && button.startsWith(`${field.id}=`))
-                activate(model.controls.find(c => c.role === "submit").id, button.slice(field.id.length + 1));
+                await activate(model.controls.find(c => c.role === "submit").id, button.slice(field.id.length + 1));
             else activate(button);
         }
     } catch (error) {

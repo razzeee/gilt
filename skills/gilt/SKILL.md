@@ -69,6 +69,14 @@ a `title` and an HTTP or HTTPS `href`. `contains` means the title includes
 the exact submitted text. `status_ID(state, count: u64) -> u8` selects
 a zero-based entry in `statuses`. Use `{query}` for the submitted text.
 
+To use a live list, add `"service":{"url":"http://127.0.0.1:8080/search",
+"maxBytes":65536,"maxRows":64,"timeoutMs":5000}` to `results.json`.
+The service receives `GET /search?query=...` and returns `{"rows":[...]}`.
+The service selects matches, so `contains` is true for each returned row.
+Keep `search.gilt` and its reviewed `search.contracts.json` in the project
+root. The build proves the ticket decisions. Test the transport separately.
+Native live builds also need libcurl and JSON-GLib 1.10 development files.
+
 On Linux x86-64, install Node.js, Z3, GCC, pkg-config and the GTK 4
 development files. Run `second/gilt-driver build examples/counter --target native --out desktop`
 in the repository. Run `./desktop/program` with the GTK 4 runtime in a

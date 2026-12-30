@@ -1,7 +1,7 @@
 import {mkdirSync, rmSync, writeFileSync} from "node:fs";
 import {join} from "node:path";
 import {fileURLToPath} from "node:url";
-import {compileApplication, mount} from "./application.mjs";
+import {compileApplication, fetchRows, mount, validateRows} from "./application.mjs";
 
 const html = `<!doctype html>
 <html lang="en">
@@ -187,6 +187,8 @@ export function buildWeb({model, module}, directory) {
     writeFileSync(join(directory, "style.css"), css);
     writeFileSync(join(directory, "application.mjs"), module);
     writeFileSync(join(directory, "start.mjs"), `import * as api from "./application.mjs";
+${validateRows}
+${fetchRows}
 ${mount}
 ${start}
 start(${JSON.stringify(model)}, api);

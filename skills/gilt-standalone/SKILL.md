@@ -44,6 +44,10 @@ the selected actions. It does not prove a contract or open a window.
 For a form, pass the field ID and its value together. Try
 `gilt replay examples/catalog query=Tokyo query=missing query=`.
 Expect one book, no books and all books after the initial view.
+For live results, set `service` in `results.json` to an object with `url`,
+`maxBytes`, `maxRows` and `timeoutMs`. The endpoint must use HTTPS or
+loopback HTTP. Keep the reviewed `search.contracts.json` beside `search.gilt`.
+Native live builds need libcurl and JSON-GLib 1.10 development files.
 
 On Linux x86-64, install Node.js, Z3, GCC, pkg-config and the GTK 4
 development files. Run `gilt build examples/counter --target native --out desktop`
