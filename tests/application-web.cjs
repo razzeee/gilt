@@ -34,6 +34,43 @@ async function check(page, url) {
     assert.deepEqual(errors, []);
 }
 
+async function checklist(page, url) {
+    await page.goto(url);
+    const switches = ["Tests passed", "Docs updated", "Changes reviewed", "Build signed"]
+        .map(name => page.getByRole("switch", {name, exact: true}));
+    const publish = page.getByRole("button", {name: "Publish", exact: true});
+    const progress = page.getByRole("progressbar", {name: "Complete", exact: true});
+    const published = page.getByText("Published", {exact: true});
+    async function expect(mask, count, done = false) {
+        for (const [i, control] of switches.entries()) {
+            assert.equal(await control.isChecked(), Boolean(mask & (1 << i)));
+        }
+        assert.equal(await progress.evaluate(p => p.value), count);
+        assert.equal(await progress.evaluate(p => p.max), 4);
+        assert.equal(await publish.isEnabled(), count === 4);
+        assert.equal(await published.isVisible(), done);
+        assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    }
+    await expect(0, 0);
+    for (const [i, control] of switches.entries()) {
+        await page.keyboard.press("Tab");
+        await page.keyboard.press("Space");
+        assert(await control.evaluate(e => e.matches(":focus-visible")));
+        await expect((2 << i) - 1, i + 1);
+    }
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Enter");
+    await expect(15, 4, true);
+    let mask = 15;
+    for (const next of [14, 10, 11, 9, 8, 12, 13, 5, 4, 6, 2, 3, 1, 0, 1, 3, 7, 15]) {
+        await switches[Math.log2(mask ^ next)].click();
+        await expect(next, next.toString(2).replaceAll("0", "").length);
+        mask = next;
+    }
+    await publish.click();
+    await expect(15, 4, true);
+}
+
 async function run(compiler) {
     assert(compiler, "Pass the installed gilt compiler path");
     const root = mkdtempSync(join(tmpdir(), "gilt-web-"));
@@ -42,6 +79,8 @@ async function run(compiler) {
     try {
         execFileSync(compiler, ["build", join(__dirname, "../examples/counter"),
             "--target", "web", "--out", out], {stdio: "inherit"});
+        execFileSync(compiler, ["build", join(__dirname, "../examples/checklist"),
+            "--target", "web", "--out", join(out, "checklist")], {stdio: "inherit"});
         server = spawn("python3", ["-u", "-m", "http.server", "0", "--bind", "127.0.0.1",
             "--directory", out], {stdio: ["ignore", "pipe", "inherit"]});
         const [line] = await Promise.race([once(server.stdout, "data"),
@@ -51,6 +90,7 @@ async function run(compiler) {
         const page = await browser.newPage({viewport: {width: 320, height: 180}});
         page.setDefaultTimeout(5000);
         await check(page, `http://127.0.0.1:${port}`);
+        await checklist(page, `http://127.0.0.1:${port}/checklist/`);
     } finally {
         server?.kill();
         await browser?.close();

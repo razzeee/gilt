@@ -150,6 +150,7 @@ def check_guidance(data, response):
         "test FILE", "check FILE --edition 1", "test PATH", "verify",
         "prove FILE --baseline TRUSTED.json", "build --list-targets",
         "replay examples/counter increment increment",
+        "replay examples/checklist checks__tests_passed",
         "build examples/counter --target native --out desktop",
         "build examples/counter --target web --out site-out",
     }

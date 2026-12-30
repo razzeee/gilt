@@ -51,6 +51,12 @@ output directory. Serve it with `python3 -m http.server --bind 127.0.0.1
 --directory site-out`. Open `http://127.0.0.1:8000/`. Tab to Increment and
 press Enter. Count should change from 0 to 1. Verify contracts separately.
 
+Use `examples/checklist` in either build command to try switches and
+progress. Run `gilt replay examples/checklist checks__tests_passed`.
+Expect one completed check and a disabled Publish button. In the window
+or browser, turn on all four switches, activate Publish and turn one
+switch off. The Published message should disappear.
+
 ## Choose the evidence
 
 Keep reviewed contracts and expected results separate from the edit.

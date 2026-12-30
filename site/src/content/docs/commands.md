@@ -1393,6 +1393,23 @@ and click the button. Count should start at 0 and advance once per action
 to 3. This checks those actions in the browser. Run `gilt verify examples/counter`
 separately to check the source contracts.
 
+## Try the release checklist
+
+Use `examples/checklist` in either build command above. Choose a fresh
+output directory. Tab between switches and press Space to toggle each
+one. At 4 of 4, activate Publish. Turn off any switch. Progress should
+return to 3 of 4, Publish should become unavailable and the Published
+message should disappear.
+
+To check the first switch without opening a window, run:
+
+```sh
+gilt replay examples/checklist checks__tests_passed
+```
+
+In the second view, the switch has `checked: true` and the progress
+value is 1. Replay checks the state and view for the actions you supply.
+
 ## Choose a build target
 
 Both compilers default to a native executable for the host. The production

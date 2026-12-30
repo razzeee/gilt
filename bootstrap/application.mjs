@@ -33,16 +33,30 @@ function bindings(functions, bodies, file, source) {
     const effect = Object.hasOwn(functions, "effect");
     if (effect) expect("effect", [state, message], [`Option<${message}>`]);
     const controls = [];
+    const output = {text: scalars, button: [message], switch: [message], notice: ["bool"]};
     for (const fn of Object.keys(functions)) {
-        const match = /^(text|button)_(.+)$/.exec(fn);
+        const match = /^(text|button|switch|progress|row|column|notice)_(.+)$/.exec(fn);
         if (!match) continue;
         const [, role, id] = match;
-        const type = expect(fn, [state], role === "button" ? [message] : scalars);
+        const type = expect(fn, [state], output[role] ?? ["u8"]);
         if (controls.some(control => control.id === id)) throw Error(`${spans.get(fn)}: duplicate control ${id}`);
-        const name = id[0].toUpperCase() + id.slice(1).replaceAll("_", " ");
-        controls.push({role, id, name, fn, type});
+        const parts = id.split("__");
+        const leaf = parts.pop();
+        const parent = parts.join("__");
+        if (!leaf || (parts.length && !controls.some(c => c.id === parent && ["row", "column"].includes(c.role))))
+            throw Error(`${spans.get(fn)}: expected a preceding row or column for ${id}`);
+        const name = leaf[0].toUpperCase() + leaf.slice(1).replaceAll("_", " ");
+        const control = {role, id, name, fn, type, parent};
+        if (role === "switch") control.checked = `checked_${id}`;
+        if (role === "progress") control.max = `maximum_${id}`;
+        if (role === "button" && Object.hasOwn(functions, `enabled_${id}`)) control.enabled = `enabled_${id}`;
+        if (Object.hasOwn(functions, `emphasis_${id}`)) control.emphasis = `emphasis_${id}`;
+        for (const prop of ["enabled", "checked", "max", "emphasis"]) {
+            if (control[prop]) expect(control[prop], [state], [prop === "max" ? "u8" : "bool"]);
+        }
+        controls.push(control);
     }
-    if (!controls.length) throw Error(`${file}: expected text_ or button_ view functions`);
+    if (!controls.length) throw Error(`${file}: expected application view functions`);
     return {state, message, effect, controls};
 }
 
@@ -108,11 +122,22 @@ export function mount(model, api, commit) {
     }
     function render(next) {
         const handlers = new Map();
-        const view = model.controls.map(({id, name, role, fn}) => {
+        const view = model.controls.map(({id, name, role, fn, checked, max, enabled, emphasis}) => {
             const value = api[fn](next);
-            if (role === "text") return {id, role, text: String(value)};
-            handlers.set(id, value);
-            return {id, role, name};
+            const node = {id, role};
+            if (emphasis) node.emphasis = api[emphasis](next);
+            if (role === "text") return {...node, text: String(value)};
+            if (role === "row" || role === "column") return {...node, gap: value};
+            if (role === "notice") return {...node, name, visible: value};
+            if (role === "progress") {
+                const limit = api[max](next);
+                if (!limit || value > limit) throw Error(`invalid progress ${id}: ${value}/${limit}`);
+                return {...node, name, value, max: limit};
+            }
+            if (checked) node.checked = api[checked](next);
+            if (enabled) node.enabled = api[enabled](next);
+            handlers.set(id, {message: value, enabled: node.enabled !== false});
+            return {...node, name};
         });
         state = next;
         actions = handlers;
@@ -121,7 +146,8 @@ export function mount(model, api, commit) {
     render(api.initial());
     return id => {
         if (!actions.has(id)) throw Error(`unknown button ${id}`);
-        queue.push(actions.get(id));
+        if (!actions.get(id).enabled) return;
+        queue.push(actions.get(id).message);
         if (draining) return;
         draining = true;
         try {
