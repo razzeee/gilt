@@ -13,6 +13,7 @@ mod proof;
 mod review;
 mod store;
 mod tasks;
+mod tcp;
 pub use emitter::{DIRECT_ABI, darwin_x86_64, direct, direct_runtime};
 
 enum Expr {
@@ -863,8 +864,10 @@ fn emit_program(mut p: Parser<'_>, mut body: Block) -> Block {
     let mut runtime = include_str!("runtime.c").to_owned();
     let http = body.services.transfers.contains_key("http");
     let store = body.services.transfers.contains_key("store");
-    if store
-        || http
+    let tcp = body.services.transfers.contains_key("tcp");
+    if http
+        || store
+        || tcp
         || p.uses_json
         || !p.helpers.is_empty()
         || p.tasks.used
@@ -874,6 +877,9 @@ fn emit_program(mut p: Parser<'_>, mut body: Block) -> Block {
         let mut definitions = String::new();
         if store {
             definitions.push_str(include_str!("runtime/store.c"));
+        }
+        if tcp {
+            definitions.push_str(include_str!("runtime/tcp.c"));
         }
         if http {
             definitions.push_str(include_str!("runtime/http.c"));
@@ -1056,7 +1062,7 @@ impl Parser<'_> {
         self.enter()?;
         self.expect("{")?;
         while self.depth == 1 && self.peek() == "import" && self.tokens[self.i + 1].text == "std" {
-            let expected = "expected `import std.v1.store;`, `import std.v1.output;`, `import std.v1.clock;`, `import std.v1.stream;`, `import std.v1.file;` or `import std.v1.http;`";
+            let expected = "expected `import std.v1.output;`, `import std.v1.clock;`, `import std.v1.stream;`, `import std.v1.file;`, `import std.v1.http;`, `import std.v1.store;` or `import std.v1.tcp;`";
             for token in ["import", "std", ".", "v1", "."] {
                 if !self.eat(token) {
                     return Err(self.error(expected));
@@ -1069,6 +1075,7 @@ impl Parser<'_> {
                 "stream" => "std.v1.stream",
                 "file" => "std.v1.file",
                 "http" => "std.v1.http",
+                "tcp" => "std.v1.tcp",
                 _ => return Err(self.error(expected)),
             };
             if self.services.imports.contains(&service) {
@@ -2682,7 +2689,7 @@ if(refusal_{at}==STORAGE_OK) {{
         Ok(())
     }
     fn transfer_call(&self) -> bool {
-        matches!(self.peek(), "store" | "stream" | "file" | "http")
+        matches!(self.peek(), "store" | "stream" | "file" | "http" | "tcp")
             && !self.vars.contains_key(self.peek())
             && self.tokens[self.i + 1].text == "."
     }
@@ -2692,6 +2699,7 @@ if(refusal_{at}==STORAGE_OK) {{
             "store" => ("store", "std.v1.store"),
             "file" => ("file", "std.v1.file"),
             "http" => ("http", "std.v1.http"),
+            "tcp" => ("tcp", "std.v1.tcp"),
             _ => ("stream", "std.v1.stream"),
         };
         if !self.services.imports.contains(&import) {
@@ -2710,6 +2718,9 @@ if(refusal_{at}==STORAGE_OK) {{
             return self.store_binding(name, at);
         }
         let op = self.peek().to_owned();
+        if module == "tcp" {
+            return self.tcp_binding(name, at, &op);
+        }
         let service = match op.as_str() {
             "get" if module == "http" => "http",
             _ if module == "http" => return Err(self.error("expected `http.get`")),
@@ -2864,6 +2875,7 @@ if(refusal_{at}==STORAGE_OK) {{
                     field.as_str(),
                     "ok" | "count" | "invalid_state" | "size_limit"
                 ),
+                _ if matches!(module, "tcp" | "tcp connection") => tcp::field(&field),
                 _ if module == "http" => matches!(
                     field.as_str(),
                     "ok" | "status"

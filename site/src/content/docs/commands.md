@@ -3262,12 +3262,12 @@ the three-byte budget even if the file is empty.
 
 | C build setting | Default | What each call reserves |
 | --- | --- | --- |
-| `GILT_IO_HANDLES` | 2 | One file descriptor for a read, two for staged output, or one HTTP client handle |
+| `GILT_IO_HANDLES` | 2 | One descriptor for a file read or a live TCP connection, two for staged output, or one HTTP client handle |
 | `GILT_IO_ALLOCATIONS` | 1 | One staging path for output or one client object for HTTP |
-| `GILT_IO_PENDING_BYTES` | `UINT64_MAX` | The requested file byte count or the sum of the HTTP header and decoded body limits |
+| `GILT_IO_PENDING_BYTES` | `UINT64_MAX` | The requested file or TCP byte count or the sum of the HTTP header and decoded body limits |
 | `GILT_IO_TRANSFERS` | 1 | One slot until the operation finishes cleanup |
 
-These settings cover resources owned by the file and HTTP services.
+These settings cover resources owned by the file, TCP and HTTP services.
 They exclude caller buffers, standard streams and allocations and sockets
 internal to libcurl. A failed operation releases its reservation before
 returning.
@@ -3377,6 +3377,60 @@ Bind each clock call with `let`. A failed clock read, a timestamp before the Uni
 arithmetic outside `u64` stops the program with status 2. Pass the sampled
 time to a pure policy as a `u64` parameter. Clock calls themselves are
 outside `--verify` and the direct backend.
+
+### Send bytes over plaintext TCP
+
+Use the Cargo compiler on Linux with the native C backend. Save this as
+`send.gilt`. It sends up to 64 bytes after stdin reaches EOF or fills the array.
+
+```gilt
+program {
+    import std.v1.clock;
+    import std.v1.stream;
+    import std.v1.tcp;
+    import std.v1.output;
+    bytes data[64];
+    let input = stream.read(data,0,64);
+    assert(input.ok || input.eof);
+    let end = clock.deadline_ns(1000000000);
+    let peer = tcp.connect(1,arg(2),end);
+    assert(peer.ok);
+    let until = clock.deadline_ns(1000000000);
+    let sent = tcp.write(peer,data,0,input.count,until);
+    let done = tcp.close(peer);
+    output.print(sent.count);
+    assert(sent.ok && done.ok);
+}
+```
+
+With a TCP receiver listening on `127.0.0.1:9000`, run:
+
+```sh
+gilt runtime send.gilt --backend c --out sender
+printf 'hello' | sender/program 127.0.0.1 9000
+```
+
+The sender prints `5` if the local socket accepted all five bytes. Only
+the receiver can confirm delivery. `tcp.connect` takes a literal argument
+index starting at 1 for a numeric IPv4 or IPv6 address, a port in 1 through
+65535 and a monotonic deadline. TCP provides no DNS, TLS or authentication.
+The HTTP destination rules still apply to `http.get`.
+
+Pass the connection binding, a fixed byte array, a zero-based offset, a byte
+count and a deadline to `tcp.write`. Short writes and interruptions share
+that deadline. Check `count` even on failure. A new call starts at the offset
+you supply. The runtime never reconnects.
+
+Check `ok` on each result. Failures distinguish `invalid_data` for an invalid
+address, port or range, `refused`, `reset`, `timeout`, `zero_progress`,
+`size_limit`, `closed` and `host_error`. Closing twice or using a failed
+connection returns `closed`. The binding owns one handle until close or
+block exit. Connect and write each reserve one transfer slot. A write also
+reserves its requested pending bytes. Neither call allocates a copy.
+
+The build records `std.v1.tcp`, the `tcp` service and the I/O limits.
+Use serial code outside input readers and task scopes. The installed
+compiler, `--verify`, direct backend and task tracing do not support TCP.
 
 ### Fetch a bounded loopback response
 
@@ -4033,7 +4087,7 @@ limit or batch size only if it changes a recorded event, such as a send
 decision or a yield.
 
 Tracing requires a task scope. Recording and replay reject programs that
-read files or documents, use live `std.v1.http`, call `std.v1.stream`, or use `read_lists`
+read files or documents, use live `std.v1.http`, call `std.v1.tcp` or `std.v1.stream`, or use `read_lists`
 or `write_lists`, even outside a task scope. The runtime checks for these
 operations before it opens a trace or runs any statements.
 

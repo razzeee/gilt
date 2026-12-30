@@ -4,10 +4,10 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Requirements:** REQ-tcp, REQ-host, REQ-life
 
-- [ ] Compare exact received bytes on IPv4 and IPv6 loopback. Reject malformed addresses and ports outside 1 through 65535 before connecting.
-- [ ] Test refusal, interruption, stalled peers, short writes, zero progress and reset. Preserve the deadline and accepted prefix. Avoid SIGPIPE termination and implicit reconnects.
-- [ ] Check ownership, double close, early exits and descriptor counts under small budgets. Record the TCP capability and reject unsupported modes. Keep HTTP cleartext restrictions intact.
+- [x] Compare exact received bytes on IPv4 and IPv6 loopback. Reject malformed addresses and ports outside 1 through 65535 before connecting.
+- [x] Test refusal, interruption, stalled peers, short writes, zero progress and reset. Preserve the deadline and accepted prefix. Avoid SIGPIPE termination and implicit reconnects.
+- [x] Check ownership, double close, early exits and descriptor counts under small budgets. Record the TCP capability and reject unsupported modes. Keep HTTP cleartext restrictions intact.
