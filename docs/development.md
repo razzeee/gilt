@@ -654,6 +654,20 @@ invalid arguments and interruption during web startup after a native
 build. These checks need GCC and Z3. Set `CC` and `GILT_Z3` to select them.
 Run the comparison separately for each relocated installation.
 
+The workflow runs `--version`, `-V` and `skills` with an empty `PATH`.
+It checks the installed version against `VERSION` and the guide against
+`skills/gilt-standalone/SKILL.md`. The pinned reference reports `0.1.0`
+and prints its own guide.
+
+For a single file, `gilt-driver check FILE --edition 1` and
+`gilt-driver check FILE --jsonl` check types only. Use
+`gilt-driver check FILE --json` for exhaustive verification. The boundary
+example passes the type check and fails exhaustive verification at 255.
+The installed driver rejects
+`--cli-version 2 check` with `unsupported-command`. It also reports
+`unsupported-option` for unknown editions and CLI versions. The comparison
+records these differences as promotion blockers.
+
 Add `--builds` to include the build matrix. The comparison checks the
 published files against the requested targets and runs byte identity on
 all 256 inputs. The pinned revision takes JavaScript `BigInt` arguments
