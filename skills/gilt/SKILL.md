@@ -710,8 +710,11 @@ the compiled replies with the interpreter for all 65,536 lengths.
 Both compilers accept `i8`, `i16`, `i32` and `i64`, also spelled
 `int8`, `int16`, `int32` and `int64`. For standalone arithmetic with signed
 integers or `u32`, use `--target native --backend c` and nonrecursive
-scalar functions. Use `convert<T>(x)` in the body to check a typed integer
-against the destination range. `second/gilt-driver check tests/fixtures/adjust.gilt`
+scalar functions. Use `convert<T>(x)` to check an integer against the
+destination range. In a body, `convert<i16>(-32768)` supplies the literal's
+width. For `x: i8`, use `convert<i16>(x) + 1` to avoid overflow at 127.
+In a contract, `convert<i16>(x + 1)` checks the mathematical sum.
+`second/gilt-driver check tests/fixtures/adjust.gilt`
 checks every pair of signed bytes. `gilt exhaustive` visits one `i16`
 input in order from -32768 through 32767. Use `gilt prove` for functions
 with `i32` or `i64` inputs. Each exceeds the exhaustive limit.

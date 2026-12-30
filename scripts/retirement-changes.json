@@ -2,19 +2,34 @@
   "rust": [],
   "bootstrap": [
     {
+      "before": "28cb40e0d83ee81bb0152aa2d489e2dd8f2af9a1978af8ce9730436f8efbd009",
+      "after": "1fc69e7b76279608cafdda73e67f0e940abe60307d72209709ba450ba19f84cf",
+      "kind": "compatibility",
+      "need": "Match integer conversion inference for literals and check the destination range in contracts while preserving mathematical arithmetic in the operand.",
+      "test": "scripts/test_self_host.py:test_scalar_contract_conversion"
+    },
+    {
+      "before": "1fc69e7b76279608cafdda73e67f0e940abe60307d72209709ba450ba19f84cf",
+      "after": "01bd2f536c05dc49c1147fb87ef9975822a5b817de90489f56a9f0d6bc9fcd87",
+      "kind": "correctness",
+      "tool": "editor",
+      "need": "Reject malformed LSP messages before they replace open documents or advance their versions.",
+      "test": "scripts/test_self_host.py:test_installed_editor"
+    },
+    {
       "kind": "feature",
       "tool": "language",
       "need": "Replace the Rust parser, formatter and interpreter for named records. Build the named stage on both routes and run record examples through the file and project drivers.",
       "test": "scripts/test_self_host.py:test_record_layouts",
-      "before": "28cb40e0d83ee81bb0152aa2d489e2dd8f2af9a1978af8ce9730436f8efbd009",
-      "after": "b7899aa8d52f259c5f128bbefe5d55a72117ce986d92e07044f26ec1f48e5561"
+      "before": "01bd2f536c05dc49c1147fb87ef9975822a5b817de90489f56a9f0d6bc9fcd87",
+      "after": "31efedfdb9d98938790bc2be6a815a817e15f620f3a44ce121670740f85beefd"
     },
     {
       "kind": "compatibility",
       "need": "Run trusted project examples against record declarations without changing their source spans. Reject an incorrect update even when the candidate changes its own expected count.",
       "test": "scripts/test_self_host.py:test_record_project",
-      "before": "b7899aa8d52f259c5f128bbefe5d55a72117ce986d92e07044f26ec1f48e5561",
-      "after": "afde9c5b313f5488ae1f835ce964107724752ad598eb41eaea21b4548603ef56"
+      "before": "31efedfdb9d98938790bc2be6a815a817e15f620f3a44ce121670740f85beefd",
+      "after": "4a9d4bfbc97b7a6b289e1a14f75657eacead944980f213eec323ea8b55bfc902"
     }
   ]
 }

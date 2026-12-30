@@ -21,6 +21,10 @@ def verify(args, work):
     root.write_bytes(args.root.read_bytes())
     if digest(root) != args.root_sha256:
         raise ValueError("trust root SHA-256 mismatch")
+    if not args.bundle.is_file():
+        raise ValueError(f"{args.bundle}: missing attestation bundle")
+    if not args.bundle.stat().st_size:
+        raise ValueError(f"{args.bundle}: empty attestation bundle")
     manifest = work / f"{args.archive.name}.json"
     manifest.write_bytes(Path(f"{args.archive}.json").read_bytes())
     ref = f"refs/tags/v{args.version}"

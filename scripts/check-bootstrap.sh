@@ -20,6 +20,7 @@ set -- \
     scripts.test_self_host.SelfHost.test_scanner_rules_without_compiler \
     scripts.test_self_host.SelfHost.test_direct_stage \
     scripts.test_self_host.SelfHost.test_driver_help_and_targets \
+    scripts.test_self_host.SelfHost.test_installed_editor \
     scripts.test_self_host.SelfHost.test_standalone_skill_example \
     scripts.test_self_host.SelfHost.test_driver_bootstrap \
     scripts.test_self_host.SelfHost.test_driver_rebuild \
@@ -42,6 +43,10 @@ set -- \
     scripts.test_self_host.SelfHost.test_unsupported_requests_stop_before_proof_or_publication \
     scripts.test_self_host.SelfHost.test_solver_cannot_complete_proof \
     scripts.test_self_host.SelfHost.test_scalar_semantics \
+    scripts.test_self_host.SelfHost.test_scalar_alias_layouts \
+    scripts.test_self_host.SelfHost.test_scalar_conversion_literals \
+    scripts.test_self_host.SelfHost.test_scalar_contract_conversion \
+    scripts.test_self_host.SelfHost.test_scalar_boundary_diagnostics \
     scripts.test_self_host.SelfHost.test_installed_counterexample \
     scripts.test_self_host.SelfHost.test_installed_unsupported_scalar_ranges \
     scripts.test_self_host.SelfHost.test_driver_web_integers \
