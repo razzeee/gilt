@@ -1383,6 +1383,7 @@ when editing `counter/src/main.gilt`. Choose a new directory for each build.
 | Output | Standalone compiler | Rust reference compiler |
 | --- | --- | --- |
 | Application window or site | `--target native`, `--target web` or both | Rejects the `application` manifest field in CLI version 2 |
+| Catalog HTTP server | `--target server` | Unsupported |
 | Native executable or library without a UI | Executable or object file | Executable, object file, static or shared library |
 | JavaScript or Wasm module | `--target web` or `--target wasm` for a source file | `--target web` or `--target wasm` for a source file |
 
@@ -1474,6 +1475,26 @@ gilt replay catalog query=東京 query=missing query=
 
 The four JSON lines show the initial view and each submitted result.
 Replay does not exercise the clipboard, keyboard or link navigation.
+
+### Serve the catalog without JavaScript in the browser
+
+Use the standalone compiler with Node.js and Z3. In the directory where
+you created `catalog`, run:
+
+```sh
+gilt build catalog --target server --out catalog-site
+node catalog-site/server.mjs 8000
+```
+
+Open `http://127.0.0.1:8000/?q=Tokyo` with scripts disabled. The initial
+HTML contains the Tokyo link. Enter `Café de Flore` and press Enter. The
+browser requests `/?q=Caf%C3%A9+de+Flore` and displays the Paris link.
+Visit `/` for the initial form or `/?q=` for all books.
+
+The server listens on loopback. Use port `0` to choose a free port and
+read the URL on stdout. Keep the output directory together. The server
+serves the generated stylesheet and browser modules. The catalog page
+uses ordinary GET requests for each submission.
 
 ## Choose a build target
 

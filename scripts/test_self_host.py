@@ -1983,6 +1983,24 @@ process.on('beforeExit', () => {
         self.assertEqual(views[2][-1]["rows"], [])
         self.assertGreater(len(views[3][-1]["rows"]), 5)
 
+    def test_catalog_server(self):
+        project = ROOT / "examples/catalog"
+        result = run(self.tool, "build", project, "--target", "server",
+                     "--out", self.out, "--json", check=True)
+        self.assertEqual(json.loads(result.stdout)["targets"][0]["required_services"], ["node:http"])
+        run("node", ROOT / "tests/catalog-server.mjs", self.out, check=True)
+        web = self.work / "web"
+        run(self.tool, "build", project, "--target", "web", "--out", web, check=True)
+        for asset in ("index.html", "style.css", "application.mjs", "start.mjs"):
+            self.assertEqual((self.out / asset).read_bytes(), (web / asset).read_bytes())
+
+    def test_server_requires_a_handler(self):
+        result = run(self.tool, "build", ROOT / "examples/counter", "--target", "web",
+                     "--target", "server", "--out", self.out)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("missing function http_status", result.stderr)
+        self.assertFalse(self.out.exists())
+
     def test_application_rejects_invalid_rows_before_mount(self):
         project = shutil.copytree(ROOT / "examples/catalog", self.work / "project")
         path = project / "results.json"

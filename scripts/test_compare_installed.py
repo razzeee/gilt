@@ -207,6 +207,7 @@ gilt init DIR --app counter|checklist|catalog
 gilt replay PROJECT [BUTTON ...]
 gilt build PROJECT --target native [--target web] --out DIR [--json]
 gilt build PROJECT --target web --out DIR [--json]
+gilt build PROJECT --target server --out DIR [--json]
 gilt bootstrap [STAGE] OUTPUT
 gilt rebuild OUTPUT [--backend c|direct]
 gilt init [PATH]

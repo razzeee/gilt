@@ -86,6 +86,7 @@ program {
         print("gilt replay PROJECT [BUTTON ...]");
         print("gilt build PROJECT --target native [--target web] --out DIR [--json]");
         print("gilt build PROJECT --target web --out DIR [--json]");
+        print("gilt build PROJECT --target server --out DIR [--json]");
         print("gilt bootstrap [STAGE] OUTPUT");
         print("gilt rebuild OUTPUT [--backend c|direct]");
         print("gilt init [PATH]");

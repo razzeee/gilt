@@ -120,6 +120,7 @@ Exhaustive checks cover bool, u8, i8, u16, i16 with at most 65,536 combinations 
 | `replay PROJECT [BUTTON ...]` | jsonl | Node.js | execution only | One application source. Emit the initial frame and each committed update. At most 65536 messages per activation. |
 | `build PROJECT --target native --out DIR` | human, json | Node.js, Z3, GCC, pkg-config, GTK 4 development files | project verification before native compilation | Linux x86-64. Add --target web to publish native/ and web/ together in a new directory. |
 | `build PROJECT --target web --out DIR` | human, json | Node.js, Z3 | project verification before web publication | One application source with text and buttons. Serve the new output directory over HTTP. |
+| `build PROJECT --target server --out DIR` | human, json | Node.js, Z3 | project verification before server publication | Local catalog with an http_status handler. Run server.mjs on loopback. |
 | `samples SOURCE` | human | none | examples only | Check contracts only on calls the examples make. |
 | `fmt SOURCE` | human | none | none | Refuse comments. Use --check to avoid rewriting the file. |
 | `baseline SOURCE --out FILE` | human | Z3 | inline | Write new JSON contracts after proof. Review independently before use. |
