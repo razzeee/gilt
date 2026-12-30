@@ -5,7 +5,7 @@ import {tmpdir} from "node:os";
 import {dirname, isAbsolute, join, normalize} from "node:path";
 import {fileURLToPath} from "node:url";
 import {isDeepStrictEqual} from "node:util";
-import {resolvePackage, showPromise} from "./package.mjs";
+import {resolvePackage, showPromise, withPure} from "./package.mjs";
 
 const driver = fileURLToPath(new URL("gilt-driver", import.meta.url));
 const digest = bytes => createHash("sha256").update(bytes).digest("hex");
@@ -235,6 +235,84 @@ function declaration(record, entry) {
     return Buffer.from(record.inputs[entry.file]).subarray(entry.start, entry.end);
 }
 
+function relation(record, entry, side, args) {
+    const type = record.api.types[entry.returns];
+    if (![entry.returns, ...entry.parameters.map(([, t]) => t)].every(t =>
+        ["integer", "bool"].includes(record.api.types[t].kind))) throw Error("unsupported non-scalar promise");
+    const definitions = withPure(record.inputs[entry.file], pure => {
+        const {functions} = JSON.parse(pure("contracts"));
+        const index = Object.keys(functions).indexOf(entry.name);
+        if (index < 0) throw Error(`missing function ${entry.name}`);
+        return pure("promise", index);
+    }).replace(/\bf\d+\b/g, `${side}_$&`).replace(/\bpromise\d+\b/, `${side}_promise`);
+    return `${definitions}
+        (define-fun ${side} () R (${side}_promise (num result) ${args.map(x => `(num ${x})`).join(" ")}))
+        (define-fun ${side}_range () Bool (inRange result ${type.max ?? 1}))
+        (define-fun ${side}_allows () Bool (and ${side}_range (safe ${side})))`;
+}
+
+function solve(query) {
+    const run = spawnSync(process.env.GILT_Z3 || "z3", ["-in"], {
+        input: query, encoding: "utf8", timeout: 10000, maxBuffer: 16777216
+    });
+    if (run.error?.code === "ETIMEDOUT" || run.status === 124) throw Error("comparison timeout");
+    if (run.status !== 0) throw Error(`comparison failed: ${run.error?.message || run.stderr || run.stdout}`);
+    return run.stdout.trim();
+}
+
+function counterexample(base, condition, variables) {
+    const query = `${base}\n(assert ${condition})\n(check-sat)\n`;
+    const answer = solve(query);
+    if (answer === "unsat") return null;
+    if (answer !== "sat") throw Error(`comparison incomplete: ${answer}`);
+    const model = solve(`${query}(get-value (${variables.join(" ")}))`);
+    const pair = /\((x\d+|result)\s+(\d+|\(- \d+\))\)/g;
+    const values = [...model.matchAll(pair)];
+    if (!/^sat\s+\(\s*\)$/.test(model.replace(pair, "")) || values.length !== variables.length ||
+        values.some((match, i) => match[1] !== variables[i])) throw Error("missing comparison witness");
+    const replay = values.map(([, name, value]) => `(assert (= ${name} ${value}))`).join("\n");
+    if (solve(`${base}\n${replay}\n(assert ${condition})\n(check-sat)`) !== "sat")
+        throw Error("could not confirm comparison witness");
+    return values.map(([, , value]) => value.replace(/^\(- (\d+)\)$/, "-$1"));
+}
+
+function comparePromises(previous, candidate, id) {
+    const old = previous.api.exports[id];
+    const current = candidate.api.exports[id];
+    const args = old.parameters.map((_, i) => `x${i}`);
+    const variables = [...args, "result"];
+    const base = [
+        readFileSync(new URL("scalar.smt2", import.meta.url), "utf8"),
+        ...variables.map(name => `(declare-const ${name} Int)`),
+        `(define-fun relation ((domain Bool) (pre R) (r R) (post R)) R
+            (mk (val r) (holds post) (safe post) (and domain (holds pre)) (=> domain (safe pre))))`,
+        relation(previous, old, "old", args), relation(candidate, current, "new", args)
+    ].join("\n");
+    const unsafe = ["old", "new"].map(side =>
+        `(or (not (given ${side})) (and (admitted ${side}) ${side}_range (not (defined ${side}))))`);
+    const safety = solve(`${base}\n(assert (or ${unsafe.join(" ")}))\n(check-sat)`);
+    if (safety !== "unsat") throw Error(safety === "sat" ? "unsafe contract expression" : `comparison incomplete: ${safety}`);
+    const entries = {old, new: current};
+    const scalar = (type, value) => type === "bool" ? String(value === "1") : value;
+    const inputs = (side, model) => Object.fromEntries(entries[side].parameters.map(([name, type], i) =>
+        [name, scalar(type, model[i])]));
+    for (const [from, to, bump] of [["old", "new", "major"], ["new", "old", "minor"]]) {
+        const values = counterexample(base, `(and (admitted ${from}) (not (admitted ${to})))`, variables);
+        if (values) {
+            return {bump, reason: from === "old" ? "previously valid input rejected" : "additional input accepted",
+                witness: {kind: "input", allowed_by: from, inputs: inputs(from, values)}};
+        }
+        const result = counterexample(base,
+            `(and (admitted old) (admitted new) ${to}_allows (not ${from}_allows))`, variables);
+        if (result) {
+            return {bump, reason: from === "old" ? "weaker result guarantee" : "stronger result guarantee",
+                witness: {kind: "allowed_result", allowed_by: to, inputs: inputs(to, result),
+                    result: scalar(entries[to].returns, result.at(-1))}};
+        }
+    }
+    return {bump: "patch", reason: "equivalent promises"};
+}
+
 function compareExport(previous, candidate, id) {
     const before = previous.api;
     const after = candidate.api;
@@ -262,10 +340,17 @@ function compareExport(previous, candidate, id) {
     const dependencies = new Set([...old.dependencies, ...current.dependencies]);
     const helpers = [...dependencies].filter(name =>
         !isDeepStrictEqual(definition(before, old, name), definition(after, current, name)));
-    if (helpers.length) return {bump: null, reason: `contract helpers changed: ${helpers.join(", ")}`};
     const clauses = ["parameters", "returns", "requires", "ensures"];
-    if (rangeChanged || clauses.some(key => !isDeepStrictEqual(old[key], current[key])))
-        return {bump: null, reason: "changed promise needs a compatibility proof"};
+    if (helpers.length || rangeChanged || clauses.some(key => !isDeepStrictEqual(old[key], current[key]))) {
+        let change;
+        try {
+            change = comparePromises(previous, candidate, id);
+        } catch (error) {
+            change = {bump: null, reason: error.message};
+        }
+        if (helpers.length) change.reason += `; contract helpers changed: ${helpers.join(", ")}`;
+        return change;
+    }
     if (!declaration(previous, old).equals(declaration(candidate, current)))
         return {bump: "patch", reason: "declaration changed with the same promise"};
 }
@@ -304,6 +389,12 @@ export function diff(args, json) {
             for (const side of ["old", "new"]) {
                 const entry = change[side];
                 if (entry) showPromise(entry, `  ${side} ${entry.file}:${entry.start}..${entry.end} `);
+            }
+            const witness = change.witness;
+            if (witness) {
+                const args = Object.entries(witness.inputs).map(([name, value]) => `${name}=${value}`);
+                if (witness.kind === "allowed_result") args.push(`result=${witness.result}`);
+                console.log(`  ${args.join(", ")} allowed by ${witness.allowed_by}, not an observed execution`);
             }
         }
     }

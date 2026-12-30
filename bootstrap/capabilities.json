@@ -142,8 +142,8 @@
     "package diff [PROJECT] --store DIR": {
       "formats": ["human", "json"],
       "requires": ["Node.js", "Z3"],
-      "proof": "candidate verification and structural comparison",
-      "limits": "Changed promises or contract helpers leave the comparison incomplete."
+      "proof": "candidate verification, public layouts and scalar contract comparison",
+      "limits": "Unsupported promises and inconclusive proofs block a version recommendation."
     },
     "replay PROJECT [BUTTON ...]": {
       "formats": ["jsonl"],

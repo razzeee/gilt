@@ -1,6 +1,7 @@
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 
 from scripts import installed_builds
@@ -145,26 +146,171 @@ class PackageRelease:
             self.assertEqual(change["new"]["returns"], kind)
             self.assertIn("layout", change["reason"])
 
+    def test_package_diff_promises(self):
+        source = self.release_project()
+        path = self.manifest.parent / "contracts.json"
+
+        def promise(limit, guarantee):
+            requires = f"(x <= {limit})"
+            source.write_text(f"fn identity(x: u8) -> u8\n    requires {requires};\n"
+                              f"    ensures {guarantee};\n{{\n    x\n}}\n")
+            contracts = json.loads(installed_builds.PROJECT["contracts.json"])
+            contracts["src/main.gilt"]["functions"]["identity"].update(
+                requires=[requires], ensures=[guarantee])
+            path.write_text(json.dumps(contracts))
+
+        def allowed(limit, predicate):
+            return {x: {y for y in range(256) if predicate(x, y)} for x in range(limit + 1)}
+
+        promise(50, "(result <= x)")
+        old = allowed(50, lambda x, y: y <= x)
+        self.save_baseline()
+        for limit, expression, predicate in [
+                (50, "(x >= result)", lambda x, y: x >= y),
+                (50, "(result == x)", lambda x, y: x == y),
+                (100, "(result <= x)", lambda x, y: y <= x),
+                (30, "(result == x)", lambda x, y: x == y),
+                (100, "(result >= 0)", lambda x, y: y >= 0),
+                (50, "(result >= 0)", lambda x, y: y >= 0)]:
+            promise(limit, expression)
+            new = allowed(limit, predicate)
+            version = "1.0.1"
+            for left, right, expected in [(old, new, "2.0.0"), (new, old, "1.1.0")]:
+                if left.keys() - right.keys() or any(right[x] - left[x] for x in left):
+                    version = expected
+                    break
+            report = self.inspect_release()
+            self.assertEqual(report["minimum_version"], version, report)
+            change, = report["changes"]
+            if old == new:
+                self.assertNotIn("witness", change)
+                continue
+            witness = change["witness"]
+            x = int(witness["inputs"]["x"])
+            if witness["kind"] == "input":
+                self.assertIn(x, left.keys() - right.keys())
+            else:
+                self.assertEqual(witness["kind"], "allowed_result")
+                self.assertIn(int(witness["result"]), right[x] - left[x])
+                self.assertEqual(witness["allowed_by"], "new" if left is old else "old")
+        human = subprocess.check_output(self.command, text=True)
+        for text in ("result <= x", "result >= 0", "allowed by new", "not an observed execution", "x="):
+            self.assertIn(text, human)
+        promise(50, "(result <= x)")
+        source.write_text(source.read_text().replace("    x\n", "    if (x == 7) { x } else { 0 }\n"))
+        self.assertEqual(self.inspect_release()["minimum_version"], "1.0.1")
+        promise(50, "(result >= 0)")
+        source.write_text(source.read_text().replace(">= 0", "== 0"))
+        path.write_text(path.read_text().replace(">= 0", "== 0"))
+        self.assertEqual(self.inspect_release(1)["status"], "failed")
+
+    def test_package_diff_unsafe_result(self):
+        source = self.release_project()
+        self.save_baseline()
+        source.write_text(installed_builds.IDENTITY.replace("(result == x)", "(valid(result) == true)")
+                          .replace("    x\n", "    7\n") +
+                          "\nfn valid(n: u8) -> bool\n    requires (n <= 50);\n{\n    true\n}\n")
+        contracts = json.loads(installed_builds.PROJECT["contracts.json"])
+        functions = contracts["src/main.gilt"]["functions"]
+        functions["identity"]["ensures"] = ["(valid(result) == true)"]
+        functions["valid"] = {"parameters": [["n", "u8"]], "returns": "bool",
+                              "requires": ["(n <= 50)"], "ensures": []}
+        (self.manifest.parent / "contracts.json").write_text(json.dumps(contracts))
+        report = self.inspect_release(3)
+        self.assertIsNone(report["minimum_version"])
+        self.assertIn("unsafe", report["changes"][0]["reason"])
+
+    def test_package_diff_ranges(self):
+        source = self.release_project()
+        path = self.manifest.parent / "contracts.json"
+
+        def ranges(parameter, result):
+            source.write_text(f"fn identity(x: {parameter}) -> {result}\n{{\n    7\n}}\n")
+            contracts = json.loads(installed_builds.PROJECT["contracts.json"])
+            contracts["src/main.gilt"]["functions"]["identity"].update(
+                parameters=[["x", parameter]], returns=result, ensures=[])
+            path.write_text(json.dumps(contracts))
+
+        ranges("u8", "u16")
+        self.save_baseline()
+        ranges("u16", "u16")
+        report = self.inspect_release()
+        self.assertEqual(report["minimum_version"], "1.1.0")
+        self.assertIn(int(report["changes"][0]["witness"]["inputs"]["x"]), range(256, 65536))
+        ranges("u8", "u8")
+        report = self.inspect_release()
+        self.assertEqual(report["minimum_version"], "1.1.0")
+        self.assertIn(int(report["changes"][0]["witness"]["result"]), range(256, 65536))
+        ranges("u8", "i16")
+        report = self.inspect_release()
+        self.assertEqual(report["minimum_version"], "2.0.0")
+        self.assertIn(int(report["changes"][0]["witness"]["result"]), range(-32768, 0))
+
+    def test_package_diff_boolean(self):
+        source = self.release_project()
+        path = self.manifest.parent / "contracts.json"
+        self.export_symbols("identity", "flag")
+        flag = "\nfn flag(enabled: bool) -> bool\n    requires enabled;\n{\n    enabled\n}\n"
+        source.write_text(installed_builds.IDENTITY + flag)
+        contracts = json.loads(installed_builds.PROJECT["contracts.json"])
+        functions = contracts["src/main.gilt"]["functions"]
+        functions["flag"] = {"parameters": [["enabled", "bool"]], "returns": "bool",
+                             "requires": ["enabled"], "ensures": []}
+        path.write_text(json.dumps(contracts))
+        self.save_baseline()
+        source.write_text(installed_builds.IDENTITY.replace("== x", ">= x") + flag.replace("    requires enabled;\n", ""))
+        functions["identity"]["ensures"] = ["(result >= x)"]
+        functions["flag"]["requires"] = []
+        path.write_text(json.dumps(contracts))
+        report = self.inspect_release()
+        self.assertEqual(report["minimum_version"], "2.0.0")
+        changes = {row["id"]: row for row in report["changes"]}
+        self.assertEqual(changes["main.identity"]["bump"], "major")
+        self.assertEqual(changes["main.flag"]["bump"], "minor")
+        self.assertEqual(changes["main.flag"]["witness"]["inputs"], {"enabled": "false"})
+
+    def test_package_diff_solver(self):
+        source = self.release_project()
+        self.save_baseline()
+        source.write_text(installed_builds.IDENTITY.replace("== x", ">= x"))
+        path = self.manifest.parent / "contracts.json"
+        path.write_text(installed_builds.PROJECT["contracts.json"].replace("== x", ">= x"))
+        solver = self.work / "solver"
+        for action, reason in [("exit 124", "timeout"), ("echo unknown", "unknown")]:
+            solver.write_text('#!/bin/sh\nif [ "$PWD" != "$WORK" ]; then exec "$REAL" "$@"; fi\n'
+                              f'cat >/dev/null\n{action}\n')
+            solver.chmod(0o700)
+            env = dict(os.environ, WORK=str(self.work), REAL=os.environ.get("GILT_Z3") or shutil.which("z3"),
+                       GILT_Z3=str(solver))
+            report = self.inspect_release(3, env=env)
+            self.assertEqual(report["status"], "incomplete")
+            self.assertIsNone(report["minimum_version"])
+            self.assertIn(reason, report["changes"][0]["reason"])
+
     def test_package_diff_incomplete(self):
         source = self.release_project()
-        self.export_symbols("identity", "copy")
-        source.write_text(installed_builds.IDENTITY + "\n" + installed_builds.IDENTITY.replace("identity", "copy"))
+        self.export_symbols("identity", "copy", "keep")
+        keep = "\nfn keep(x: Option<u8>, n: u8) -> Option<u8>\n    requires (n <= 50);\n{\n    x\n}\n"
+        source.write_text(installed_builds.IDENTITY + "\n" + installed_builds.IDENTITY.replace("identity", "copy") + keep)
         path = self.manifest.parent / "contracts.json"
         contracts = json.loads(path.read_text())
         functions = contracts["src/main.gilt"]["functions"]
         functions["copy"] = functions["identity"]
+        functions["keep"] = {"parameters": [["x", "Option<u8>"], ["n", "u8"]], "returns": "Option<u8>",
+                             "requires": ["(n <= 50)"], "ensures": []}
         path.write_text(json.dumps(contracts))
         self.save_baseline()
-        self.export_symbols("identity")
-        source.write_text(installed_builds.IDENTITY.replace("== x", ">= x"))
-        path.write_text(installed_builds.PROJECT["contracts.json"].replace("== x", ">= x"))
+        self.export_symbols("identity", "keep")
+        source.write_text((installed_builds.IDENTITY.replace("== x", ">= x") + keep).replace("50", "30"))
+        del functions["copy"]
+        path.write_text(json.dumps(contracts).replace("== x", ">= x").replace("50", "30"))
         report = self.inspect_release(3)
         self.assertEqual((report["status"], report["bump"], report["minimum_version"]), ("incomplete", "major", None))
         self.assertEqual({row["id"]: row["bump"] for row in report["changes"]},
-                         {"main.copy": "major", "main.identity": None})
+                         {"main.copy": "major", "main.identity": "major", "main.keep": None})
         human = subprocess.run(self.command, text=True, capture_output=True, timeout=60)
         self.assertEqual(human.returncode, 3)
-        for text in ("incomplete", "main.copy", "main.identity", "result == x", "result >= x"):
+        for text in ("incomplete", "main.copy", "main.identity", "result == x", "result >= x", "unsupported"):
             self.assertIn(text, human.stdout)
 
     def test_package_diff_contract_helper(self):
@@ -177,12 +323,17 @@ class PackageRelease:
         identity = installed_builds.IDENTITY.replace("    ensures", "    requires valid(x);\n    ensures")
         source.write_text("fn valid(x: u8) -> bool\n{\n    (x <= 50)\n}\n\n" + identity)
         self.save_baseline()
-        source.write_text(source.read_text().replace("50", "30"))
-        report = self.inspect_release(3)
-        self.assertIsNone(report["minimum_version"])
-        change, = report["changes"]
-        self.assertEqual(change["id"], "main.identity")
-        self.assertIn("main.valid", change["reason"])
+        original = source.read_text()
+        for limit, version, side in [(30, "2.0.0", "old"), (100, "1.1.0", "new")]:
+            source.write_text(original.replace("50", str(limit)))
+            report = self.inspect_release()
+            self.assertEqual(report["minimum_version"], version)
+            change, = report["changes"]
+            self.assertEqual(change["id"], "main.identity")
+            self.assertIn("main.valid", change["reason"])
+            witness = change["witness"]
+            self.assertEqual((witness["kind"], witness["allowed_by"]), ("input", side))
+            self.assertIn(int(witness["inputs"]["x"]), set(range(51)) ^ set(range(limit + 1)))
 
     def test_package_release_history(self):
         source = self.release_project()

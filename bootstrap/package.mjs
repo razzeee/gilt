@@ -47,7 +47,8 @@ export function withPure(source, inspect) {
         const input = save("source.gilt", source);
         const events = save("events", run("scan", input, "0", "0"));
         const tokens = save("tokens", run("project", "tokens", input, events));
-        const pure = mode => run("pure", tokens, events, mode, "0", process.env.GILT_TOKEN_BYTES || "0").toString();
+        const pure = (mode, index = 0) => run("pure", tokens, events, mode, String(index),
+            process.env.GILT_TOKEN_BYTES || "0").toString();
         return inspect(pure);
     } finally {
         rmSync(tmp, {recursive: true, force: true});

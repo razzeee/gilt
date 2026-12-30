@@ -1333,10 +1333,24 @@ incompatible layout requires a major bump. A new export requires a minor
 bump. Private edits and guide changes qualify for a patch. If only the
 version changed, `bump` is `unchanged` and `minimum_version` is null.
 
-Exit 0 means the comparison finished, even for a major change. A changed
-promise or contract helper needs a separate compatibility proof. In that
-case the command exits 3 and reports known changes, with no minimum version.
-Contract equivalence alone cannot establish identical runtime behavior.
+For integer and boolean signatures, gilt compares both promises with each
+revision's own helper definitions. It includes parameter and result ranges.
+For example, raising a percentage limit from 50 to 100 requires a minor
+bump if all previous guarantees still hold. Lowering it to 30 requires a
+major bump because a caller could previously pass 31.
+
+A weaker guarantee on a previously valid input also requires a major bump.
+The `witness` gives the `inputs` and the revision that permits the call or
+result in `allowed_by`. An `allowed_result` can show why a guarantee broke
+even when the body never returns that value. A stricter guarantee with no
+lost calls requires a minor bump. Equivalent rewrites qualify for a patch.
+They do not prove that the two bodies behave identically.
+
+Exit 0 means the comparison finished, even for a major change. Exit 3
+means evidence is incomplete. For example, a timeout or a changed promise
+on a union signature blocks the recommendation. The report keeps known
+changes and leaves `minimum_version` null. A candidate that violates its
+own contract fails verification before comparison.
 
 ### Check imports
 

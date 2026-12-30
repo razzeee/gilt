@@ -32,7 +32,8 @@ program {
     let modular = arg_is(3,"modular");
     let admission = arg_is(3,"admission");
     let concrete = arg_is(3,"concrete");
-    let single = modular || admission || concrete;
+    let comparison = arg_is(3,"promise");
+    let single = modular || admission || concrete || comparison;
     let needed[];
     let ordered = single || proof || arg_is(3,"smt") || c_target || wasm || arg_is(3,"expected") || arg_is(3,"locations");
     let identities = arg_is(3,"test-ids");
@@ -947,14 +948,16 @@ program {
             let pass = 1;
             let abstract = 0;
             let reach = 0;
+            let promise = 0;
             if resolved && single {
                 smt = needed[id];
+                promise = comparison && id == entry[arg(4)];
                 abstract = smt && modular && id != arg(4);
                 reach = smt && admission && id == arg(4);
                 if reach { after = 0; }
             }
             if locate { smt = id == arg(4); }
-            if smt && tail && abstract == 0 && reach == 0 { pass = 0; }
+            if smt && tail && abstract == 0 && reach == 0 && promise == 0 { pass = 0; }
             let passes = 2 + (pass == 0 && modular == 0);
             while pass < passes {
             if smt && locate {
@@ -971,7 +974,9 @@ program {
                     print(") Int)");
                 }
                 if pass == 0 { write("(define-fun contract"); }
-                if pass == 1 { write("(define-fun f"); }
+                if pass == 1 {
+                    if promise { write("(define-fun promise"); } else { write("(define-fun f"); }
+                }
                 if pass == 2 { write("(define-fun-rec recur"); }
                 write(id); write(" ((dummy R)");
             }
@@ -1885,7 +1890,7 @@ program {
                         ir[pc+1] = slots; pc = pc+2;
                     }
                 }
-                let omit = body && (pass == 0 || abstract || reach);
+                let omit = body && (pass == 0 || abstract || reach || promise);
                 if omit {
                     if abstract {
                         write("(num (u"); write(id); write(" 0");
@@ -2221,7 +2226,9 @@ program {
                                     if result_type == boolean { write(1); }
                                     write(" 0");
                                 }
-                            } else { write("finish"); }
+                            } else {
+                                if promise { write("relation"); } else { write("finish"); }
+                            }
                             write(" (and true ");
                             j = 0;
                             while j < count {
@@ -2275,7 +2282,7 @@ program {
                     print(")))");
                 }
             }
-            if smt && locate == 0 && pass == 1+(concrete && tail) && (test == 0 || proof == 0) && (single == 0 || id == arg(4)) {
+            if smt && comparison == 0 && locate == 0 && pass == 1+(concrete && tail) && (test == 0 || proof == 0) && (single == 0 || id == arg(4)) {
                 print("(push)");
                 j = 0;
                 while j < count {
@@ -2510,6 +2517,10 @@ program {
                 }
                 if single {
                     let target = arg(4);
+                    if comparison {
+                        assert(target < total);
+                        target = entry[target];
+                    }
                     needed[target] = 1;
                     let k = seq;
                     while k > 0 {
@@ -2517,7 +2528,9 @@ program {
                         let f = order[k];
                         if needed[f] {
                             assert(admission == 0 || f == target || recursive[f] == 0);
+                            assert(comparison == 0 || f == target || recursive[f] == 0);
                             let stop = close[body_at[f]];
+                            if comparison && f == target { stop = body_at[f]; }
                             if admission && f == target { stop = post_at[f]; }
                             if modular && f != target { stop = body_at[f]; }
                             let i = pre_at[f];
