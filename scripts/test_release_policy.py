@@ -44,10 +44,29 @@ class ReleasePolicy(unittest.TestCase):
             replace(self.policy, tag_creators=frozenset({""}))
 
     def qualified(self):
-        names = ("self_hosted", "rust_reference", "compatibility", "performance",
+        names = ("self_hosted", "rust_reference", "compatibility",
                  "clean_rebuild", "independent_rebuild", "native_host", "upgrade")
         return self.checks | {name: Result(name, self.candidate, self.build, "passed")
                               for name in names}
+
+    def test_timing_cannot_block_or_replace_correctness(self):
+        for version in (self.candidate.version, "2026.12.0"):
+            candidate = replace(self.candidate, version=version)
+            tag = Tag(self.build.repository, "v" + version, candidate.revision, "maintainer", True, True)
+            for status in (None, "inconclusive", "over-budget", "passed"):
+                with self.subTest(version=version, timing=status):
+                    checks = {name: replace(result, candidate=candidate)
+                              for name, result in self.qualified().items()}
+                    checks["provenance"] = Result("provenance", candidate, self.build, "passed")
+                    if status:
+                        checks["performance"] = Result("performance", candidate, self.build, status)
+                    self.policy.require_publication(candidate, self.review, checks, tag)
+                    self.policy.require_promotion_checks(candidate, checks)
+                    del checks["rust_reference"]
+                    with self.assertRaisesRegex(ValueError, "rust_reference"):
+                        self.policy.require_publication(candidate, self.review, checks, tag)
+                    with self.assertRaisesRegex(ValueError, "rust_reference"):
+                        self.policy.require_promotion_checks(candidate, checks)
 
     def test_reference_required_for_promotion_even_after_alpha_qualification(self):
         require = self.policy.require_promotion_checks
@@ -96,6 +115,24 @@ class ReleasePolicy(unittest.TestCase):
             bad = replace(checks["rust_reference"], candidate=stale)
             with self.subTest(field=field), self.assertRaisesRegex(ValueError, "rust_reference"):
                 require(self.candidate, self.review, checks | {"rust_reference": bad})
+
+    def test_each_performance_claim_needs_matching_measurements(self):
+        tag = Tag(self.build.repository, "v2026.12.0-alpha.1", "a" * 40, "maintainer", True, True)
+        claims = ("Cold builds took 4 s", "Repeated edits took 25 ms")
+        checks = self.qualified() | {
+            name: Result(name, self.candidate, self.build, "passed")
+            for name in ("performance", "provenance", "performance_claim:" + claims[0])
+        }
+        name = "performance_claim:" + claims[1]
+        measured = Result(name, self.candidate, self.build, "passed")
+        for require in (self.policy.require_signing, self.policy.require_publication):
+            for bad in (None, checks["performance"], replace(measured, status="inconclusive"),
+                        replace(measured, candidate=replace(self.candidate, revision="b" * 40))):
+                with self.assertRaisesRegex(ValueError, "Repeated edits"):
+                    require(self.candidate, self.review, checks | {name: bad}, tag,
+                            performance_claims=claims)
+            require(self.candidate, self.review, checks | {name: measured}, tag,
+                    performance_claims=claims)
 
     def test_tag_and_provenance_cannot_replace_review(self):
         require = self.policy.require_publication

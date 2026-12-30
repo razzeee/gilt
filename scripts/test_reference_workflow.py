@@ -14,6 +14,29 @@ WORKFLOWS = Path(__file__).resolve().parents[1] / ".github/workflows"
 
 
 class ReferenceWorkflow(unittest.TestCase):
+    def test_workflow_requires_each_proof_result_without_timing(self):
+        cases = ("base", "debit-refactor", "credit-refactor", "combined-refactor",
+                 "rare-authorization-bypass", "rare-missing-debit", "rare-intermediate-overflow")
+        rows = [dict(round=i, case=case, method=method,
+                     accepted=method == "tests-and-baseline" or case in cases[:4])
+                for i in range(3) for method in ("tests-and-baseline", "cold-proof", "session-proof")
+                for case in cases]
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work) / "results.json"
+            for timing in ({}, {"elapsed_ms": None}, {"elapsed_ms": 10**9}):
+                for replacement in ([rows[-1]], [], [dict(rows[-1], accepted=True)], [rows[-2]]):
+                    with self.subTest(timing=timing, replacement=replacement):
+                        results = [row | timing for row in rows[:-1] + replacement]
+                        path.write_text(json.dumps({"measurements": results}))
+                        result = subprocess.run(
+                            [sys.executable, Path(__file__).with_name("check_workflow.py"), path],
+                            text=True, capture_output=True)
+                        if replacement == [rows[-1]]:
+                            self.assertEqual(result.returncode, 0, result.stderr)
+                        else:
+                            self.assertEqual(result.returncode, 1, result.stderr)
+                            self.assertIn("session-proof", result.stderr)
+
     def test_qualification_exercises_project_proof_and_executable_controls(self):
         steps = [step for _, group in check_reference.cases() for step in group]
         commands = [step.command for step in steps]
@@ -96,5 +119,6 @@ echo '{"schema_version":1,"evidence_kind":"exhaustive-verification","status":"pa
                         "cargo test --locked -- --include-ignored",
                         "--features editor --lib lsp::recovery", "--features editor --test navigation",
                         "bootstrap/generate.py target/debug/gilt --check", "unittest discover",
-                        "scripts/check_reference.py target/debug/gilt"):
+                        "scripts/check_reference.py target/debug/gilt", "scripts/check_workflow.py",
+                        "scripts/modular_benchmark.py"):
             self.assertIn(command, reference)
