@@ -275,9 +275,27 @@ preserves caller obligations. These checks use no timing thresholds.
 Only record `rust_reference` as passed after the entire workflow succeeds.
 Repeat the comparison with the installed candidate. Bind its `differences`
 to the `compatibility` result as a tuple. A checkout run alone cannot
-qualify an archive. Before default promotion, call `require_promotion_checks`
-with fresh results for that host and candidate. It rejects every difference,
-including the alpha exception. These checks do not authorize a default change.
+qualify an archive.
+
+## Assess a host default
+
+Keep the trial prefix off `PATH`. Selecting `"$prefix/gilt"` changes only
+the private link. A successful trial leaves the host default in place.
+
+Choose the host target and a unique run ID before collecting fresh
+`self_hosted`, `rust_reference`, `compatibility` and `native_host` results.
+Use that ID as `Result.promotion_run` on each authenticated result. Keep
+the expected ID independent of the reports. Never reuse an ID or relabel
+release results for promotion.
+
+```python
+policy.require_promotion_checks(candidate, checks, host=target, run=run_id)
+```
+
+The policy rejects results for another run, host, candidate or workflow.
+Every compatibility difference blocks promotion, including the alpha
+exception. Benchmark outcomes have no effect. Passing these checks neither
+changes the default nor establishes Rust retirement readiness.
 
 ## Pending external prerequisites
 
