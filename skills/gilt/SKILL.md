@@ -240,7 +240,8 @@ still runs the trusted examples for each selected file. Retry failures
 with `second/gilt-driver test demo --failed` after a completed run.
 Each sample run checks only
 the calls those examples make. `second/gilt-driver check demo/src/main.gilt --json`
-enumerates `bool` and `u8` inputs without running named examples. The limit
+enumerates `bool`, `u8`, `i8`, `u16`, `i16` and `Option<u8>` inputs
+without running named examples. The limit
 is 65,536 combinations per function before preconditions. Treat `inconclusive`
 as incomplete. `second/gilt-driver test demo/src/main.gilt --json` also
 runs the file's named examples. Read

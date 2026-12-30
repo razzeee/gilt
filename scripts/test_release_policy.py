@@ -87,11 +87,12 @@ class ReleasePolicy(unittest.TestCase):
                 require(self.candidate, checks | {"rust_reference": result})
         exception = replace(checks["compatibility"], differences=("unsupported exhaustive domain",))
         checks["compatibility"] = exception
-        self.policy.require_qualification(self.candidate, self.review, checks)
+        with self.assertRaisesRegex(ValueError, "compatibility"):
+            self.policy.require_qualification(self.candidate, self.review, checks)
         with self.assertRaisesRegex(ValueError, "compatibility"):
             require(self.candidate, checks)
 
-    def test_only_the_recorded_alpha_limit_can_differ(self):
+    def test_unapproved_differences_fail_even_on_alpha(self):
         for version, difference in (("2026.12.18446744073709551616-alpha.1", "unsupported exhaustive domain"),
                                     ("2026.12.0-alpha.1٢", "unsupported exhaustive domain"),
                                     ("2026.12.0", "unsupported exhaustive domain"),

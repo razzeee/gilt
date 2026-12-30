@@ -12,16 +12,14 @@ from release_policy import require_compatibility
 ROOT = Path(__file__).resolve().parents[1]
 
 
-TAGGED = "unsupported exhaustive domain"
-
-
 def cases(producer=""):
     valid = "test FILE --json (repaired identity)"
     yield valid, [dict(workflows.file_cases())[valid]]
     exhaustive = dict(workflows.exhaustive_cases())
     for name in ("check FILE --json (byte witnesses)", "check FILE --json (arithmetic)",
-                 "vacuous precondition", "exhaustive domain above 65536", "unsupported exhaustive domain"):
+                 "vacuous precondition", "exhaustive domain above 65536"):
         yield name, exhaustive[name][1]
+    yield "check Option<u8> identity", list(workflows.optional_byte_cases())
     reviewed = workflows.reviewed(producer)
     for name in ("check [PATH] --json", "test [PATH] --failed --jsonl",
                  "verify [PATH] --trusted-ref REF --json", "prove FILE --baseline FILE --json",
@@ -84,10 +82,8 @@ def failure(role, step, row, contract):
 
 def compare(reference, standalone):
     inventory = json.loads((ROOT / "bootstrap/capabilities.json").read_text())
-    if inventory["outcomes"].get(TAGGED) != {
-            "status": "failed", "function_status": "inconclusive", "exit": 1, "code": "unsupported-domain"
-    } or inventory["exhaustive"]["types"] != ["bool", "u8", "i8", "u16", "i16"]:
-        raise ValueError("unsupported exhaustive domain: trial limit changed, review the comparison")
+    if inventory.get("exhaustive", {}).get("types") != ["bool", "u8", "i8", "u16", "i16", "Option<u8>"]:
+        raise ValueError("Option<u8> exhaustive domain: trial limit changed, review the comparison")
     return compare_cases(reference, standalone, cases(digest(reference)))
 
 
@@ -103,9 +99,8 @@ def compare_cases(reference, standalone, reviewed):
             rows = workflows.observe(tool, steps, role, reference)
             observations[role] = rows
             for step, row in zip(steps, rows):
-                contract = "production" if name == TAGGED and row.get("exit") == 0 else role
-                if not workflows.matches([row], [step], contract):
-                    failures.append(failure(role, step, row, contract))
+                if not workflows.matches([row], [step], role):
+                    failures.append(failure(role, step, row, role))
                     break
             else:
                 if len(rows) != len(steps):
@@ -113,7 +108,7 @@ def compare_cases(reference, standalone, reviewed):
         if failures:
             raise ValueError(f"{name}: unexpected result\n" + "\n".join(failures))
         shared = all(isinstance(step, workflows.Step) and not step.reference for step in steps)
-        if (shared or name == TAGGED) and workflows.differences(observations, steps):
+        if shared and workflows.differences(observations, steps):
             differences.append(name)
         count += len(steps)
     if not count:

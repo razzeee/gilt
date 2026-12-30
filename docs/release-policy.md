@@ -243,9 +243,9 @@ python3 scripts/check_reference.py target/debug/gilt ./stage/gilt-driver
 
 Both compilers must match the reviewed results for the repaired identity,
 every byte witness, arithmetic failures, a vacuous contract and input limits.
-The alpha exception `unsupported exhaustive domain` covers only exhaustive
-checking of `Option<u8>` identity. Rust verifies 257 inputs. The standalone
-compiler must report `unsupported-domain` and an inconclusive function.
+Both must verify `Option<u8>` identity for `None` and all 256 `Some` values.
+Each value must appear as the counterexample to its own exclusion. A body
+that returns `None` for `Some(255)` must fail the original identity contract.
 
 The [transfer workflow check](../scripts/check_workflow.py) requires all
 three rounds of example, cold proof and session proof results. Both proof
@@ -257,8 +257,8 @@ Only record `rust_reference` as passed after the entire workflow succeeds.
 Repeat the comparison with the installed candidate. Bind its `differences`
 to the `compatibility` result as a tuple. A checkout run alone cannot
 qualify an archive. Before default promotion, call `require_promotion_checks`
-with fresh results for that host and candidate. It rejects every difference,
-including the alpha exception. These checks do not authorize a default change.
+with fresh results for that host and candidate. It rejects every difference.
+These checks do not authorize a default change.
 
 ## Pending external prerequisites
 
