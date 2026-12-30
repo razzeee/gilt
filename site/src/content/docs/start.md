@@ -27,7 +27,7 @@ test large_order {
 }
 ```
 
-The `ensures` line states the [contract](/gilt/contracts/): the function
+The `ensures` line states the [contract](/gilt/contracts/). The function
 must return `true` for totals of $50 or more and `false` for smaller
 orders. The expression inside the braces decides what checkout returns.
 

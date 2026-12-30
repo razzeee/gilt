@@ -10,22 +10,31 @@ the [Rust reference compiler](/gilt/start/#install-gilt).
 
 ## Choose a trusted revision
 
-Pin the compiler independently of the patch. If you followed the tutorial,
-you already installed this revision. Otherwise, install it now:
+Choose the compiler outside the project before you review any edits.
+Even if you skipped installation in the tutorial, confirm that your
+compiler came from the exact Git revision in the
+[installation command](/gilt/start/#install-gilt). `gilt --version`
+alone can't identify a commit.
 
-```sh wrap
-cargo install --locked \
-  --git https://github.com/razzeee/gilt \
-  --rev 46dc729775fccb0c85761bdba651ba9a13d3cb02 \
-  --bin gilt gilt
-```
-
-Before any edits, check that `gilt` points to your trusted installation
-outside the project. Save the project commit in the same shell:
+For a default Cargo installation, compare the repository and `rev` in
+the `gilt` entry with the installation command:
 
 ```sh
-compiler=$(command -v gilt)
-echo "$compiler"
+cargo install --list
+```
+
+If you can't confirm the revision, run that installation command.
+Use the executable Cargo installed for every check. Adjust the path
+below if you chose a different install directory:
+
+```sh
+compiler="$HOME/.cargo/bin/gilt"
+"$compiler" --version
+```
+
+Before any edits, save the reviewed project commit and inspect its files:
+
+```sh
 base=$(git rev-parse HEAD)
 echo "$base"
 git rev-parse "$base^{tree}"
@@ -40,15 +49,16 @@ Check that the manifest selects `contracts.json` and `expected.gilt`.
 The snapshot must require `total >= 50`. The examples must expect
 `false`, `true` and `true` for $49, $50 and $51 respectively.
 
-Keep this value in your review shell. In CI, take the base commit from the
-trusted review system and make sure the checkout includes that commit.
+Keep the saved base commit in `$base` throughout the review.
+In CI, take the base commit from the trusted review system and make sure
+the checkout includes that commit.
 For example, on a GitHub pull request, use the base SHA from the event
 and check out the full history with `fetch-depth: 0`.
 
 ## Give the agent a task
 
-Run `gilt skills` for the compiler's bundled instructions. For a project
-that includes the checkout rule, a repair request could read:
+Run `"$compiler" skills` for the compiler's bundled instructions.
+For the checkout project, a repair request could read:
 
 > Repair `free_shipping` so orders of $50 or more qualify. Keep the existing
 > contracts and independent examples. Run `gilt verify` and report which
@@ -168,14 +178,22 @@ failing patch can hide the bug you asked the agent to fix.
 
 ## Review a search transition
 
-For this example, switch to a checkout of the gilt repository.
-Run `gilt induction examples/search-induction.gilt` with the production
-compiler and Z3. Review changes to `initial`, `invariant` and `admitted`
+Switch to a checkout of the gilt repository at the compiler revision
+you checked above. Run this command with Z3 on your `PATH`:
+
+```sh
+"$compiler" induction examples/search-induction.gilt
+```
+
+The checked-in example reports `initial: passed; step: passed` and
+`induction: passed` with exit status `0`. Its `step` always returns
+`0`, `1` or `2`. Review changes to `initial`, `invariant` and `admitted`
 separately from `step`. The command uses the predicates in the selected file.
 
-Suppose `initial` selects only state `0`, the invariant permits `0`, `1`
-and `2`, and all events are admitted. A faulty step returns `3` for
-state `2` and `0` otherwise. Every history starting at `0` stays there.
+Now imagine a faulty variant that admits every event. The initial state
+is still `0`, and the invariant still permits `0`, `1` and `2`. The faulty
+`step` returns `3` for state `2` and `0` otherwise. Every history
+starting at `0` stays there.
 Induction still fails at `2` because the invariant includes that state.
 Check whether the requirement excludes `2` before narrowing the invariant.
 The counterexample shows one transition. It supplies no history that reaches

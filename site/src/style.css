@@ -59,6 +59,7 @@ code, pre {
 }
 
 .hero {
+  --art-scale: 1;
   padding-block: 1rem;
 }
 
@@ -74,11 +75,14 @@ code, pre {
 }
 
 .hero > .hero-html {
-  width: 75px;
+  width: calc(75px * var(--art-scale));
   overflow: hidden;
 }
 
 .hero-html img {
+  flex: none;
+  width: calc(192px * var(--art-scale));
+  height: auto;
   max-width: none;
   image-rendering: pixelated;
 }
@@ -130,16 +134,8 @@ code, pre {
 
 @media (min-width: 50rem) {
   .hero {
-    grid-template-columns: 1fr 225px;
-  }
-
-  .hero > .hero-html {
-    width: 225px;
-  }
-
-  .hero-html img {
-    width: 576px;
-    height: 252px;
+    --art-scale: 3;
+    grid-template-columns: 1fr auto;
   }
 
   .checkout {
