@@ -100,6 +100,34 @@ a {
 }
 `;
 
+export function bindSearch(form, field, submit, reset, {resume = false} = {}) {
+    const listeners = new AbortController();
+    const {signal} = listeners;
+    function restore(initial) {
+        const query = new URLSearchParams(location.search).get(field.name);
+        if (query === null || /[\r\n\0]/.test(query)) {
+            field.value = "";
+            if (!initial) reset();
+        } else {
+            field.value = query;
+            submit(query);
+        }
+    }
+    form.addEventListener("submit", event => {
+        event.preventDefault();
+        const url = new URL(location.href);
+        const value = field.value;
+        if (url.searchParams.get(field.name) !== value) {
+            url.searchParams.set(field.name, value);
+            history.pushState(null, "", url);
+        }
+        submit(value);
+    }, {signal});
+    window.addEventListener("popstate", () => restore(false), {signal});
+    if (!resume) restore(true);
+    return () => listeners.abort();
+}
+
 function start(model, api) {
     const root = document.querySelector("main");
     const outputs = new Map();
@@ -111,7 +139,7 @@ function start(model, api) {
             if (!form.parentNode) root.append(form);
             if (role === "field") {
                 const label = document.createElement("label");
-                field.name = id;
+                field.name = "q";
                 label.append(name, field);
                 form.append(label);
             } else {
@@ -119,10 +147,6 @@ function start(model, api) {
                 button.type = "submit";
                 button.textContent = name;
                 form.append(button);
-                form.addEventListener("submit", event => {
-                    event.preventDefault();
-                    activate(id, field.value);
-                });
             }
         } else if (role === "list") {
             const section = document.createElement("section");
@@ -149,7 +173,7 @@ function start(model, api) {
             throw Error(`unsupported control ${role}`);
         }
     }
-    const activate = mount(model, api, ({view}) => {
+    function render({view}) {
         for (const {id, role, text, required, rows, status} of view) {
             if (role === "field") field.required = required;
             if (role === "list") {
@@ -179,6 +203,11 @@ function start(model, api) {
             const output = outputs.get(id);
             if (output.textContent !== text) output.textContent = text;
         }
+    }
+    let activate = mount(model, api, render);
+    const submit = model.controls.find(control => control.role === "submit");
+    if (submit) return bindSearch(form, field, query => activate(submit.id, query), () => {
+        activate = mount(model, api, render);
     });
 }
 
@@ -188,6 +217,7 @@ export function buildWeb({model, module}, directory) {
     writeFileSync(join(directory, "application.mjs"), module);
     writeFileSync(join(directory, "start.mjs"), `import * as api from "./application.mjs";
 ${mount}
+${bindSearch}
 ${start}
 start(${JSON.stringify(model)}, api);
 `);
