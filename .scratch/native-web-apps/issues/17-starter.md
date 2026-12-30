@@ -6,8 +6,8 @@
 
 **Blocked by:** 05: Build both targets together
 
-**Status:** in-progress
+**Status:** done
 
-- [ ] Follow the published starter instructions in a clean environment without Rust. Check help, bundled guidance, editor errors and target diagnostics.
-- [ ] Document supported compiler and target combinations. Exercise the reference compiler separately where supported and check explicit refusals otherwise.
-- [ ] Repeat existing native executable, library, JavaScript and Wasm controls.
+- [x] Follow the published starter instructions in a clean environment without Rust. Check help, bundled guidance, editor errors and target diagnostics.
+- [x] Document supported compiler and target combinations. Exercise the reference compiler separately where supported and check explicit refusals otherwise.
+- [x] Repeat existing native executable, library, JavaScript and Wasm controls.
