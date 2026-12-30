@@ -289,6 +289,12 @@ Read `exports[id].proof.status` for each function. A successful preview
 can include failed or incomplete proofs. Inline proofs use the current
 contracts and require Z3.
 
+Put guides in `guides/*.md`. Link to an export with
+`[discount](#prices.discount)`. Use `gilt docs --include ../market` to
+search both packages offline. Repeat `--include` for more packages.
+Copy the whole `.gilt/docs` directory. `--json` covers one package and
+returns the original guide text under `guides`, keyed by project path.
+
 Map public symbols to exact test IDs in `package.examples`, for example
 `{"prices.discount":["src/prices.gilt::boundary"]}`. Use a same-file test
 such as `test boundary { discount(50) == 50 }` with numeric or Boolean

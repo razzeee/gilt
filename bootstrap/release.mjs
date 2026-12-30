@@ -18,15 +18,15 @@ function local(file) {
     return file;
 }
 
-function capture({root, manifest, files}) {
-    for (const dir of manifest.sources) local(dir);
-    const paths = ["gilt.json", ...files, manifest.verify.contracts, ...Object.values(manifest.verify.examples ?? {})];
+export function guidePaths(root) {
     const guides = join(root, "guides");
-    if (existsSync(guides)) {
-        for (const name of readdirSync(guides).sort())
-            if (name.endsWith(".md")) paths.push(`guides/${name}`);
-    }
-    const inputs = Object.fromEntries(paths.map(file => {
+    if (!existsSync(guides)) return [];
+    if (realpathSync(guides) !== guides) throw Error("linked package input: guides");
+    return readdirSync(guides).sort().filter(name => name.endsWith(".md")).map(name => `guides/${name}`);
+}
+
+export function readInputs(root, paths) {
+    return Object.fromEntries(paths.map(file => {
         const path = join(root, local(file));
         if (realpathSync(path) !== path) throw Error(`linked package input: ${file}`);
         const bytes = readFileSync(path);
@@ -34,6 +34,12 @@ function capture({root, manifest, files}) {
         if (!Buffer.from(text).equals(bytes)) throw Error(`${file}: expected UTF-8`);
         return [file, text];
     }));
+}
+
+function capture({root, manifest, files}) {
+    for (const dir of manifest.sources) local(dir);
+    const inputs = readInputs(root, ["gilt.json", ...files, manifest.verify.contracts,
+        ...Object.values(manifest.verify.examples ?? {}), ...guidePaths(root)]);
     if (!isDeepStrictEqual(JSON.parse(inputs["gilt.json"]), manifest)) throw Error("manifest changed during capture");
     return inputs;
 }
