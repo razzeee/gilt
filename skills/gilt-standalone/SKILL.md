@@ -18,6 +18,8 @@ Add guides in `guides/*.md`. Repeat `--include PROJECT` for a shared HTML
 preview. Copy the whole `.gilt/docs` directory to search offline.
 Use `gilt docs --store DIR` to preview a new version with release history.
 Read `exports[id].introduced` and `exports[id].history` with `--json`.
+Check `removals` for exports dropped in this version. Guide links to
+`index.html#main.discount` stay on the guide's release.
 Check each export's proof status. Missing Z3 leaves proofs incomplete.
 Use `package.examples` to map exports to exact same-file test IDs.
 Leave one blank line after the `//!` overview and put `///` directly above
@@ -31,12 +33,17 @@ Run `gilt package baseline --store DIR --json` with Node.js and Z3 to verify
 the candidate against its own contract map and read the last release.
 Use a trusted store outside the project. Only an explicit empty history
 allows a first release at 1.0.0. The command writes no release.
+Restore complete releases with their docs. gilt repeats verification on
+the stored inputs and checks the recorded API and proof results.
 
 Run `gilt package diff --store DIR --json` before editing the version.
 Read `minimum_version` only on success. Exit 3 means the comparison or
 verification is incomplete, even if a known change requires a major bump.
 Inspect `witness.allowed_by` for the revision that permits a call or result.
 An `allowed_result` can break a guarantee even if the body never returns it.
+An integer type change requires a major bump because typed callers need
+an exact match. An `unsafe_contract` witness gives a hypothetical input
+or result that prevents comparison.
 
 Run `gilt package bump --store DIR --json` to apply the minimum version.
 Check `updated` to see whether gilt changed `package.version` in `gilt.json`.
@@ -52,6 +59,7 @@ For one locked module and its direct caller, run
 `gilt package consumer --store DIR --workspace modules.json --locked 1.0.0 --baseline trusted.gilt --json`.
 Keep the reviewed caller contracts and tests in a separate trusted source.
 Check `locked` and `proposed` for failures. A pass covers only this workspace.
+An upgrade can fail when a called export disappears or changes type.
 Read `package.bump` separately.
 
 ## Try a file offline

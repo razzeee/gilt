@@ -1444,7 +1444,9 @@ Exit 0 means the comparison finished, even for a major change. Exit 3
 means evidence is incomplete. For example, a timeout or a changed promise
 on a union signature blocks the recommendation. The report keeps known
 changes and leaves `minimum_version` null. A candidate that violates its
-own contract fails verification before comparison.
+own contract fails verification before comparison. An `unsafe_contract`
+witness identifies the revision, clause and hypothetical input or result
+that made a contract expression unsafe to evaluate.
 
 ### Apply the minimum package version
 
@@ -1545,6 +1547,8 @@ checks the caller in private copies with each dependency. It holds the
 caller contracts and tests fixed. It leaves the workspace and store alone.
 `calls` names the caller and export. `existing_failure` means the locked
 check failed. `upgrade_failure` means only the proposed check failed.
+For example, the upgrade can remove an export or change its parameter
+type. The report keeps the locked calls so you can locate the break.
 Both exit 1. Exit 2 reports invalid inputs.
 
 Exit 0 covers the listed workspace under inline and modular proof.

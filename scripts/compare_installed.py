@@ -126,6 +126,14 @@ REJECTIONS = (
     "--changed-since with --reviewed-comments", "lint --changed-since without policy",
 )
 STANDALONE = {
+    "package api [PROJECT]": ("--json",),
+    "package baseline [PROJECT] --store DIR": ("--json",),
+    "package diff [PROJECT] --store DIR": ("--json",),
+    "package bump [PROJECT] --store DIR": ("--json",),
+    "package publish [PROJECT] --store DIR": ("--json",),
+    "package consumer [PROJECT] --store DIR --workspace MODULES.json --locked VERSION --baseline TRUSTED.gilt": ("--json",),
+    "docs [PROJECT]": ("--json", "--check", "--json --check", "--open", "--include PROJECT"),
+    "docs [PROJECT] --store DIR": ("--json", "--check", "--json --check", "--open", "--include PROJECT"),
     "preview FILE --workspace MODULES.json": ("--json",),
     "-h": (), "workspace --help": (), "build --help": (),
     "bootstrap OUTPUT": (), "bootstrap STAGE OUTPUT": (),

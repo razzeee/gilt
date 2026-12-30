@@ -296,7 +296,9 @@ Put guides in `guides/*.md`. Link to an export with
 search both packages offline. Repeat `--include` for more packages.
 Use `gilt docs --store DIR` to preview a new version against the primary
 package's trusted releases. With `--json`, read `exports[id].introduced`
-and `exports[id].history`. Without a store, the preview omits both fields.
+and `exports[id].history`. Check `removals` for exports dropped in this
+version. Without a store, the preview omits these fields. Guide links to
+`index.html#prices.discount` stay on the guide's release.
 Share the versioned HTML link. Source links download the full module.
 Copy the whole `.gilt/docs` directory. `--json` covers one package and
 returns the original guide text under `guides`, keyed by project path.
@@ -318,6 +320,8 @@ the latest release and verify the whole candidate against its own contract
 map. Keep the trusted store outside the project. The command checks for a
 newer version or 1.0.0 with an explicit empty history. It neither publishes
 the candidate nor checks compatibility. Keep exact review for ordinary edits.
+Restore complete releases with their docs. gilt repeats verification on
+the stored inputs and checks the recorded API and proof results.
 
 Run `gilt package diff --store DIR --json` before editing the version.
 Inspect `changes` and `minimum_version`. A completed major comparison
@@ -325,6 +329,9 @@ exits 0. Exit 3 blocks a version recommendation even if the report lists
 a breaking change. For integer and boolean promises, check `witness.inputs`
 and `witness.allowed_by`. An `allowed_result` shows what a contract permits.
 The function body may never return that value.
+An integer type change requires a major bump because typed callers need
+an exact match. An `unsafe_contract` witness gives a hypothetical input
+or result that prevents comparison.
 
 Run `gilt package bump --store DIR --json` to apply the minimum version.
 Check `updated` to see whether gilt changed `package.version` in `gilt.json`.
@@ -342,6 +349,7 @@ List the exact locked module first and the caller with `"imports":[0]` second.
 Supply the reviewed caller source separately. Keep its contracts and tests
 fixed. Read `locked`, `proposed` and `calls`. Exit 3 means incomplete coverage.
 Success covers this workspace only. The package keeps its own `package.bump`.
+An upgrade can fail when a called export disappears or changes type.
 
 Use `second/gilt-driver prove examples/broken.gilt --json` to inspect a failure.
 Standalone `prove` and single-file `build` report source errors with `source`, `start`,

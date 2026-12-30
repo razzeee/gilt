@@ -14,6 +14,13 @@ FILE_CHECKS = {
 }
 
 FIXTURES = {
+    "package api": "Export byte identity and keep its helper private. Check the signature, range and dependencies.",
+    "package baseline": "Verify 1.0.0 against an empty external history. Reject a partial restore of its published docs.",
+    "package diff": "Narrow the discount limit from 50 to 30. Require a major change and a witness between 31 and 50.",
+    "package bump": "Widen the limit from 50 to 100 at 1.0.0. Expect only a version edit to 1.1.0 and no second edit.",
+    "package publish": "Publish an approved 1.0.0. Reject version reuse and compare all stored bytes with the first publication.",
+    "package consumer": "Reduce a limit to 30. Check callers capped at 30 and 31. Expect success and upgrade failure respectively.",
+    "docs": "Check the discount signature, description, example and proof scope against the public source.",
     "usage": "Compare both streams and exit with the reviewed command synopsis, including option spelling.",
     "--version": "Compare the printed version with the pinned release and require empty stderr.",
     "-V": "Require identical version text and exit status to the reviewed long form.",
@@ -126,6 +133,13 @@ def check_for(group, entry, task):
     if task == "proof" and "--modular" in entry:
         task = "modular"
     text = FIXTURES[entry] if entry in FIXTURES else FIXTURES[task]
+    if task == "docs":
+        if "--store" in entry:
+            text += " Check the introduction version and previous promise against release 1.0.0."
+        if "--open" in entry:
+            text += " Check that xdg-open receives the generated index."
+        if "--include" in entry:
+            text += " Find both packages in offline search."
     if group == "standalone" and entry.startswith(("build SOURCE", "build --source")):
         text += " Use a fresh --out directory."
         if "--source" in entry:
@@ -168,6 +182,8 @@ def check_for(group, entry, task):
                 continue
             if flag == "--check" and entry.startswith("obligation"):
                 detail = "Alter a certificate step and require rejection."
+            if flag == "--check" and task == "docs":
+                detail = "Break a guide link. Require exit 1, its byte range and unchanged project files."
             text += " " + detail
     return text
 
@@ -405,6 +421,17 @@ def follow_up():
         "reject build --source FILE --trusted-ref MISSING": "Select src/main.gilt with an unresolved Git revision.",
     }
     standalone["prove SOURCE --modular --recheck SOURCE --json"] = "cache"
+    for action in ("api", "baseline", "diff", "bump", "publish", "consumer"):
+        request = f"package {action} [PROJECT]"
+        if action != "api":
+            request += " --store DIR"
+        if action == "consumer":
+            request += " --workspace MODULES.json --locked VERSION --baseline TRUSTED.gilt"
+        for suffix in ("", " --json"):
+            standalone[request + suffix] = f"package {action}"
+    for store in ("", " --store DIR"):
+        for suffix in ("", " --json", " --open", " --include PROJECT", " --check", " --json --check"):
+            standalone[f"docs [PROJECT]{store}{suffix}"] = "docs"
     for baseline in ("SOURCE", "JSON"):
         for suffix in ("", " --json"):
             options = f"--baseline {baseline}{suffix}"

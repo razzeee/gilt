@@ -205,8 +205,8 @@ gilt -V
 gilt skills
 gilt init DIR --app counter|checklist|catalog
 gilt replay PROJECT [BUTTON ...]
-gilt docs [PROJECT] [--store DIR] [--include PROJECT ...] [--open]
-gilt docs [PROJECT] [--store DIR] [--json]
+gilt docs [PROJECT] [--store DIR] [--include PROJECT ...] [--open | --check]
+gilt docs [PROJECT] [--store DIR] [--json] [--check]
 gilt package consumer [PROJECT] --store DIR --workspace MODULES.json --locked VERSION --baseline TRUSTED.gilt [--json]
 gilt package api [PROJECT] [--json]
 gilt package baseline [PROJECT] --store DIR [--json]
@@ -1001,6 +1001,18 @@ print({step.stdout!r}, end="")
     def test_claimed_pass_without_observations_is_not_evidence(self):
         report = comparison.audit({"check boundary.gilt --json": {"status": "passing"}})
         self.assertIn("check FILE --json", report["blocking"]["default_promotion"]["production"])
+
+    def test_release_checks_need_installed_observations(self):
+        report = comparison.audit({})
+        for request in ("package api [PROJECT]", "package baseline [PROJECT] --store DIR",
+                        "package diff [PROJECT] --store DIR", "package bump [PROJECT] --store DIR",
+                        "package publish [PROJECT] --store DIR",
+                        "package consumer [PROJECT] --store DIR --workspace MODULES.json --locked VERSION --baseline TRUSTED.gilt",
+                        "docs [PROJECT]", "docs [PROJECT] --store DIR"):
+            for suffix in ("", " --json"):
+                self.assertEqual(report["inventory"]["standalone"][request + suffix], "untested")
+        for suffix in (" --check", " --json --check", " --open", " --include PROJECT"):
+            self.assertEqual(report["inventory"]["standalone"]["docs [PROJECT]" + suffix], "untested")
 
     def test_review_covers_each_inventory_entry_in_both_directions(self):
         report = comparison.audit({})
