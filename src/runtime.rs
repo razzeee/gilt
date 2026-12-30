@@ -663,6 +663,19 @@ impl Block {
     }
 }
 
+fn service_path(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "store" => "std.v1.store",
+        "output" => "std.v1.output",
+        "clock" => "std.v1.clock",
+        "stream" => "std.v1.stream",
+        "file" => "std.v1.file",
+        "http" => "std.v1.http",
+        "tcp" => "std.v1.tcp",
+        _ => return None,
+    })
+}
+
 pub use unsupported_services as unsupported_output;
 
 pub fn unsupported_services(source: &str, target: &str) -> Option<Diagnostic> {
@@ -1099,16 +1112,7 @@ impl Parser<'_> {
                     return Err(self.error(expected));
                 }
             }
-            let service = match self.peek() {
-                "store" => "std.v1.store",
-                "output" => "std.v1.output",
-                "clock" => "std.v1.clock",
-                "stream" => "std.v1.stream",
-                "file" => "std.v1.file",
-                "http" => "std.v1.http",
-                "tcp" => "std.v1.tcp",
-                _ => return Err(self.error(expected)),
-            };
+            let service = service_path(self.peek()).ok_or_else(|| self.error(expected))?;
             if self.services.imports.contains(&service) {
                 return Err(self.error("duplicate service import"));
             }

@@ -72,6 +72,9 @@ struct Graph {
     packages: BTreeMap<String, Value>,
     exports: Imports,
     program: syntax::Program,
+    linked: String,
+    modules: Vec<String>,
+    locations: Vec<Location>,
     blocks: Vec<RuntimeBlock>,
 }
 
@@ -119,6 +122,9 @@ impl Graph {
         }
         if expected.is_none() {
             self.trusted_native = manifest.trusted_native;
+            if let Some(package) = &manifest.package {
+                self.roots.insert(package.name.clone(), root.to_owned());
+            }
         }
         let digest = hash(text);
         let mut node = json!({"manifest_sha256":digest,"dependencies":manifest.dependencies,"package":manifest.package});
@@ -155,16 +161,19 @@ impl Graph {
                 .join(&d.path)
                 .canonicalize()
                 .map_err(|e| format!("{label}: {e}"))?;
+            if self.active.contains(&path) {
+                return Err(format!("{label}: dependency cycle"));
+            }
             if let Some(old) = self.roots.get(name) {
                 if *old != path {
                     return Err(format!("{label}: duplicate package name"));
                 }
                 continue;
             }
+            self.roots.insert(name.clone(), path.clone());
             let (node, _) = self
                 .visit(&path, Some(name))
                 .map_err(|e| format!("{label} -> {e}"))?;
-            self.roots.insert(name.clone(), path);
             self.packages.insert(name.clone(), node);
         }
         if let (Some(name), Some(package)) = (expected, &manifest.package) {
@@ -194,14 +203,18 @@ impl Graph {
                     if dir.is_absolute() {
                         return Err(format!("{label}: expected a relative source root"));
                     }
-                    let file = if root.join(dir).is_file()
-                        && dir.file_stem() == Some(module.as_ref())
+                    let file = if dir.file_stem() == Some(module.as_ref())
                         && dir.extension().is_some_and(|ext| ext == "gilt")
                     {
                         dir.clone()
                     } else {
                         dir.join(format!("{module}.gilt"))
                     };
+                    let legacy = root.join(&file).with_extension("proof");
+                    if legacy.is_file() {
+                        crate::validate_source_path(&legacy)
+                            .map_err(|e| format!("{label}: {e}"))?;
+                    }
                     if root.join(&file).is_file() {
                         files.push(file);
                     }
@@ -267,7 +280,11 @@ impl Graph {
                 return Err(invalid());
             }
             let label = format!("import {path} at byte {at}");
-            if name != "std" {
+            if name == "std" {
+                if super::service_path(symbol) != Some(path.as_str()) {
+                    return Err(format!("{label}: unknown runtime service"));
+                }
+            } else {
                 if !deps.iter().any(|d| d.name == name) {
                     return Err(format!("{label}: undeclared dependency `{name}`"));
                 }
@@ -296,7 +313,8 @@ impl Graph {
         export: &Export,
         native: bool,
     ) -> Result<Value, String> {
-        let all = tokenize(source, false, true).map_err(|d| d.message)?;
+        let render = |d: crate::Diagnostic| format!("{}: {}", d.location(source), d.message);
+        let all = tokenize(source, false, true).map_err(render)?;
         let mut tokens = all.as_slice();
         let (mut names, paths) = self.imports(&mut tokens, deps)?;
         if tokens[0].text == "runtime" {
@@ -365,12 +383,17 @@ impl Graph {
         if paths.iter().any(|p| p.starts_with("std.")) {
             return Err("pure modules cannot import runtime services".into());
         }
-        let body = &source[tokens[0].start..];
-        let mut unit = syntax::parse(body).map_err(|d| d.message)?;
+        let offset = tokens[0].start;
+        let original = |mut d: crate::Diagnostic| {
+            d.start += offset;
+            d.end += offset;
+            render(d)
+        };
+        let mut unit = syntax::parse(&source[offset..]).map_err(original)?;
         unit.require_builtin_types("local package")
             .and_then(|_| unit.reject_strings("local package"))
             .and_then(|_| unit.reject_floats("local package"))
-            .map_err(|d| d.message)?;
+            .map_err(original)?;
         let mut headers = syntax::Program::default();
         for (name, &symbol) in &names {
             let Symbol::Function(id) = symbol else {
@@ -384,7 +407,7 @@ impl Graph {
             &mut unit,
             std::iter::once(crate::workspace_manifest::signatures(&headers).as_str()),
         )
-        .map_err(|d| d.message)?;
+        .map_err(original)?;
         let mut public = BTreeMap::new();
         for (i, f) in unit.functions.iter().enumerate() {
             let id = self.program.functions.len() + i;
@@ -414,19 +437,22 @@ impl Graph {
         if public.len() != export.symbols.len() {
             return Err("duplicate public symbol".into());
         }
-        let mut linked = String::new();
+        let module = self.modules.len();
+        self.modules.push(prefix.into());
         for pair in tokens.windows(2) {
             let text = pair[0].text;
+            self.locations
+                .push(Location::new(self.linked.len(), Some(module), &pair[0]));
             if let Some(Symbol::Function(id)) = names.get(text).filter(|_| pair[1].text == "(") {
-                linked.push_str(&format!("pkgfn{id}"));
+                self.linked.push_str(&format!("pkgfn{id}"));
             } else {
-                linked.push_str(text);
+                self.linked.push_str(text);
             }
-            linked.push(' ');
+            self.linked.push(' ');
         }
-        let unit = syntax::parse(&linked).map_err(|d| d.message)?;
+        let interface = json!({"imports":paths,"exports":public});
         self.program.functions.extend(unit.functions);
-        Ok(json!({"imports":paths,"exports":public}))
+        Ok(interface)
     }
 
     fn compile(
@@ -443,7 +469,13 @@ impl Graph {
         }
         let offset = source.len();
         source += &expanded.body;
-        engine::validate(&mut self.program).map_err(|d| d.message)?;
+        let linked_error = |d: crate::Diagnostic| {
+            Location::render(&self.locations, d, 0, |id| (&self.modules[id], 0))
+        };
+        if !self.linked.is_empty() {
+            self.program.functions = syntax::parse(&self.linked).map_err(linked_error)?.functions;
+        }
+        engine::validate(&mut self.program).map_err(linked_error)?;
         let mut definitions=native::functions(&self.program,"#ifdef GILT_TASK_TRACE\n#error local packages do not support task tracing\n#endif\n#define checked package_checked\nstatic _Noreturn void trap(void) { fail(\"package arithmetic out of range\"); }\n".into())?;
         definitions.push_str("#undef checked\n");
         let mut calls = BTreeMap::new();
@@ -469,22 +501,9 @@ impl Graph {
             definitions += &binding.definitions();
         }
         let program = parse_linked(&source, false, Some(&calls), definitions).map_err(|d| {
-            let at = d.start.saturating_sub(offset);
-            let index = expanded
-                .locations
-                .partition_point(|(start, ..)| *start <= at);
-            let Some((_, block, position, text)) = expanded.locations.get(index.saturating_sub(1))
-            else {
-                return d.message;
-            };
-            let (name, start) = block.map_or(("program", 0), |id| {
+            Location::render(&expanded.locations, d, offset, |id| {
                 (self.blocks[id].path.as_str(), self.blocks[id].start)
-            });
-            format!(
-                "{name} at byte {} `{text}`: {}",
-                start + position,
-                d.message
-            )
+            })
         })?;
         Ok(Compilation {
             binding: self
@@ -522,13 +541,50 @@ fn arguments(tokens: &[Token<'_>], i: &mut usize) -> Result<Vec<String>, String>
     Ok(args)
 }
 
+struct Location {
+    generated: usize,
+    origin: Option<usize>,
+    position: usize,
+    text: String,
+}
+
+impl Location {
+    fn new(generated: usize, origin: Option<usize>, token: &Token<'_>) -> Self {
+        Self {
+            generated,
+            origin,
+            position: token.start,
+            text: token.text.into(),
+        }
+    }
+
+    fn render<'a>(
+        locations: &[Self],
+        d: crate::Diagnostic,
+        offset: usize,
+        origin: impl FnOnce(usize) -> (&'a str, usize),
+    ) -> String {
+        let index = locations.partition_point(|loc| loc.generated + offset <= d.start);
+        let Some(loc) = locations[..index].last() else {
+            return d.message;
+        };
+        let (name, start) = loc.origin.map_or(("program", 0), origin);
+        format!(
+            "{name} at byte {} `{}`: {}",
+            start + loc.position,
+            loc.text,
+            d.message
+        )
+    }
+}
+
 #[derive(Default)]
 struct Expansion {
     body: String,
     services: BTreeSet<String>,
     called: BTreeSet<usize>,
     serial: usize,
-    locations: Vec<(usize, Option<usize>, usize, String)>,
+    locations: Vec<Location>,
 }
 
 impl Expansion {
@@ -560,7 +616,7 @@ impl Expansion {
             }
             let text = tokens[i].text;
             self.locations
-                .push((self.body.len(), block_id, tokens[i].start, text.into()));
+                .push(Location::new(self.body.len(), block_id, &tokens[i]));
             let field = i > 0 && tokens[i - 1].text == ".";
             let next = tokens[i + 1].text;
             if text.starts_with("pkgcall")

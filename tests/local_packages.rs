@@ -164,6 +164,129 @@ fn package_borrows_a_store_owner_and_reports_progress() {
 }
 
 #[test]
+fn reserve_package_names_until_the_graph_is_complete() {
+    let temp = tree();
+    let root = temp.path();
+    let edit = |name: &str, change: fn(&mut Value)| {
+        let file = root.join(name).join("gilt.json");
+        let mut m = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        change(&mut m);
+        fs::write(file, m.to_string()).unwrap();
+    };
+    edit("base", |m| m["package"]["name"] = json!("middle"));
+    edit("middle", |m| m["dependencies"][0]["name"] = json!("middle"));
+    fs::write(
+        root.join("middle/src/math.gilt"),
+        "import middle.math.inc; fn answer(x:u8)->u8 { inc(x) }",
+    )
+    .unwrap();
+    let error = invoke(root, &["--out", "bad"], false);
+    assert!(
+        error.contains("duplicate package name") && error.contains("../base"),
+        "{error}"
+    );
+    assert!(!root.join("app/bad").exists());
+    edit("middle", |m| {
+        m["dependencies"][0]["path"] = json!("../middle")
+    });
+    assert!(invoke(root, &["--check"], false).contains("cycle"));
+}
+
+#[test]
+fn diamond_links_one_shared_package() {
+    let temp = tree();
+    let root = temp.path();
+    fs::create_dir_all(root.join("other/src")).unwrap();
+    fs::copy(
+        root.join("middle/src/math.gilt"),
+        root.join("other/src/math.gilt"),
+    )
+    .unwrap();
+    let manifest = fs::read_to_string(root.join("middle/gilt.json")).unwrap();
+    fs::write(
+        root.join("other/gilt.json"),
+        manifest.replace("middle", "other"),
+    )
+    .unwrap();
+    let path = root.join("app/gilt.json");
+    let mut m: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    m["dependencies"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"name":"other","path":"../other"}));
+    fs::write(path, m.to_string()).unwrap();
+    let build = report(root, &["--out", "diamond"]);
+    assert_eq!(
+        build["dependency_graph"]["packages"]
+            .as_object()
+            .unwrap()
+            .len(),
+        3
+    );
+    assert_eq!(
+        Command::new(root.join("app/diamond/program"))
+            .output()
+            .unwrap()
+            .stdout,
+        b"42\n"
+    );
+}
+
+#[test]
+fn legacy_module_requires_rename_even_beside_current_source() {
+    let temp = tree();
+    let root = temp.path();
+    let file = root.join("base/src/math.gilt");
+    fs::copy(&file, file.with_extension("proof")).unwrap();
+    for collision in [true, false] {
+        if !collision {
+            fs::remove_file(&file).unwrap();
+        }
+        let error = invoke(root, &["--check"], false);
+        for expected in ["base/src/math.proof", "rename", "base/src/math.gilt"] {
+            assert!(error.contains(expected), "{error}");
+        }
+    }
+}
+
+#[test]
+fn diagnostic_locations_refer_to_original_imports_and_function_bodies() {
+    let temp = tree();
+    let root = temp.path();
+    let app = root.join("app/src/math.gilt");
+    let module = root.join("middle/src/math.gilt");
+    let source =
+        "program { import middle.math.answer; import std.v1.typo; let x=0; print(answer(x)); }";
+    fs::write(&app, source).unwrap();
+    let error = invoke(root, &["--check"], false);
+    assert!(error.contains("import std.v1.typo at byte 37"), "{error}");
+    fs::write(
+        &app,
+        "program { import middle.math.answer; let x=0; answer(x); }",
+    )
+    .unwrap();
+    fs::write(
+        &module,
+        "import base.math.inc; import std.v1.typo; runtime answer(x) { x=1; }",
+    )
+    .unwrap();
+    let error = invoke(root, &["--check"], false);
+    assert!(
+        error.contains("src/math.gilt") && error.contains("import std.v1.typo at byte 22"),
+        "{error}"
+    );
+    let broken =
+        "import base.math.inc;\nfn helper(x:u8)->u8 { inc(x) }\nfn answer(x:u8)->u8 { x + }";
+    fs::write(&module, broken).unwrap();
+    let error = invoke(root, &["--check"], false);
+    let at = broken.rfind('}').unwrap();
+    assert!(
+        error.contains(&format!("bytes {at}..{} `}}`", at + 1)),
+        "{error}"
+    );
+}
+
+#[test]
 fn diagnose_local_declarations_before_publication() {
     for (deps, source, problem) in [
         (json!([]), "import base.math.inc;", "undeclared dependency"),
