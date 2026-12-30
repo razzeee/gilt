@@ -4,7 +4,7 @@ from pathlib import Path
 
 from compiler_version import reference_version
 import installed_workflows as workflows
-from installed_builds import OUTPUT, runtime_failure, stage_digest
+from installed_builds import BUILD, OUTPUT, SHARED, Build, runtime_failure, stage_digest
 from linux_manifest import digest
 from linux_notices import strict_json
 from release_policy import require_compatibility
@@ -42,6 +42,9 @@ def cases(producer=""):
                  "vacuous precondition", "exhaustive domain above 65536", "unsupported exhaustive domain"):
         yield name, exhaustive[name][1]
     yield from scalar_cases()
+    yield "verified Wasm byte", [Build(BUILD + " --target wasm --emit module --out app", SHARED, ("wasm",), "c")]
+    yield "runtime modules", [Build("runtime identity.gilt --emit module --out app",
+                                    {"identity.gilt": "fn identity(x:u8)->u8 {x}\n"}, ("web", "wasm"), "c")]
     reviewed = workflows.reviewed(producer)
     for name in ("check [PATH] --json", "test [PATH] --failed --jsonl",
                  "verify [PATH] --trusted-ref REF --json", "prove FILE --baseline FILE --json",
@@ -84,7 +87,7 @@ def failure(role, step, row, contract):
         if step.retry is not workflows.Retry.UNCHECKED:
             detail = detail or mismatch("retry", step.retry, row.get("retry"))
     else:
-        if step.command.startswith("runtime "):
+        if step.command.startswith("runtime ") and "native" in step.targets:
             if not detail and "results" in row:
                 detail = runtime_failure(row["results"])
             if not detail:

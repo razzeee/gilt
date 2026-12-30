@@ -1,6 +1,7 @@
 program {
     let smt = 0;
-    let module = arg_is(3,"module");
+    let runtime_module = arg_is(3,"runtime-module");
+    let module = arg_is(3,"module") || runtime_module;
     let web = module || arg_is(3,"diagnose-js");
     let js = arg_is(3,"js") || module;
     let wasm = arg_is(3,"wasm");
@@ -585,7 +586,7 @@ program {
                 }
             }
             if (js || wasm || direct || object || diagnose_target) && word[scan] >= 16 && word[scan] <= f64 &&
-               (web == 0 || word[scan] >= f32) {
+               ((web || wasm || arg_is(3,"diagnose-wasm")) == 0 || word[scan] >= f32) {
                 write(first[scan]); write(" "); write(last[scan]);
                 if word[scan] >= f32 { print(" use the native C backend for f32 or f64"); }
                 else { print(" use the native C backend for signed integers and u32"); }
@@ -719,6 +720,10 @@ program {
                 if req { post = pos; }
             }
             let tail = decreases[pos];
+            if runtime_module && (before || after || tail) {
+                print("!runtime module does not support contracts or recursion");
+                assert(0);
+            }
             recursive[id] = tail;
             let measure = 0;
             if tail {
@@ -993,7 +998,7 @@ program {
                     if result_type < 16 {
                         if result_type/4 == 3 || result_type%4 == 3 { write("WidePair "); } else { write("Pair "); }
                     } else {
-                        if result_type < 20 { write("long long "); }
+                        if result_type < 20 { if wasm && result_type < 19 { write("int "); } else { write("long long "); } }
                         else { if result_type == string_type { write("gilt_utf8 "); }
                         else { if result_type == wide || result_type == f64 { write("U "); } else { write("unsigned "); } } }
                     }
@@ -1011,7 +1016,7 @@ program {
                         if t < 16 {
                             if t/4 == 3 || t%4 == 3 { write("WidePair "); } else { write("Pair "); }
                         } else {
-                            if t < 20 { write("long long "); }
+                            if t < 20 { if wasm && t < 19 { write("int "); } else { write("long long "); } }
                             else { if t == string_type { write("gilt_utf8 "); }
                             else { if t == wide || t == f64 { write("U "); } else { write("unsigned "); } } }
                         }
@@ -1490,7 +1495,7 @@ program {
                         } else {
                             if from_int == 0 { operator[n] = 277+(source == f64); }
                         }
-                        if direct || js || wasm { assert(source == short && ty[n] == small); }
+                        if direct || js { assert(source == short && ty[n] == small); }
                     }
                     if degree[n] >= 2 && op != 2 && op != 260 {
                         if op == if_kw { assert(ty[base] == boolean); base = base+1; }
@@ -2079,12 +2084,9 @@ program {
                                 if op == narrow {
                                     if smt { write("(narrow "); write(limit); }
                                     if native {
-                                        if wasm { write("calc(43,255ULL,0ULL,"); }
-                                        else {
-                                            write("convert_checked(");
-                                            if ty[n] < 20 { write("-"); write(limit); write("LL-1"); } else { write("0"); }
-                                            write(","); write(limit); write("ULL,");
-                                        }
+                                        write("convert_checked(");
+                                        if ty[n] < 20 { write("-"); write(limit); write("LL-1"); } else { write("0"); }
+                                        write(","); write(limit); write("ULL,");
                                     }
                                     if js { write("calc(43,255n,0n,"); }
                                 }

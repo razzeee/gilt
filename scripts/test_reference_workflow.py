@@ -81,6 +81,8 @@ test formatting_uses_the_first_supported_position_encoding ... ok
         for backend in ("c", "direct"):
             self.assertTrue(any(f"--emit exe --backend {backend}" in command for command in commands))
         self.assertIn("runtime inc.gilt --backend c --out app", commands)
+        self.assertIn("build identity.gilt --baseline trusted.json --target wasm --emit module --out app", commands)
+        self.assertIn("runtime identity.gilt --emit module --out app", commands)
 
     def test_exact_tagged_identity_parity_needs_no_exception(self):
         name = "unsupported exhaustive domain"

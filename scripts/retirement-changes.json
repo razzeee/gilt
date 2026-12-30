@@ -15,6 +15,13 @@
       "tool": "editor",
       "need": "Reject malformed LSP messages before they replace open documents or advance their versions.",
       "test": "scripts/test_self_host.py:test_installed_editor"
+    },
+    {
+      "before": "01bd2f536c05dc49c1147fb87ef9975822a5b817de90489f56a9f0d6bc9fcd87",
+      "after": "694dd466820892287a0b8ead1e5ec78082fd3f291a8063a5e80e2e677f06ebb4",
+      "kind": "compatibility",
+      "need": "Preserve the Wasm integer ABI and checked conversions for verified builds and publish both runtime modules without claiming a source proof.",
+      "test": "scripts/test_self_host.py:test_runtime_wasm_module"
     }
   ]
 }

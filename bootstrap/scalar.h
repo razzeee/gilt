@@ -67,6 +67,8 @@ static inline __int128 reading_to_int(U max, unsigned is_signed, unsigned wide, 
     return (__int128)v;
 }
 
+#endif
+
 static inline __int128 convert_checked(__int128 min, __int128 max, __int128 value) {
     if (value < min || value > max) __builtin_trap();
     return value;
@@ -74,6 +76,27 @@ static inline __int128 convert_checked(__int128 min, __int128 max, __int128 valu
 
 static inline long long signed_calc(unsigned op, long long max, __int128 a, __int128 b) {
     __int128 value;
+#ifdef __wasm__
+    long long x = a, y = b;
+    switch (op) {
+        case 43: value = a + b; break;
+        case 45: value = a - b; break;
+        case 42: {
+            U left = x < 0 ? 0ULL - x : (U)x;
+            U right = y < 0 ? 0ULL - y : (U)y;
+            U limit = (U)max + ((x < 0) != (y < 0));
+            if (left && right > limit / left) __builtin_trap();
+            return x * y;
+        }
+        case 47:
+            if (!y || (x == -max - 1 && y == -1)) __builtin_trap();
+            return x / y;
+        case 37:
+            if (!y) __builtin_trap();
+            return y == -1 ? 0 : x % y;
+        default: __builtin_trap();
+    }
+#else
     switch (op) {
         case 43: value = a + b; break;
         case 45: value = a - b; break;
@@ -82,9 +105,9 @@ static inline long long signed_calc(unsigned op, long long max, __int128 a, __in
         case 37: if (!b) __builtin_trap(); value = a % b; break;
         default: __builtin_trap();
     }
+#endif
     return convert_checked(-max - 1, max, value);
 }
-#endif
 
 static inline U calc(unsigned op, U max, U a, U b) {
     U value;

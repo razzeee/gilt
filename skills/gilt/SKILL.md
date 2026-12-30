@@ -796,7 +796,10 @@ payload type. Wasm uses an `i32` tag and an `i64` payload if either case holds a
 unsigned ones. Tag 0 means `None` or `Ok`, tag 1 means `Some` or
 `Err`. Supply zero for the empty payload, `0n` in JavaScript.
 
-Run `gilt runtime examples/transfer_result.gilt --emit module --out modules`
+With the installed compiler, use `gilt runtime input.gilt --emit module --out modules`
+for pure functions that both targets accept. This needs Node.js, Clang with
+Wasm multivalue support and `wasm-ld`. For named records, use the production
+compiler. Run `gilt runtime examples/transfer_result.gilt --emit module --out modules`
 to export `program.mjs` and `program.wasm` together. This mode checks
 inputs and arithmetic at runtime. It rejects contracts, generic functions and recursion
 and provides no source proof or translation validation.
