@@ -164,22 +164,6 @@ impl NativeLibrary {
 }
 
 impl Parser<'_> {
-    fn borrowed_range(&mut self, access: Access) -> Parsed<(String, String)> {
-        self.expect(",")?;
-        let name = self.peek().to_owned();
-        if !self.bytes.contains(&name) {
-            return Err(self.error("expected a fixed bytes array"));
-        }
-        self.access(&name, self.tokens[self.i].start, access)?;
-        self.i += 1;
-        self.expect(",")?;
-        let start = self.expr(1)?;
-        self.expect(",")?;
-        let len = self.expr(1)?;
-        let args = format!("v_{name},sizeof v_{name},{start},{len}");
-        Ok((name, args))
-    }
-
     pub(super) fn native_binding(&mut self, name: String) -> Parsed<(String, Step)> {
         if self.in_scope()
             || self.in_helper
@@ -212,8 +196,12 @@ impl Parser<'_> {
                 if op == "step" {
                     self.expect(",")?;
                     let code = self.expr(1)?;
-                    let (input, src) = self.borrowed_range(Access::Read)?;
-                    let (output, dst) = self.borrowed_range(Access::Write)?;
+                    self.expect(",")?;
+                    let (input, src) =
+                        self.borrowed_range(Access::Read, "expected a fixed bytes array")?;
+                    self.expect(",")?;
+                    let (output, dst) =
+                        self.borrowed_range(Access::Write, "expected a fixed bytes array")?;
                     if input == output {
                         return Err(self.error("native input and output must be distinct arrays"));
                     }

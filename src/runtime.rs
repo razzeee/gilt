@@ -2740,6 +2740,21 @@ if(refusal_{at}==STORAGE_OK) {{
         self.stdin_format = Some(format);
         Ok(())
     }
+    fn borrowed_range(&mut self, access: Access, expected: &str) -> Parsed<(String, String)> {
+        let name = self.peek().to_owned();
+        if !self.bytes.contains(&name) {
+            return Err(self.error(expected));
+        }
+        self.access(&name, self.tokens[self.i].start, access)?;
+        self.i += 1;
+        self.expect(",")?;
+        let start = self.expr(1)?;
+        self.expect(",")?;
+        let len = self.expr(1)?;
+        let args = format!("v_{name},sizeof v_{name},{start},{len}");
+        Ok((name, args))
+    }
+
     fn transfer_call(&self) -> bool {
         matches!(self.peek(), "store" | "stream" | "file" | "http" | "tcp")
             && !self.vars.contains_key(self.peek())

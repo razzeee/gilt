@@ -57,23 +57,22 @@ impl Parser<'_> {
                 let owner = self.tcp_owner()?;
                 self.expect(",")?;
                 let (write, source) = if self.is_store() {
-                    ("tcp_write_store", format!("&v_{}", self.store_owner()?))
+                    let store = self.store_owner()?;
+                    self.expect(",")?;
+                    let start = self.expr(1)?;
+                    self.expect(",")?;
+                    let count = self.expr(1)?;
+                    ("tcp_write_store", format!("&v_{store},{start},{count}"))
                 } else {
-                    let data = self.peek().to_owned();
-                    if !self.bytes.contains(&data) {
-                        return Err(self.error("expected a fixed bytes array or store owner"));
-                    }
-                    self.access(&data, self.tokens[self.i].start, Access::Read)?;
-                    self.i += 1;
-                    ("tcp_write_array", format!("v_{data},sizeof v_{data}"))
+                    let (_, range) = self.borrowed_range(
+                        Access::Read,
+                        "expected a fixed bytes array or store owner",
+                    )?;
+                    ("tcp_write_array", range)
                 };
                 self.expect(",")?;
-                let start = self.expr(1)?;
-                self.expect(",")?;
-                let count = self.expr(1)?;
-                self.expect(",")?;
                 let end = self.deadline_name()?;
-                format!("{write}(&v_{owner},{source},{start},{count},v_{end})")
+                format!("{write}(&v_{owner},{source},v_{end})")
             }
             _ => format!("tcp_close(&v_{})", self.tcp_owner()?),
         };

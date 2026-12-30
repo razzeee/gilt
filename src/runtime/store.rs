@@ -52,17 +52,9 @@ impl Parser<'_> {
             match op.as_str() {
                 "append" => {
                     self.expect(",")?;
-                    let data = self.peek().to_owned();
-                    if !self.bytes.contains(&data) {
-                        return Err(self.error("expected a fixed bytes array"));
-                    }
-                    self.access(&data, self.tokens[self.i].start, Access::Read)?;
-                    self.i += 1;
-                    self.expect(",")?;
-                    let start = self.expr(1)?;
-                    self.expect(",")?;
-                    let size = self.expr(1)?;
-                    args += &format!(",v_{data},sizeof v_{data},{start},{size}");
+                    let (_, range) =
+                        self.borrowed_range(Access::Read, "expected a fixed bytes array")?;
+                    args += &format!(",{range}");
                 }
                 "decimal" | "hex" => {
                     self.expect(",")?;
