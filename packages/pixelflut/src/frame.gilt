@@ -1,0 +1,60 @@
+import std.v1.store;
+
+runtime encode(frame, rgba, size, width, height, left, top, pixels, last, ok, written) {
+    bytes syntax[4];
+    syntax[0] = 80;
+    syntax[1] = 88;
+    syntax[2] = 32;
+    syntax[3] = 10;
+    written = 0;
+    let limit = 18446744073709551615;
+    ok = width > 0 && height > 0 && size % 4 == 0;
+    if ok {
+        ok = width <= limit / height && left <= limit - (width - 1) && top <= limit - (height - 1);
+    }
+    if ok {
+        let total = width * height;
+        ok = pixels <= total;
+        if ok {
+            let remaining = total - pixels;
+            ok = size / 4 <= remaining && (last == 0 || size / 4 == remaining);
+        }
+    }
+    if ok {
+        let range = store.append(frame, rgba, size, 0);
+        ok = range.ok;
+    }
+    let i = 0;
+    while ok && i < size {
+        let alpha = rgba[i + 3];
+        if alpha != 0 {
+            let prefix = store.append(frame, syntax, 0, 3);
+            let x = store.decimal(frame, left + pixels % width);
+            let gap = store.append(frame, syntax, 2, 1);
+            let y = store.decimal(frame, top + pixels / width);
+            let space = store.append(frame, syntax, 2, 1);
+            let red = store.hex(frame, rgba[i]);
+            let green = store.hex(frame, rgba[i + 1]);
+            let blue = store.hex(frame, rgba[i + 2]);
+            ok = prefix.ok && x.ok && gap.ok && y.ok && space.ok && red.ok && green.ok && blue.ok;
+            if alpha < 255 {
+                let opacity = store.hex(frame, alpha);
+                ok = ok && opacity.ok;
+            }
+            let newline = store.append(frame, syntax, 3, 1);
+            ok = ok && newline.ok;
+        }
+        pixels = pixels + 1;
+        i = i + 4;
+    }
+    if ok && last {
+        let sealed = store.seal(frame);
+        ok = sealed.ok;
+        if ok {
+            written = sealed.count;
+        }
+    }
+    if ok == 0 {
+        let discarded = store.release(frame);
+    }
+}

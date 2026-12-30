@@ -1,0 +1,10 @@
+{
+  "edition": 1,
+  "sources": ["src"],
+  "verify": {"contracts": "contracts.json", "proof": "required"},
+  "package": {
+    "name": "pixelflut",
+    "version": "1.0.0",
+    "exports": [{"module": "frame", "symbols": ["encode"]}]
+  }
+}
