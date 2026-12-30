@@ -101,6 +101,14 @@ The [native runtime library](#return-records-to-c) and
 stage, run `stage/gilt-driver samples inventory.gilt` to check both
 examples and `stage/gilt-driver fmt inventory.gilt` to format the file.
 
+With Z3 installed, run `stage/gilt-driver baseline inventory.gilt --out
+review.json`. Review the signatures and nested layouts. Keep that file
+unchanged and run `stage/gilt-driver prove inventory.gilt --baseline
+review.json` after editing a function body. Swapping `Underflow` and
+`Overflow` in the declaration fails the layout check. The JSON snapshot
+excludes tests. Use a separate reviewed source file as the baseline to
+protect their expected results.
+
 To try a generic lookup, save this as `lookup.gilt`:
 
 ```gilt
