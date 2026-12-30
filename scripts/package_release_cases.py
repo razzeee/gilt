@@ -90,7 +90,7 @@ class PackageRelease:
 
     def test_docs_check_versioned_links(self):
         source = self.release_project()
-        source.write_text("//! Numbers.\n/// Return the input.\n" + installed_builds.IDENTITY)
+        source.write_text("//! Numbers.\n\n/// Return the input.\n" + installed_builds.IDENTITY)
         self.save_baseline()
         self.set_release_version("1.1.0")
         guide = self.manifest.parent / "guides/start.md"
