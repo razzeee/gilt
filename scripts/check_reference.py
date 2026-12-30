@@ -43,6 +43,10 @@ def cases(producer=""):
         yield name, exhaustive[name][1]
     yield from scalar_cases()
     reviewed = workflows.reviewed(producer)
+    for name in ("check FILE", "test FILE", "unknown edition or CLI version",
+                 "conflicting test selectors", "--json with --jsonl", "--cli-version 2 check [PATH]",
+                 "--cli-version 2 check [PATH] --json", "--cli-version 2 check [PATH] --jsonl"):
+        yield name, reviewed[name][1]
     for name in ("check [PATH] --json", "test [PATH] --failed --jsonl",
                  "verify [PATH] --trusted-ref REF --json", "prove FILE --baseline FILE --json",
                  "prove FILE --modular --baseline FILE --json", "build FILE --require-translation-validation",

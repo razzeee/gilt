@@ -1328,6 +1328,12 @@ program {
                     } else { write(result[id]); }
                     if json { write("}"); } else { emit(10); }
                 }
+                if exhaustive && json == 0 {
+                    if issue == 2 { print("  help: Find one input that satisfies every `requires` clause. Check for contradictory bounds."); }
+                    if issue == 3 { print("  help: Trace the returned value for this input and compare it with the `ensures` expression."); }
+                    if issue == 4 { print("  help: Check that the arguments satisfy the called function's `requires` clauses on this path."); }
+                    if issue == 5 && op[r] != 264 { print("  help: Check the boundary case before evaluating this expression."); }
+                }
                 if json { write("}"); }
             }
             j = j+1;

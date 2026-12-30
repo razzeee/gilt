@@ -107,8 +107,7 @@ error[postcondition]: postcondition of `identity` does not hold
     help_line = "  help: Trace the returned value for this input and compare it with the `ensures` expression.\n"
     for count, command in enumerate(("check", "test")):
         summary = f"failed; {count} tests passed\n"
-        yield command+" FILE", Step(command+" boundary.gilt", boundary, 1, failure+summary,
-                                    reference=(1, failure+help_line+summary, ""))
+        yield command+" FILE", Step(command+" boundary.gilt", boundary, 1, failure+help_line+summary)
     yield "samples FILE", Step("samples boundary.gilt", boundary, stdout="examples passed: 1\n", reference=(
         0, "passed; 1 tests passed\nExamples only: no universal verification was performed.\n", ""))
     yield "check --json FILE", Step("check --json src/main.gilt", project, stdout=types)
@@ -372,6 +371,7 @@ def command_cases(producer):
         prefix += "gilt build PROJECT --target native [--target web] --out DIR [--json]\n"
         prefix += "gilt build PROJECT --target web --out DIR [--json]\n"
         prefix += "gilt build PROJECT --target server --out DIR [--json]\n"
+        prefix += "gilt --cli-version 2 check [PATH] [--edition 1] [--json | --jsonl]\n"
         if not text.startswith(prefix):
             return False
         text = text.removeprefix(prefix)
@@ -452,8 +452,7 @@ wasm exe unsupported
         def invalid(message):
             return project_output(command, [{"phase": "command", "id": command.split()[0],
                                              "status": "error", "detail": message}], 2)
-        yield label, ("rejections", [Step(command, files, 2, invalid("invalid project arguments"),
-                                         reference=(2, invalid(detail), ""), unchanged=True)])
+        yield label, ("rejections", [Step(command, files, 2, invalid(detail), unchanged=True)])
     yield "empty test selection", ("rejections", [Step(
         "test . --exact tests/a.gilt::absent", files, 1, "failed  test  no matching workloads\n"
         "counted  selection  test\n0 selected, 1 filtered out\ntest: failed\n", unchanged=True)])
@@ -745,12 +744,8 @@ def reviewed(producer=""):
         for path, (option, value) in product((".", "boundary.gilt"), (("--edition", 1), ("--cli-version", 2))):
             command = f"check {path} {option} 99{suffix}"
             error = {"phase": "command", "id": "check", "status": "error", "detail": f"expected {option} {value}"}
-            versions.append(Step(command, files, 2, project_output(command, [result], 2), unchanged=True,
-                                 reference=(2, project_output(command, [error], 2), "")))
+            versions.append(Step(command, files, 2, project_output(command, [error], 2), unchanged=True))
         checks = []
-        message = "expected a command. Run gilt --help for usage."
-        structured = suffix == " --json"
-        refusal = {"status": "invalid", "diagnostics": [{"code": "unsupported-command", "message": message}]}
         for path, scope in (("boundary.gilt", "file"), (".", "project")):
             command = f"--cli-version 2 check {path}{suffix}"
             rows = [{"phase": "scope", "id": scope, "status": "selected"},
@@ -759,9 +754,7 @@ def reviewed(producer=""):
                       for phase in ("examples", "exhaustive", "proof", "baseline")),
                     {"phase": "source", "id": "boundary.gilt", "status": "selected"},
                     {"phase": "types", "id": "boundary.gilt", "status": "passed"}]
-            checks.append(Step(command, files, 2, refusal if structured else "",
-                               "" if structured else unsupported("command", message + "\n"),
-                               unchanged=True, reference=(0, project_output(command, rows), "")))
+            checks.append(Step(command, files, stdout=project_output(command, rows), unchanged=True))
         cases["--cli-version 2 check [PATH]" + suffix] = ("production", checks)
     cases["unknown edition or CLI version"] = ("rejections", versions)
     return cases | {

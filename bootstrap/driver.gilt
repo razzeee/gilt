@@ -37,7 +37,8 @@ program {
     let begin = arg_is(1,"start");
     let samples = arg_is(4,"samples");
     let test = arg_is(4,"test");
-    let project = arg_is(4,"init") || arg_is(4,"check") || test || arg_is(4,"verify");
+    let project = arg_is(4,"init") || arg_is(4,"check") || test || arg_is(4,"verify") ||
+        (arg_is(4,"--cli-version") && arg(3) >= 4 && arg_is(42,"check"));
     let build = arg_is(4,"build");
     let help = (arg(3) == 2 && (arg_is(4,"-h") || arg_is(4,"--help"))) ||
         (arg(3) == 3 && arg_is(41,"--help") && (project || build || arg_is(4,"workspace")));
@@ -2182,6 +2183,9 @@ program {
             write(line); print(" | ");
             while line { emit(32); line = line/10; }
             print(" | ^");
+        }
+        if reason == 33053979968501614 {
+            print("  help: Check the spelling against the parameters and function declarations in this file.");
         }
         print("failed; 0 tests passed");
     }

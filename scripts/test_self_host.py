@@ -7097,6 +7097,45 @@ fn agreed(x:i8,y:int8)->i8 requires x==y; ensures result==x; ensures y==result; 
         self.assertEqual([d["code"] for d in report["diagnostics"]],
                          ["vacuous-contract", "verification-limit", "verification-limit", "unsupported-domain"])
 
+    def test_versioned_check_scope(self):
+        nested = self.project_fixture()
+        human = run(self.tool, "--cli-version", "2", "check", "main.gilt", cwd=nested)
+        self.assertEqual(human.returncode, 1)
+        self.assertIn("  help: Check the spelling against the parameters and function declarations in this file.\n"
+                      "failed  types  src/sub/main.gilt\n", human.stdout)
+        for args, scope, sources in (
+            (("--cli-version", "2", "check"), "project", ["src/helper.gilt", "src/sub/main.gilt"]),
+            (("check", ".", "--cli-version", "2"), "selection", ["src/sub/main.gilt"]),
+            (("--cli-version", "2", "check", "main.gilt"), "file", ["src/sub/main.gilt"]),
+        ):
+            result = run(self.tool, *args, "--json", cwd=nested, env={"PATH": ""})
+            self.assertEqual((result.returncode, result.stderr), (1, ""), result)
+            report = json.loads(result.stdout)
+            self.assertEqual(report["rerun"], ["gilt", *args, "--json"])
+            rows = report["results"]
+            self.assertEqual([(r["phase"], r["id"], r["status"]) for r in rows[:6+len(sources)]], [
+                ("scope", scope, "selected"), ("policy", "types", "selected"),
+                *((phase, "types", "skipped") for phase in ("examples", "exhaustive", "proof", "baseline")),
+                *(("source", source, "selected") for source in sources)])
+            self.assertEqual(rows[-2]["diagnostic"]["message"], "unknown function `missing`")
+            self.assertEqual(rows[-1], {"phase": "types", "id": "src/sub/main.gilt", "status": "failed"})
+
+    def test_offline_check_guidance(self):
+        skill = run(self.tool, "skills", env={"PATH": ""}, check=True).stdout
+        self.assertIn("`gilt check FILE --json` runs the same exhaustive check", skill)
+        self.assertIn("`gilt check FILE --jsonl` checks types only", skill)
+        self.assertIn("`gilt --cli-version 2 check PATH` checks types only", skill)
+        for source, hint in (
+            ("fn f(x:u8)->u8 ensures result==x; {0}", "Trace the returned value"),
+            ("fn f(x:u8)->u8 requires false; {x}", "Find one input"),
+            ("fn f(x:u8)->u8 {x+1}", "Check the boundary case"),
+            ("fn f(x:u8)->u8 requires x>0; {x} fn g()->u8 {f(0)}", "Check that the arguments"),
+        ):
+            self.source.write_text(source)
+            result = run(self.tool, "check", self.source, env={"PATH": ""})
+            self.assertEqual(result.returncode, 1, result)
+            self.assertIn("  help: " + hint, result.stdout)
+
     def test_project_check_json_before_file_selects_types(self):
         driver = self.tool
         env = {"PATH": ""}
@@ -8416,7 +8455,9 @@ test uint64 {boolean(byte(2)<3)}"""
         env = dict(os.environ, GILT_Z3="/missing")
         for args, code, hint, exit_code, status in [
                 (("check", "--other"), "unsupported-option", "--help", 2, "invalid"),
-                (("check", "--edition", "2"), "unsupported-option", "--edition 1", 2, "invalid"),
+                (("check", "--edition", "2"), None, "expected --edition 1", 2, "invalid"),
+                (("check", "--cli-version", "99"), None, "expected --cli-version 2", 2, "invalid"),
+                (("check", "--cli-version"), None, "--cli-version requires a value", 2, "invalid"),
                 (("verify", "--modular"), "unsupported-proof", "verify", 2, "invalid"),
                 (("verify",), "missing-dependency", "GILT_Z3", 3, "incomplete")]:
             with self.subTest(args=args):
@@ -8431,11 +8472,12 @@ test uint64 {boolean(byte(2)<3)}"""
                         rows = summary["results"]
                     self.assertEqual((summary["event"], summary["status"], summary["exit"]),
                                      ("summary", status, exit_code))
-                    self.assertEqual(rows[-1]["code"], code)
+                    self.assertEqual(rows[-1].get("code"), code)
                     self.assertIn(hint, rows[-1]["detail"])
                 human = run(self.tool, *args, cwd=self.work, env=env)
                 self.assertEqual(human.returncode, exit_code, human)
-                self.assertIn(code, human.stdout)
+                if code:
+                    self.assertIn(code, human.stdout)
                 self.assertIn(hint, human.stdout)
                 self.assertTrue(human.stdout.endswith(f"{args[0]}: {status}\n"))
 

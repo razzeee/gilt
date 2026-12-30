@@ -17,6 +17,7 @@ program {
         print("gilt build PROJECT --target native [--target web] --out DIR [--json]");
         print("gilt build PROJECT --target web --out DIR [--json]");
         print("gilt build PROJECT --target server --out DIR [--json]");
+        print("gilt --cli-version 2 check [PATH] [--edition 1] [--json | --jsonl]");
         print("gilt bootstrap [STAGE] OUTPUT");
         print("gilt rebuild OUTPUT [--backend c|direct]");
         print("gilt init [PATH]");
@@ -205,6 +206,11 @@ program {
             print("");
             print("- `gilt check FILE` enumerates up to 65,536 inputs before preconditions");
             print("  for bool, u8, i8, u16 and i16. `gilt test FILE` also runs examples.");
+            print("- `gilt check FILE --json` runs the same exhaustive check as `gilt check FILE`.");
+            print("  `gilt check FILE --jsonl` checks types only.");
+            print("- `gilt --cli-version 2 check PATH` checks types only. Read the selected");
+            print("  scope and source files. Examples, exhaustive checks, proof and baseline");
+            print("  checks are skipped. Other CLI version 2 commands are unsupported.");
             print("- `gilt check FILE --edition 1` checks types only. For an edition 1");
             print("  project, `gilt test PATH` runs examples. Run `gilt verify` at the");
             print("  project root with Z3 and require whole-project scope.");
