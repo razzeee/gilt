@@ -7,11 +7,15 @@
 #include <sys/sendfile.h>
 #endif
 
-typedef struct {
+typedef struct TcpResult {
+    struct TcpResult *next;
     int fd;
     U t_ok,t_count,t_invalid_data,t_closed,t_refused,t_reset,t_timeout;
     U t_zero_progress,t_host_error,t_size_limit,t_sendfile_count;
 } TcpResult;
+
+static TcpResult *live_connections;
+static void tcp_shutdown(void);
 
 static TcpResult tcp_failure(int error,U count) {
     TcpResult result={.fd=-1,.t_count=count};
@@ -52,6 +56,7 @@ static int tcp_open(int fd,const struct sockaddr *address,socklen_t length,U end
 }
 
 static TcpResult tcp_connect(U index,U port,U end) {
+    static int registered;
     TcpResult invalid={.fd=-1,.t_invalid_data=1};
     if(!index || index>=nargs || !port || port>65535) return invalid;
     struct sockaddr_in v4={.sin_family=AF_INET,.sin_port=htons(port)};
@@ -67,8 +72,14 @@ static TcpResult tcp_connect(U index,U port,U end) {
     } else return invalid;
     IoCost cost={.handles=1};
     if(!reserve_io(cost)) return (TcpResult){.fd=-1,.t_size_limit=1};
+    if(!registered) registered=atexit(tcp_shutdown)==0;
+    if(!registered) {
+        release_io(cost);
+        return (TcpResult){.fd=-1,.t_host_error=1};
+    }
     int fd=socket(address->sa_family,SOCK_STREAM|SOCK_CLOEXEC|SOCK_NONBLOCK,0);
     int error=fd<0?errno:tcp_open(fd,address,length,end);
+    if(!error && !remaining_ns(end)) error=ETIMEDOUT;
     if(error) {
         if(fd>=0) close(fd);
         release_io(cost);
@@ -78,19 +89,30 @@ static TcpResult tcp_connect(U index,U port,U end) {
     return (TcpResult){.fd=fd,.t_ok=1};
 }
 
+static TcpResult tcp_progress(int fd,ssize_t n,U *sent,U end) {
+    if(n>0) *sent+=n;
+    else if(!n) return (TcpResult){.t_count=*sent,.t_zero_progress=1};
+    else if(errno==EAGAIN || errno==EWOULDBLOCK) {
+        int error=tcp_wait(fd,end);
+        if(error) return tcp_failure(error,*sent);
+    } else if(errno!=EINTR) return tcp_failure(errno,*sent);
+    return (TcpResult){.t_ok=1,.t_count=*sent};
+}
+
+static TcpResult tcp_complete(U sent,U end) {
+    if(!remaining_ns(end)) return tcp_failure(ETIMEDOUT,sent);
+    return (TcpResult){.t_ok=1,.t_count=sent};
+}
+
 static TcpResult tcp_send(int fd,const uint8_t *data,U size,U end) {
     U sent=0;
     while(sent<size) {
         if(!remaining_ns(end)) return tcp_failure(ETIMEDOUT,sent);
         ssize_t n=send(fd,data+sent,size-sent,MSG_NOSIGNAL);
-        if(n>0) sent+=n;
-        else if(!n) return (TcpResult){.t_count=sent,.t_zero_progress=1};
-        else if(errno==EAGAIN || errno==EWOULDBLOCK) {
-            int error=tcp_wait(fd,end);
-            if(error) return tcp_failure(error,sent);
-        } else if(errno!=EINTR) return tcp_failure(errno,sent);
+        TcpResult progress=tcp_progress(fd,n,&sent,end);
+        if(!progress.t_ok) return progress;
     }
-    return (TcpResult){.t_ok=1,.t_count=sent};
+    return tcp_complete(sent,end);
 }
 
 static TcpResult tcp_write(const TcpResult *peer,const uint8_t *data,U size,U end,IoCost cost) {
@@ -116,13 +138,10 @@ static TcpResult tcp_send_file(int fd,StoreData *data,U start,U size,U end,U *fa
         if(!remaining_ns(end)) return tcp_failure(ETIMEDOUT,sent);
         off_t offset=start+sent;
         ssize_t n=sendfile(fd,data->fd,&offset,size-sent);
-        if(n>0) *fast=sent+=n;
-        else if(!n) return (TcpResult){.t_count=sent,.t_zero_progress=1};
-        else if(errno==EINVAL || errno==ENOSYS || errno==EOPNOTSUPP) break;
-        else if(errno==EAGAIN || errno==EWOULDBLOCK) {
-            int error=tcp_wait(fd,end);
-            if(error) return tcp_failure(error,sent);
-        } else if(errno!=EINTR) return tcp_failure(errno,sent);
+        if(n<0 && (errno==EINVAL || errno==ENOSYS || errno==EOPNOTSUPP)) break;
+        TcpResult progress=tcp_progress(fd,n,&sent,end);
+        if(!progress.t_ok) return progress;
+        *fast=sent;
     }
 #endif
     while(sent<size) {
@@ -137,7 +156,7 @@ static TcpResult tcp_send_file(int fd,StoreData *data,U start,U size,U end,U *fa
             return part;
         }
     }
-    return (TcpResult){.t_count=sent,.t_ok=1};
+    return tcp_complete(sent,end);
 }
 #endif
 static TcpResult tcp_write_store(const TcpResult *peer,const Store *owner,U start,U size,U end) {
@@ -157,8 +176,17 @@ static TcpResult tcp_write_store(const TcpResult *peer,const Store *owner,U star
 }
 #endif
 
+static void tcp_track(TcpResult *peer) {
+    if(peer->fd<0) return;
+    peer->next=live_connections;
+    live_connections=peer;
+}
+
 static TcpResult tcp_close(TcpResult *peer) {
     if(peer->fd<0) return (TcpResult){.t_closed=1};
+    TcpResult **link=&live_connections;
+    while(*link!=peer) link=&(*link)->next;
+    *link=peer->next;
     int fd=peer->fd;
     peer->fd=-1;
     io_available.handles++;
@@ -168,4 +196,8 @@ static TcpResult tcp_close(TcpResult *peer) {
 
 static void tcp_release(TcpResult *peer) {
     tcp_close(peer);
+}
+
+static void tcp_shutdown(void) {
+    while(live_connections) tcp_release(live_connections);
 }

@@ -204,22 +204,24 @@ fn partial_sendfile_preserves_progress_deadline_and_transport_errors() {
 #include <time.h>
 #include <errno.h>
 static int calls,buffered;
+enum { FALLBACK, EXPIRE_FAST, EXPIRE_BUFFERED, SHUTDOWN, IO_ERROR, RESET, LATE_FAST, LATE_BUFFERED };
 static int test_clock(clockid_t id,struct timespec *ts) {
     int status=clock_gettime(id,ts);
-    if(id==CLOCK_MONOTONIC && ((MODE==1 && calls) || (MODE==2 && buffered))) ts->tv_sec+=2;
+    if(id==CLOCK_MONOTONIC && ((MODE==EXPIRE_FAST && calls) || (MODE==EXPIRE_BUFFERED && buffered)
+        || (MODE==LATE_FAST && calls>=2) || (MODE==LATE_BUFFERED && buffered>=2))) ts->tv_sec+=2;
     return status;
 }
 static ssize_t test_sendfile(int out,int in,off_t *pos,size_t size) {
     if(++calls==1) return sendfile(out,in,pos,1);
-    if(calls==2 && MODE!=1) {
-        if(MODE==3) shutdown(out,SHUT_WR);
-        else { errno=MODE==4?EIO:EOPNOTSUPP; return -1; }
+    if(calls==2 && MODE!=EXPIRE_FAST && MODE!=LATE_FAST) {
+        if(MODE==SHUTDOWN) shutdown(out,SHUT_WR);
+        else { errno=MODE==IO_ERROR?EIO:EOPNOTSUPP; return -1; }
     }
     return sendfile(out,in,pos,size);
 }
 static ssize_t test_send(int fd,const void *data,size_t size,int flags) {
     if(++buffered==1) return send(fd,data,1,flags);
-    if(MODE==5) { errno=ECONNRESET; return -1; }
+    if(MODE==RESET) { errno=ECONNRESET; return -1; }
     return send(fd,data,size,flags);
 }
 #define clock_gettime test_clock
@@ -227,12 +229,14 @@ static ssize_t test_send(int fd,const void *data,size_t size,int flags) {
 #define send test_send
 "#;
     for (mode, expected, bytes) in [
-        (0, "3\n1\n0\n0\n0\n", &b"\0\xffba\0\xffb"[..]),
-        (1, "1\n1\n1\n0\n0\n", b"\0a\0\xffb"),
-        (2, "2\n1\n1\n0\n0\n", b"\0\xffa\0\xffb"),
-        (3, "1\n1\n0\n1\n0\n", b"\0"),
-        (4, "1\n1\n0\n0\n1\n", b"\0a\0\xffb"),
-        (5, "2\n1\n0\n1\n0\n", b"\0\xff"),
+        ("FALLBACK", "3\n1\n0\n0\n0\n", &b"\0\xffba\0\xffb"[..]),
+        ("EXPIRE_FAST", "1\n1\n1\n0\n0\n", b"\0a\0\xffb"),
+        ("EXPIRE_BUFFERED", "2\n1\n1\n0\n0\n", b"\0\xffa\0\xffb"),
+        ("SHUTDOWN", "1\n1\n0\n1\n0\n", b"\0"),
+        ("IO_ERROR", "1\n1\n0\n0\n1\n", b"\0a\0\xffb"),
+        ("RESET", "2\n1\n0\n1\n0\n", b"\0\xff"),
+        ("LATE_FAST", "3\n3\n1\n0\n0\n", b"\0\xffba\0\xffb"),
+        ("LATE_BUFFERED", "3\n1\n1\n0\n0\n", b"\0\xffba\0\xffb"),
     ] {
         let dir = build(&source, &format!("#define MODE {mode}\n{inject}"), "");
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -276,23 +280,25 @@ fn short_store_writes_keep_the_deadline_and_leave_the_frame_intact() {
 #include <time.h>
 #include <errno.h>
 static int calls;
+enum { SUCCESS, EXPIRE, BROKEN_PIPE, LATE };
 static int test_clock(clockid_t id,struct timespec *ts) {
     int status=clock_gettime(id,ts);
-    if(calls && MODE==1 && id==CLOCK_MONOTONIC) ts->tv_sec+=2;
+    if(id==CLOCK_MONOTONIC && ((MODE==EXPIRE && calls) || (MODE==LATE && calls>=2))) ts->tv_sec+=2;
     return status;
 }
 static ssize_t test_send(int fd,const void *data,size_t size,int flags) {
     if(++calls==1) return send(fd,data,1,flags);
-    if(calls==2 && MODE==2) { errno=EPIPE; return -1; }
+    if(calls==2 && MODE==BROKEN_PIPE) { errno=EPIPE; return -1; }
     return send(fd,data,size,flags);
 }
 #define clock_gettime test_clock
 #define send test_send
 "#;
     for (mode, expected, bytes) in [
-        (0, "3\n0\n0\n", &b"\0\xffba\0\xffb"[..]),
-        (1, "1\n1\n0\n", b"\0a\0\xffb"),
-        (2, "1\n0\n1\n", b"\0a\0\xffb"),
+        ("SUCCESS", "3\n0\n0\n", &b"\0\xffba\0\xffb"[..]),
+        ("EXPIRE", "1\n1\n0\n", b"\0a\0\xffb"),
+        ("BROKEN_PIPE", "1\n0\n1\n", b"\0a\0\xffb"),
+        ("LATE", "3\n1\n0\n", b"\0\xffba\0\xffb"),
     ] {
         let dir = build(&source, &format!("#define MODE {mode}\n{inject}"), "");
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -416,20 +422,46 @@ fn sends_exact_stdin_range_on_both_loopbacks() {
 }
 
 #[test]
-fn tracing_rejects_tcp_before_any_io() {
-    let dir = build(SOURCE, "#define GILT_TASK_TRACE 64\n", "");
-    for mode in ["GILT_TASK_RECORD", "GILT_TASK_REPLAY"] {
-        let trace = dir.path().join("trace");
-        let result = Command::new(dir.path().join("app"))
-            .env(mode, &trace)
+fn tracing_rejects_byte_services_before_publication() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let gcc = dir.path().join("gcc");
+    fs::write(
+        &gcc,
+        "#!/bin/sh\nexport PATH=\"$ORIGINAL_PATH\"\nexec gcc -DGILT_TASK_TRACE=8 \"$@\"\n",
+    )
+    .unwrap();
+    fs::set_permissions(gcc, fs::Permissions::from_mode(0o700)).unwrap();
+    let path = std::env::var("PATH").unwrap();
+    for (source, service) in [
+        (SOURCE, "tcp"),
+        (
+            "program { import std.v1.store; let b=store.create(4); }",
+            "store",
+        ),
+    ] {
+        fs::write(dir.path().join("main.gilt"), source).unwrap();
+        let result = Command::new(env!("CARGO_BIN_EXE_gilt"))
+            .current_dir(dir.path())
+            .env("ORIGINAL_PATH", &path)
+            .env("PATH", format!("{}:{path}", dir.path().display()))
+            .args(["runtime", "main.gilt", "--out", "bad"])
             .output()
             .unwrap();
-        assert!(!result.status.success());
-        assert_eq!(
-            result.stderr,
-            b"gilt: task tracing does not support std.v1.tcp\n"
+        assert!(!result.status.success(), "{service}");
+        assert!(!dir.path().join("bad").exists());
+        let c = gilt::runtime::emit(source).unwrap();
+        fs::write(dir.path().join("app.c"), c).unwrap();
+        let syntax = Command::new("gcc")
+            .current_dir(dir.path())
+            .args(["-DGILT_TASK_TRACE=8", "-fsyntax-only", "app.c"])
+            .output()
+            .unwrap();
+        assert!(
+            String::from_utf8_lossy(&syntax.stderr)
+                .contains(&format!("task tracing does not support std.v1.{service}")),
+            "{syntax:?}"
         );
-        assert!(!trace.exists());
     }
 }
 
@@ -495,6 +527,48 @@ fn only_a_live_connection_can_send_or_close() {
         run(&dir, "127.0.0.1", port, 1_000_000_000, 1_000_000_000),
         "1\n1\n4\n1\n"
     );
+}
+
+#[test]
+fn late_connection_returns_its_handle_budget() {
+    let source=SOURCE.replace("let until=", "assert(peer.timeout && peer.ok==0); let fresh=clock.deadline_ns(arg(3)); let again=tcp.connect(1,arg(2),fresh); assert(again.ok); let until=");
+    let inject = r#"
+#define _GNU_SOURCE
+#define GILT_IO_HANDLES 1
+#include <sys/socket.h>
+#include <time.h>
+#include <errno.h>
+static int late;
+static int test_clock(clockid_t id,struct timespec *ts) {
+    int status=clock_gettime(id,ts);
+    if(late && id==CLOCK_MONOTONIC) ts->tv_sec+=2;
+    return status;
+}
+static int test_connect(int fd,const struct sockaddr *addr,socklen_t len) {
+    if(IMMEDIATE) { late=1; return 0; }
+    errno=EINPROGRESS;
+    return -1;
+}
+static int test_status(int fd,int level,int opt,void *out,socklen_t *size) {
+    *(int *)out=0;
+    late=1;
+    return 0;
+}
+#define connect test_connect
+#define getsockopt test_status
+#define clock_gettime test_clock
+"#;
+    for immediate in [0, 1] {
+        let dir = build(
+            &source,
+            &format!("#define IMMEDIATE {immediate}\n{inject}"),
+            "",
+        );
+        assert_eq!(
+            run(&dir, "127.0.0.1", 1, 1_000_000_000, 1_000_000_000),
+            "0\n0\n0\n0\n"
+        );
+    }
 }
 
 #[test]
@@ -634,6 +708,47 @@ __attribute__((constructor)) static void start(void) {
     for piece in bytes.chunks(block.len()) {
         assert_eq!(piece, &block[..piece.len()]);
     }
+}
+
+#[test]
+fn failed_assertion_closes_the_socket_before_exit_observers_run() {
+    let source = SOURCE.replace("let until=", "assert(peer.ok); assert(0); let until=");
+    let dir = build(
+        &source,
+        r#"
+#define _GNU_SOURCE
+#define GILT_IO_HANDLES 1
+#include <sys/socket.h>
+static int observed;
+static int observe_socket(int domain,int type,int protocol) {
+    return observed=socket(domain,type,protocol);
+}
+#define socket observe_socket
+#define main client
+"#,
+        r#"
+#undef main
+#include <fcntl.h>
+static void check_exit(void) {
+    if(observed<0 || fcntl(observed,F_GETFD)!=-1 || errno!=EBADF || io_available.handles!=1) abort();
+    puts("closed");
+}
+int main(int argc,char **argv) {
+    if(atexit(check_exit)) abort();
+    return client(argc,argv);
+}
+"#,
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let result = Command::new(dir.path().join("app"))
+        .arg("127.0.0.1")
+        .arg(listener.local_addr().unwrap().port().to_string())
+        .arg("1000000000")
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(2), "{result:?}");
+    assert_eq!(result.stdout, b"closed\n");
+    assert!(receive_once(&listener).is_empty());
 }
 
 #[test]

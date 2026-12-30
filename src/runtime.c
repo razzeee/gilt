@@ -1711,13 +1711,15 @@ static void open_stream(int fd,const char *message) {
 #endif
 int main(int argc,char **argv) {
 #ifdef GILT_TASK_TRACE
+#ifdef GILT_STREAM_STORE
+#error task tracing does not support std.v1.store
+#endif
+#ifdef GILT_STREAM_TCP
+#error task tracing does not support std.v1.tcp
+#endif
     const char *path=getenv("GILT_TASK_RECORD"), *script=getenv("GILT_TASK_REPLAY");
     if(path || script) {
-#if defined(GILT_STREAM_STORE)
-        trace_error("task tracing does not support std.v1.store");
-#elif defined(GILT_STREAM_TCP)
-        trace_error("task tracing does not support std.v1.tcp");
-#elif defined(GILT_STREAM_HTTP) && (defined(GILT_SERIAL_HTTP) || !defined(GILT_TASKS))
+#if defined(GILT_STREAM_HTTP) && (defined(GILT_SERIAL_HTTP) || !defined(GILT_TASKS))
         trace_error("task tracing does not support std.v1.http");
 #elif defined(GILT_STREAM_STDIN) || defined(GILT_STREAM_OUTPUT)
         trace_error("task tracing does not support std.v1.stream");

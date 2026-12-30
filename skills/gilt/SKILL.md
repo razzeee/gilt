@@ -1255,7 +1255,8 @@ deadlines from `clock.deadline_ns`, bind `let peer = tcp.connect(1,port,end);`.
 Argument 1 must be a numeric IPv4 or IPv6 address. Use ports 1 through
 65535. On `peer.ok`, bind `let sent = tcp.write(peer,data,0,64,until);`
 and `let done = tcp.close(peer);`. Check both outcomes. Even on failure,
-`sent.count` gives the prefix accepted locally. Each write starts at the
+`sent.count` gives the prefix accepted locally. A timeout can include
+the entire range if the final write finished late. Each write starts at the
 specified offset. TCP never reconnects. Calls require serial execution
 outside readers, proof, task scopes and tracing.
 
@@ -1405,8 +1406,10 @@ For cooperative task tests, compile the generated C with
 `GILT_TASK_REPLAY=run.trace ./traced` with the same inputs. Replay uses
 recorded clock readings and stdout outcomes without repeating writes.
 Diagnostics use the trace's task IDs across scopes and still go to stderr.
-Replay checks runtime failure reasons. Recording and replay reject file and
-document input, live `std.v1.http`, `std.v1.tcp`, `std.v1.stream`, `read_lists` and `write_lists`
+Replay checks runtime failure reasons. With `GILT_TASK_TRACE` defined,
+the C compiler rejects `std.v1.store` and `std.v1.tcp` calls and local
+package imports. Recording and replay reject file and document input,
+live `std.v1.http`, `std.v1.stream`, `read_lists` and `write_lists`
 before opening the trace or running the program.
 For scoped GET tests only, supply `GILT_TASK_HTTP` in both modes. Use
 argument strings as response bodies. Script logical task IDs followed by

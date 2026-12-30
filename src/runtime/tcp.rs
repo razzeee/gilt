@@ -86,8 +86,12 @@ impl Parser<'_> {
         };
         self.vars.insert(name.clone(), 0);
         self.transfers.insert(name.clone(), kind);
+        let mut code = format!("TcpResult v_{name}{cleanup}={call};");
+        if op == "connect" {
+            code += &format!("tcp_track(&v_{name});");
+        }
         Ok((
-            format!("TcpResult v_{name}{cleanup}={call};"),
+            code,
             Step::Service("TCP calls are", at..self.tokens[self.i - 2].start + 1),
         ))
     }

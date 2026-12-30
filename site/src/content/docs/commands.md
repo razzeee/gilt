@@ -3612,8 +3612,9 @@ The HTTP destination rules still apply to `http.get`.
 
 Pass the connection binding, a fixed byte array or sealed store, a zero-based
 offset, a byte count and a deadline to `tcp.write`. Short writes and interruptions share
-that deadline. Check `count` even on failure. A new call starts at the offset
-you supply. The runtime never reconnects.
+that deadline. Check `count` even on failure. If the last write finishes
+late, `timeout` can be true with the full byte count. A new call starts
+at the offset you supply. The runtime never reconnects.
 
 Check `ok` on each result. Failures distinguish `invalid_data` for an invalid
 address, port or range, `refused`, `reset`, `timeout`, `zero_progress`,
@@ -4336,8 +4337,10 @@ change in the value printed by the same operation. Replay detects a changed
 limit or batch size only if it changes a recorded event, such as a send
 decision or a yield.
 
-Tracing requires a task scope. Recording and replay reject programs that
-read files or documents, use live `std.v1.http`, call `std.v1.tcp` or `std.v1.stream`, or use `read_lists`
+Tracing requires a task scope. With `GILT_TASK_TRACE` defined, the C compiler
+rejects `std.v1.store` and `std.v1.tcp` calls and local package imports.
+Recording and replay reject programs that read files or documents,
+use live `std.v1.http`, call `std.v1.stream`, or use `read_lists`
 or `write_lists`, even outside a task scope. The runtime checks for these
 operations before it opens a trace or runs any statements.
 

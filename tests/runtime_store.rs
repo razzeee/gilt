@@ -292,7 +292,7 @@ fn check_review(operation: &str, services: serde_json::Value) {
 }
 
 #[test]
-fn trace_rejection_precedes_allocation_and_failure_frees_live_storage() {
+fn failure_frees_live_storage() {
     let c = gilt::runtime::emit(
         "program { import std.v1.store;
          let bad=store.create(18446744073709551615); assert(bad.size_limit);
@@ -335,18 +335,11 @@ void __wrap_free(void *p) {
     assert!(
         Command::new("gcc")
             .current_dir(dir.path())
-            .args([
-                "-DGILT_TASK_TRACE=8",
-                "app.c",
-                "observer.c",
-                "-Wl,--wrap=malloc,--wrap=free"
-            ])
+            .args(["app.c", "observer.c", "-Wl,--wrap=malloc,--wrap=free"])
             .status()
             .unwrap()
             .success()
     );
-    let mut app = Command::new(dir.path().join("a.out"));
-    app.current_dir(dir.path());
     for (arg, code) in [("0", 2), ("1", 0)] {
         let exit = Command::new(dir.path().join("a.out"))
             .arg(arg)
@@ -354,15 +347,5 @@ void __wrap_free(void *p) {
             .unwrap();
         assert_eq!(exit.status.code(), Some(code));
         assert_eq!(exit.stdout, b"refused\nallocated\nreleased\n");
-    }
-    for mode in ["GILT_TASK_RECORD", "GILT_TASK_REPLAY"] {
-        let traced = app.env(mode, "events").output().unwrap();
-        app.env_remove(mode);
-        assert_eq!(traced.status.code(), Some(3));
-        assert_eq!(
-            traced.stderr,
-            b"gilt: task tracing does not support std.v1.store\n"
-        );
-        assert!(traced.stdout.is_empty() && !dir.path().join("events").exists());
     }
 }
