@@ -2854,7 +2854,9 @@ fn button_play(state: u8) -> u8 { if (state == 3) { 9 } else { 7 } }
                             body = body.replace('"utf-16"', r'"utf-\u00316"')
                     if escape_uri:
                         body = body.replace(wire_uri, alternate_uri)
-                    body = body.encode()
+                    send_frame(body.encode())
+
+                def send_frame(body):
                     header = f"Content-Length: {len(body)}\r\n\r\n".encode()
                     for part in (header[:4], header[4:-1], header[-1:], body[:7], body[7:]):
                         server.stdin.write(part)
@@ -2909,6 +2911,19 @@ fn button_play(state: u8) -> u8 { if (state == 3) { 9 } else { 7 } }
                         end = len(incomplete.encode())
                         self.assertEqual(error["data"], dict(start=end, end=end, code="syntax",
                                                              message="expected expression"))
+                        if encoding == "utf-16":
+                            invalid = dict(jsonrpc="2.0", method="textDocument/didChange",
+                                           params=dict(textDocument=dict(uri=uri, version=10),
+                                                       contentChanges=[dict(text=repaired)]))
+                            body = json.dumps(invalid).encode()
+                            for malformed in (body[:-1], body.replace(b"42 }", br"\q }"),
+                                              body.replace(b"42 }", b"\xff }")):
+                                send_frame(malformed)
+                                reply = receive()
+                                self.assertIsNone(reply["id"])
+                                self.assertEqual(reply["error"]["code"], -32700)
+                            send("textDocument/formatting", dict(textDocument=dict(uri=uri)), 7)
+                            self.assertEqual(receive()["error"]["code"], -32603)
                         send("textDocument/didChange", {
                             "textDocument": {"uri": uri, "version": -1},
                             "contentChanges": [{"text": repaired}],
@@ -3088,6 +3103,9 @@ fn button_play(state: u8) -> u8 { if (state == 3) { 9 } else { 7 } }
         original = "fn answer()->u8{42}"
         send("textDocument/didOpen", {"textDocument": dict(uri=uri, version=1, text=original)})
         self.assertEqual(receive()["params"]["diagnostics"], [])
+        self.assertEqual(request("formatting")["result"], [
+            dict(range=span(0, 0, 19), newText="fn answer() -> u8\n{\n    42\n}\n")
+        ])
         caller = "fn read()->u8{answer()}"
         moved = caller + "\r\n  " + original
         self.assertEqual(change(2, moved), [])

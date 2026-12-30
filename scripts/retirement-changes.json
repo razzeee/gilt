@@ -7,6 +7,14 @@
       "kind": "compatibility",
       "need": "Match integer conversion inference for literals and check the destination range in contracts while preserving mathematical arithmetic in the operand.",
       "test": "scripts/test_self_host.py:test_scalar_contract_conversion"
+    },
+    {
+      "before": "1fc69e7b76279608cafdda73e67f0e940abe60307d72209709ba450ba19f84cf",
+      "after": "01bd2f536c05dc49c1147fb87ef9975822a5b817de90489f56a9f0d6bc9fcd87",
+      "kind": "correctness",
+      "tool": "editor",
+      "need": "Reject malformed LSP messages before they replace open documents or advance their versions.",
+      "test": "scripts/test_self_host.py:test_installed_editor"
     }
   ]
 }

@@ -1063,7 +1063,11 @@ Set your editor's language server command to `second/gilt-driver lsp` with
 an absolute path to the executable. Open a buffer with
 `fn answer() -> u8 {` and finish it with ` 42 }`. The standalone server
 reports the missing expression and clears the diagnostic on the next
-full-document update. Add `fn read()->u8{answer()}` on the next line.
+full-document update. If a complete frame contains malformed JSON, the
+server returns error `-32700` and keeps the previous document version.
+Send the corrected update on the same connection.
+
+Add `fn read()->u8{answer()}` on the next line.
 Move `answer` below `read` without saving. Go to definition on `answer()`
 to check that the editor jumps to the new line. Format the document to
 apply the same changes as `second/gilt-driver fmt`. The standalone server supports
