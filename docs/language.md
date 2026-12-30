@@ -2,11 +2,11 @@
 
 Use `.gilt` for gilt source files.
 
-In pure type positions, both compilers accept `byte` and `uint8` as `u8`
-and `uint64` as `u64`. The production compiler also accepts `uint16` as
-`u16`, `uint32` as `u32` and `int8`, `int16`, `int32` and `int64` as
-`i8`, `i16`, `i32` and `i64`. These aliases apply to `Option`
-and `Result` payloads.
+In pure scalar signatures and conversions, both compilers accept `byte`
+as `u8` and the long names `uint8`, `uint16`, `uint32`, `uint64`, `int8`,
+`int16`, `int32` and `int64` for the corresponding `u8` through `u64` and
+`i8` through `i64` types. The same aliases apply to supported `Option`
+and `Result` payloads. There is no `int` type.
 The formatter uses short names unless a record or enum declares that name,
 including generic declarations. A type parameter shadows a short name only
 inside its declaration. Contract snapshots use the long integer name
@@ -45,7 +45,10 @@ the value falls outside `T`. In contracts, the operand uses mathematical
 integers and the conversion checks the destination range. Neither type
 can be `bool`. An existing generic function named `convert` takes precedence.
 The [packet example](../examples/packet_length.gilt) checks the range before
-it converts. Production native C, JavaScript and Wasm builds support
+it converts. In a function body, `convert<i16>(-32768)` gives the literal
+its signed width. In `convert<i16>(x + 1)` with `x: i8`, the addition
+still runs at `i8` width. Write `convert<i16>(x) + 1` to widen first.
+Production native C, JavaScript and Wasm builds support
 checked conversions among all eight integer types.
 
 Wasm exports use `i32` for integers through 32 bits and `i64` for 64-bit

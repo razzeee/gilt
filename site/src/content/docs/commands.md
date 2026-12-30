@@ -158,12 +158,26 @@ fn packet(length: u16) -> bool
 ```
 
 The check covers every length from 0 through 65535. Adding a `bool` input
-doubles the domain and exceeds the limit. The production compiler accepts
-`uint16` and formats it as `u16` unless a record or enum has that name.
+doubles the domain and exceeds the limit. Both compilers accept
+`uint16` and format it as `u16` unless a record or enum has that name.
 Production native C, LLVM and direct Linux x86-64 builds support both
 `u16` and `u32` in scalar functions.
 The production JavaScript backend supports all integer widths and checked
 conversions.
+
+To shift a signed byte into the unsigned range, save this as `offset.gilt`:
+
+```gilt
+fn offset(x: i8) -> u8
+    ensures result == convert<u8>(x + 128);
+{
+    convert<u8>(convert<i16>(x) + 128)
+}
+```
+
+Run `gilt check offset.gilt` to check all 256 inputs. The body widens `x`
+before adding 128. The contract computes the sum as a mathematical integer
+and checks that it fits in a byte. The endpoints map to 0 and 255.
 
 To return a byte when the length fits, try this version with both
 `gilt exhaustive packet.gilt` and `gilt prove packet.gilt`:

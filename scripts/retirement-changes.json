@@ -1,4 +1,12 @@
 {
   "rust": [],
-  "bootstrap": []
+  "bootstrap": [
+    {
+      "before": "28cb40e0d83ee81bb0152aa2d489e2dd8f2af9a1978af8ce9730436f8efbd009",
+      "after": "1fc69e7b76279608cafdda73e67f0e940abe60307d72209709ba450ba19f84cf",
+      "kind": "compatibility",
+      "need": "Match integer conversion inference for literals and check the destination range in contracts while preserving mathematical arithmetic in the operand.",
+      "test": "scripts/test_self_host.py:test_scalar_contract_conversion"
+    }
+  ]
 }
