@@ -199,7 +199,9 @@ program {
     let size = 0;
     let writing = 0;
     let done = operation == 300 || operation == 301;
-    let archive = operation == 301 && arg_is(3,"staticlib");
+    let shared = operation == 301 && arg_is(3,"sharedlib");
+    let archive = operation == 301 && (shared || arg_is(3,"staticlib"));
+    let declaration = done && (arg_is(3,"header") || arg_is(3,"sharedHeader"));
     if operation == 300 { export_count = 1; exports[0] = 0; }
     let symbols = header*6;
     let code = symbols+48;
@@ -207,17 +209,19 @@ program {
     let object_size = strings+48;
     let member = 0;
     if archive { print("!<arch>"); }
-    while member < export_count+archive {
+    while member < export_count+archive+shared {
         let index = archive && member == 0;
+        let version = shared && member == export_count+1;
         let base = 0;
         let bytes = index_size;
         let name_length = 0;
-        if index == 0 {
+        if version { name_length = 8; bytes = object_size+name_length; }
+        else { if index == 0 {
             base = exports[member-archive];
             if operation == 301 { parameter = words[base-2]; pairs = words[base-1]; }
             name_length = pairs-1;
             bytes = object_size+name_length;
-        }
+        } }
         if archive {
             let used = 1;
             if index { write("/"); }
@@ -260,14 +264,15 @@ program {
             }
         }
         let tagged_input = parameter < 16;
-        if member == 0 && arg_is(3,"header") {
+        if member == 0 && declaration {
             print("#pragma once");
             print("#include <stdint.h>");
             print("#define GILT_V1_OK 0");
             print("#define GILT_V1_INVALID_ARGUMENT 1");
             print("#define GILT_V1_PRECONDITION_FAILED 2");
+            if arg_is(3,"sharedHeader") { print("uint32_t gilt_abi_version(void);"); }
         }
-        if arg_is(3,"header") {
+        if declaration {
             if tagged_input {
                 print("#ifndef GILT_V1_TAGGED_DEFINED");
                 print("#define GILT_V1_TAGGED_DEFINED");
@@ -284,11 +289,12 @@ program {
             if tagged_input { print("(gilt_tagged_v1 input, gilt_tagged_v1 *output);"); }
             else { print("(uint8_t input, uint8_t *output);"); }
         }
-        if index == 0 && arg_is(3,"header") == 0 {
+        if index == 0 && declaration == 0 {
             let clear = 0;
             while clear < strings { image[clear] = 0; clear = clear+1; }
             let pc = code;
             image[pc] = mov_eax; image[pc+1] = 1; pc = pc+5;
+            if version { image[pc] = ret; pc = pc+1; } else {
             image[pc] = 72; image[pc+1] = 133;
             if tagged_input { image[pc+2] = 210; } else { image[pc+2] = 246; }
             pc = pc+3;
@@ -324,6 +330,7 @@ program {
                 pc = pc+3;
             }
             image[pc] = 49; image[pc+1] = 192; image[pc+2] = ret; pc = pc+3;
+            }
             assert(pc <= strings);
             image[0] = 127; image[1] = 69; image[2] = 76; image[3] = 70;
             image[4] = 2; image[5] = 1; image[6] = 1;
@@ -355,9 +362,13 @@ program {
             i = 0;
             while i < strings { emit(image[i]); i = i+1; }
             emit(0); write(".text"); emit(0); write(".symtab"); emit(0); write(".strtab");
-            emit(0); write(".note.GNU-stack"); emit(0); write("gilt_v1_");
-            i = 0;
-            while i < name_length { emit(words[base+2+i*2]); i = i+1; }
+            emit(0); write(".note.GNU-stack"); emit(0);
+            if version { write("gilt_abi_version"); }
+            else {
+                write("gilt_v1_");
+                i = 0;
+                while i < name_length { emit(words[base+2+i*2]); i = i+1; }
+            }
             emit(0);
         }
         if archive && bytes%2 { emit(10); }

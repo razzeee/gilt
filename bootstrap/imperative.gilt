@@ -3,6 +3,8 @@ program {
     let backend = 0;
     let library = 0;
     let module = 0;
+    let shared = 0;
+    let entries[];
     let absolute = 0;
     let destination = 0;
     let verify = 0;
@@ -19,7 +21,10 @@ program {
             if at == 2 || at == destination || at == baseline || at == backend || at == library || at == module {
                 if length == 0 || byte(0) == 45 { missing = at; valid = 0; }
                 if valid && at == library { absolute = byte(0) == 47; }
-                if valid && at == module && arg_is(option,"module") == 0 { valid = 0; bad_emit = 1; }
+                if valid && at == module {
+                    shared = arg_is(option,"sharedlib");
+                    if shared == 0 && arg_is(option,"module") == 0 { valid = 0; bad_emit = 1; }
+                }
                 if valid && at == backend {
                     direct = arg_is(option,"direct");
                     if direct == 0 && arg_is(option,"c") == 0 { valid = 0; bad_backend = 1; }
@@ -44,9 +49,13 @@ program {
     let empty = arg_is(1,"empty");
     let ok = (empty && arg_is(2,"1")) || (empty == 0 && arg_is(2,"0"));
     if arg_is(1,"start") {
-        if module && (module >= at || verify || backend || library || baseline) { valid = 0; bad_emit = 1; }
+        let conflict = shared && (direct || verify || library || baseline);
+        if module && shared == 0 && (module >= at || verify || backend || library || baseline) { valid = 0; bad_emit = 1; }
         if valid && (at == destination || at == backend || at == baseline || at == library) { missing = at; }
-        if valid && at == arg(3) && at > 2 && missing == 0 &&
+        if conflict {
+            print("exit 2");
+            print("gilt: runtime sharedlib requires the C backend without --verify, --baseline or --library");
+        } else { if valid && at == arg(3) && at > 2 && missing == 0 &&
            (destination || (verify && backend == 0)) && (baseline == 0 || verify) {
             if library && (direct || verify || absolute == 0) {
                 print("exit 2");
@@ -70,7 +79,7 @@ program {
             } else {
                 print("gilt: expected runtime SOURCE [--verify [--baseline FILE] | --library FILE] [--backend c|direct] [--out OUTPUT]");
             }
-        } }
+        } } }
     }
     let passed = 0;
     let replay = 0;
@@ -163,7 +172,22 @@ program {
             else { print("run events 1 0 scan $0 0 1"); }
         }
         if arg_is(1,"events") { print("run text 2 0 project tokens $0 $1"); }
-        if arg_is(1,"text") && module { print("dispatch driver native"); }
+        if arg_is(1,"text") && module {
+            if shared { write("run declarations 21 0 named $2 $1 header 0 "); }
+            else { print("dispatch driver native"); }
+        }
+        if arg_is(1,"declarations") { write("run definitions 3 0 named $2 $1 shared 0 "); }
+        if arg_is(1,"definitions") { write("run entries 22 0 named $2 $1 entries 0 "); }
+        if shared && (arg_is(1,"text") || arg_is(1,"declarations") || arg_is(1,"definitions")) {
+            lines(16) {
+                let i = 0;
+                while i < length { emit(byte(i)); i = i+1; }
+            }
+            emit(10);
+        }
+        if arg_is(1,"entries") { print("assign includes 4 21"); }
+        if arg_is(1,"includes") { print("extend shared 4 3"); }
+        if arg_is(1,"shared") { print("execute compiled 4 9 30 18 CC gcc -std=c11 -fPIC -shared -Wl,-Bsymbolic-functions -x c - -o @artifact"); }
         if arg_is(1,"text") && module == 0 {
             write("run lowered 3 0 lower $2 $1 ");
             if library { write("library "); }
@@ -263,17 +287,26 @@ program {
         if arg_is(1,"driver") { print("resource command 13 imperative"); }
         if arg_is(1,"command") { print("resource scanner 14 scan"); }
         if arg_is(1,"scanner") { print("resource packer 15 project"); }
-        if arg_is(1,"packer") { print("resource lowering 16 lower"); }
+        if arg_is(1,"packer") {
+            if shared { print("resource emitter 16 named"); }
+            else { print("resource lowering 16 lower"); }
+        }
         if arg_is(1,"lowering") {
             if direct { print("resource emitter 17 elf"); }
             else { print("resource emitter 17 compiler"); }
         }
         if arg_is(1,"emitter") {
-            write("digests components 19 11 12 13 14 15 16 17");
-            if direct == 0 { write(" 8"); }
+            write("digests components 19 11 12 13 14 15 16");
+            if shared == 0 {
+                write(" 17");
+                if direct == 0 { write(" 8"); }
+            }
             emit(10);
         }
-        if arg_is(1,"components") { print("digests evidence 20 19 0 18"); }
+        if arg_is(1,"components") {
+            if shared { print("digests evidence 20 19 0 18 21"); }
+            else { print("digests evidence 20 19 0 18"); }
+        }
         if arg_is(1,"evidence") {
             let abi[128];
             let used = 0;
@@ -308,27 +341,49 @@ program {
                     let j = 0;
                     while j < length { emit(byte(j)); j = j+1; }
                 }
+            } else { if shared {
+                write("null,"); emit(34); write("target"); emit(34); write(":"); emit(34); write("native"); emit(34);
+                write(","); emit(34); write("evidence_kind"); emit(34); write(":"); emit(34); write("runtime-checks-only"); emit(34);
             } else {
                 write("{"); emit(34); write("status"); emit(34);
                 emit(58); emit(34); write("not-run"); emit(34); write("}");
-            }
+            } }
             write(",");
             emit(34); write("executables_validated"); emit(34); write(":false,");
             let row = 0;
+            let size = 0;
+            if shared {
+                lines(28) {
+                    let k = 0;
+                    while k < length { entries[size] = byte(k); size = size+1; k = k+1; }
+                }
+            }
             lines(26) {
                 if row == 0 { emit(34); write("compiler_"); }
                 if row == 1 { emit(34); write("source_"); }
-                if row == 2 {
-                    emit(34); write("artifacts"); emit(34); write(":[{");
-                    emit(34); write("path"); emit(34); emit(58); emit(34); write("program"); emit(34); write(",");
+                if row >= 2 {
+                    if row == 2 { emit(34); write("artifacts"); emit(34); write(":[{"); }
+                    else { write("},{"); }
+                    emit(34); write("path"); emit(34); emit(58); emit(34);
+                    if shared {
+                        if row == 2 { write("libprogram.so"); } else { write("program.h"); }
+                    } else { write("program"); }
+                    emit(34); write(",");
                     emit(34); write("target"); emit(34); emit(58); emit(34); write("native"); emit(34); write(",");
                     emit(34); write("backend"); emit(34); emit(58); emit(34);
                     if direct { write("direct"); } else { write("c"); }
                     emit(34); write(","); emit(34); write("abi"); emit(34); emit(58); emit(34);
                     let j = 0;
-                    while j < used { emit(abi[j]); j = j+1; }
+                    if shared { write("x86_64-linux-sysv-gilt-v2"); }
+                    else { while j < used { emit(abi[j]); j = j+1; } }
                     emit(34); write(","); emit(34); write("runtime_checks"); emit(34); emit(58); emit(34);
                     write("enabled"); emit(34); write(",");
+                    if shared && row == 2 {
+                        emit(34); write("entry_points"); emit(34); write(":[");
+                        let k = 0;
+                        while k < size { emit(entries[k]); k = k+1; }
+                        write("],");
+                    }
                     let check = 0;
                     while check < 3 {
                         emit(34);
@@ -347,13 +402,24 @@ program {
                 if row < 2 { write(","); }
                 row = row+1;
             }
-            assert(row == 3);
+            assert(row == 3+shared);
             print("}]}");
         }
         if arg_is(1,"report") {
-            write("publish published "); write(destination); print(" 18 program 4 build.json");
+            write("publish published "); write(destination);
+            if shared { print(" 18 libprogram.so 21 program.h 4 build.json"); }
+            else { print(" 18 program 4 build.json"); }
         }
-        if arg_is(1,"published") { print("exit 0"); }
+        if arg_is(1,"published") {
+            if shared {
+                print("report 0");
+                lines(7) {
+                    let i = 0;
+                    while i < length { emit(byte(i)); i = i+1; }
+                    emit(10);
+                }
+            } else { print("exit 0"); }
+        }
     }
     if (ok == 0 && replay == 0) || arg_is(1,"values") {
         print("exit 2");
@@ -368,6 +434,10 @@ program {
         }
         write(": ");
         let detail = 0;
+        if arg_is(1,"declarations") || arg_is(1,"definitions") || arg_is(1,"entries") {
+            print("unsupported runtime sharedlib input: use non-generic functions without contracts or recursion and layouts of 1 to 1024 words over bool, u8 and u64");
+            detail = 1;
+        }
         if arg_is(1,"separate") || arg_is(1,"reviewed") || arg_is(1,"scanned") || arg_is(1,"tokens") || arg_is(1,"trusted") {
             print("expected a separate valid reviewed runtime baseline"); detail = 1;
         }

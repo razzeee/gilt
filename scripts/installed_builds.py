@@ -23,6 +23,7 @@ SOURCE = "identity.gilt --baseline trusted.gilt"
 SHARED = {"identity.gilt": IDENTITY, "trusted.json": json.dumps(CONTRACT)}
 BUILD = "build identity.gilt --baseline trusted.json"
 RUNTIME = "program { let x = arg(1); assert(x < 255); print(x+1); }\n"
+INCREMENT = (("254", "255\n"), ("0", "1\n"), ("255", None))
 
 
 @dataclass(frozen=True)
@@ -33,6 +34,31 @@ class Build:
     backend: str
     env: dict = field(default_factory=dict, kw_only=True)
     pinned_web: bool = field(default=False, kw_only=True)
+    runtime_outputs: tuple = field(default=INCREMENT, kw_only=True)
+
+
+def native_cases():
+    reviewed = """program {
+    let x = arg(1);
+    let y = 18446744073709551615;
+    if x <= 18446744073709551614 { y = 1; }
+    assert(y > 0);
+    print(y);
+}
+"""
+    source = reviewed.replace("{ y = 1; }", "{ y = x + 1; }")
+    outputs = (("0", "1\n"), ("255", "256\n"), ("4294967295", "4294967296\n"),
+               ("9223372036854775807", "9223372036854775808\n"),
+               ("18446744073709551614", "18446744073709551615\n"),
+               ("18446744073709551615", "18446744073709551615\n"),
+               ("18446744073709551616", None), ("-1", None))
+    for backend in ("c", "direct"):
+        for mode in ("", " --verify --baseline reviewed.gilt"):
+            files = {"successor.gilt": source}
+            if mode:
+                files["reviewed.gilt"] = reviewed
+            command = f"runtime successor.gilt{mode} --backend {backend} --out app"
+            yield command, [Build(command, files, ("native",), backend, runtime_outputs=outputs)]
 
 
 def shared():
@@ -166,7 +192,7 @@ def observe(root, case, env, role="installed", boolean=None):
         evidence["pinned_consumer"] = run_consumer(out, env, web_caller("production"), "", 30)
     runtime = case.command.startswith("runtime ")
     if runtime and "native" in case.targets:
-        for value in ("0", "254", "255"):
+        for value, _ in case.runtime_outputs:
             result = subprocess.run(["./program", value], cwd=out, env=env, stdin=subprocess.DEVNULL,
                                     capture_output=True, text=True, timeout=5)
             results[value] = [result.returncode, result.stdout, result.stderr]
@@ -214,9 +240,7 @@ def shared_manifest(row, case, role):
     if not isinstance(manifest, dict):
         return False
     modules = runtime and "wasm" in case.targets
-    expected_source = IDENTITY
-    if runtime:
-        expected_source = case.files["identity.gilt" if modules else "inc.gilt"]
+    expected_source = case.files[case.command.split()[1]] if runtime else IDENTITY
     if manifest.get("source_sha256") != hashlib.sha256(expected_source.encode()).hexdigest():
         return False
     if production or modules:
@@ -227,7 +251,15 @@ def shared_manifest(row, case, role):
             return False
     elif row.get("stdout") != ("" if runtime else human(case)):
         return False
-    if runtime:
+    if runtime and "--verify" in case.command.split():
+        baseline = hashlib.sha256(case.files["reviewed.gilt"].encode()).hexdigest()
+        proof = manifest.get("source_proof")
+        if (manifest.get("baseline_sha256") != baseline or not isinstance(proof, dict)
+                or proof.get("baseline_sha256") != baseline or proof.get("status") != "passed"
+                or proof.get("obligations") != 2
+                or (production and manifest.get("evidence_kind") != "inductive-source-proof")):
+            return False
+    elif runtime:
         if (manifest.get("baseline_sha256", False) is not None or
                 manifest.get("source_proof", False) != (None if production or modules else {"status": "not-run"}) or
                 ((production or modules) and manifest.get("evidence_kind") != "runtime-checks-only")):
@@ -268,15 +300,17 @@ def pinned_matches(row):
         "argv": web_caller("production"), "exit": 0, "stdout": OUTPUT, "stderr": ""}
 
 
-def runtime_failure(results):
-    for value, expected in (("254", "255\n"), ("0", "1\n")):
+def runtime_failure(results, outputs=INCREMENT):
+    for value, expected in outputs:
         actual = results.get(value)
+        if expected is None:
+            if not isinstance(actual, list) or actual[:2] != [2, ""]:
+                return f"input {value}: expected exit 2 without output, actual {actual!r}"
+            continue
         if actual != [0, expected, ""]:
             if isinstance(actual, list) and len(actual) == 3 and actual[0] == 0 and actual[2] == "":
                 return f"input {value}: expected {expected!r}, actual {actual[1]!r}"
             return f"input {value}: expected successful output {expected!r}, actual {actual!r}"
-    if results.get("255", [])[:2] != [2, ""]:
-        return f"input 255: expected exit 2 without output, actual {results.get('255')!r}"
 
 
 def matches(row, case, role="installed"):
@@ -287,7 +321,7 @@ def matches(row, case, role="installed"):
     if row.get("exit") != 0 or row.get("stderr") != stderr or row.get("unchanged") is not True:
         return False
     if runtime and "native" in case.targets:
-        if runtime_failure(row.get("results", {})):
+        if runtime_failure(row.get("results", {}), case.runtime_outputs):
             return False
     elif row.get("results") != dict.fromkeys(case.targets, OUTPUT):
         return False

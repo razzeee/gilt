@@ -13,15 +13,9 @@ import check_support
 class Support(unittest.TestCase):
     def test_installed_matrix_rejects_fallback_and_misclassified_diagnostics(self):
         module = "use --target web or --target wasm with --emit module and no native backend"
-        runtime = "expected runtime SOURCE [--verify [--baseline FILE] | --library FILE] [--backend c|direct] [--out OUTPUT]"
-        build = ("expected build (SOURCE --baseline FILE | --source ID [--trusted-ref REF]) --out DIR "
-                 "[--target native|web|wasm|all]... [--backend c|direct] [--emit exe|object|staticlib|module] "
-                 "[--require-replay FILE [--replay-timeout-ms N]] "
-                 "[--require-translation-validation [--translation-timeout-ms N]] [--json]")
         errors = {
             "--target web --emit exe": ("emit", module),
-            "--target all --emit sharedlib": ("emit", build),
-            "--emit sharedlib": ("emit", runtime),
+            "--emit sharedlib --backend c": ("backend", "--emit sharedlib requires --backend direct"),
             "--target web --target wasm --backend c": ("backend", module),
             "--target native --require-translation-validation": (
                 "proof", "translation validation requires one native direct executable"),
@@ -115,6 +109,7 @@ class Support(unittest.TestCase):
 
     def test_native_library_and_object_require_the_matching_header(self):
         for compiler, route, path in (("production", "native sharedlib llvm", "libprogram.so"),
+                                      ("installed", "native sharedlib direct", "libprogram.so"),
                                       ("installed", "native staticlib direct", "libprogram.a"),
                                       ("installed", "native object direct", "program.o")):
             artifact = dict(target="native", backend=route.split()[-1], abi="x86_64-linux-sysv-gilt-v1",
@@ -307,6 +302,7 @@ native exe c available gcc
 native exe direct available x86_64-linux
 native object direct available x86_64-linux-sysv-gilt-v1
 native staticlib direct available x86_64-linux-sysv-gilt-v1
+native sharedlib direct available ld
 native module unsupported
 web module javascript available node
 web exe unsupported

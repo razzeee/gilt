@@ -15,8 +15,9 @@ from installed_workflows import BUILD_USAGE, unsupported
 
 TARGETS = (*PINNED_TARGETS, "native sharedlib llvm")
 INSTALLED = {"native exe c", "native exe direct", "native object direct", "native staticlib direct",
-             "web module javascript", "wasm module c"}
-LINKED_CLIENTS = {"native sharedlib llvm", "native object direct", "native staticlib direct"}
+             "web module javascript", "wasm module c", "native sharedlib direct"}
+LINKED_CLIENTS = {"native sharedlib llvm", "native object direct", "native staticlib direct",
+                  "native sharedlib direct"}
 UNSUPPORTED = {"native module", "web exe", "wasm exe"}
 EXES = ("native exe c", "linux-arm64 exe direct", "macos-arm64 exe direct",
         "macos-x86_64 exe direct", "windows-x86_64 exe direct", "windows-arm64 exe direct")
@@ -35,6 +36,7 @@ INSTALLED_ALL = {
     "all --emit exe": ("native exe c",),
     "all --emit module": ("web module javascript", "wasm module c"),
     "all --emit object": ("native object direct",),
+    "all --emit sharedlib": ("native sharedlib direct",),
     "all --emit staticlib": ("native staticlib direct",),
 }
 RUNTIME_ABI = {
@@ -126,7 +128,7 @@ def evidence(compiler, route, report, runtime=False, combined=False, scalar="u8"
             raise ValueError("unexpected certificate_replay")
         expected["certificate_replay"] = "not-run"
     paths = [item["path"] for item in report["artifacts"]]
-    if route in LINKED_CLIENTS and sorted(paths) != sorted([path, "program.h"]):
+    if (route in LINKED_CLIENTS or (runtime and route == "native sharedlib c")) and sorted(paths) != sorted([path, "program.h"]):
         raise ValueError(f"expected {path} and program.h, got {paths}")
     if path not in paths:
         raise ValueError(f"missing {path}")
@@ -390,6 +392,8 @@ def execute(out, route, runtime, scalar, compiler):
         }
     }
 """
+        if route == "native sharedlib direct":
+            body = "    if (gilt_abi_version() != 1) return 2;\n" + body
         client = '#include "program.h"\n#include <stdio.h>\n#include <string.h>\nint main(void) {\n' + body + "}\n"
         result = run(out, "gcc", "-std=c11", "-Werror", "-x", "c", "-", "-x", "none",
                      "./" + ABI[route][1], "-o", "client", data=client)
@@ -540,12 +544,7 @@ def matrix(compiler, tool, producer=None):
     for backend in ("c", "direct"):
         yield from publish(compiler, tool, f"native exe {backend}", runtime=True)
     for emit in ("module", "sharedlib"):
-        if compiler == "production" or emit == "module":
-            yield from publish(compiler, tool, emit, runtime=True)
-        else:
-            yield rejected(compiler, tool, f"--emit {emit}",
-                           "expected runtime SOURCE [--verify [--baseline FILE] | --library FILE] "
-                           "[--backend c|direct] [--out OUTPUT]", runtime=True, capability="emit")
+        yield from publish(compiler, tool, emit, runtime=True)
     mixed = "--target web --target wasm"
     if compiler == "production":
         for scalar in ("u16", "u32", "u64", "i8", "i16", "i32", "i64"):
@@ -563,6 +562,8 @@ def matrix(compiler, tool, producer=None):
         yield rejected(compiler, tool, mixed, "wasm requires total functions", guarded=True)
         conflict = "build output must be a new directory"
     else:
+        yield rejected(compiler, tool, "--emit sharedlib --backend c",
+                       "--emit sharedlib requires --backend direct", capability="backend")
         yield rejected(compiler, tool, mixed + " --backend c", MODULE_ERROR, capability="backend")
         yield rejected(compiler, tool, "--target native --require-translation-validation",
                        "translation validation requires one native direct executable", capability="proof")

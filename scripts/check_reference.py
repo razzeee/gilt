@@ -4,7 +4,7 @@ from pathlib import Path
 
 from compiler_version import reference_version
 import installed_workflows as workflows
-from installed_builds import BUILD, OUTPUT, SHARED, Build, runtime_failure, stage_digest
+from installed_builds import BUILD, OUTPUT, SHARED, Build, native_cases, runtime_failure, stage_digest
 from linux_manifest import digest
 from linux_notices import strict_json
 from release_policy import require_compatibility
@@ -73,6 +73,7 @@ def cases(producer=""):
                                     {"identity.gilt": "fn identity(x:u8)->u8 {x}\n"}, ("web", "wasm"), "c")]
     yield from record_cases()
     yield from enum_cases()
+    yield from native_cases()
     reviewed = workflows.reviewed(producer)
     for name in ("check FILE", "test FILE", "unknown edition or CLI version",
                  "conflicting test selectors", "--json with --jsonl", "--cli-version 2 check [PATH]",
@@ -120,7 +121,7 @@ def failure(role, step, row, contract):
     else:
         if step.command.startswith("runtime ") and "native" in step.targets:
             if not detail and "results" in row:
-                detail = runtime_failure(row["results"])
+                detail = runtime_failure(row["results"], step.runtime_outputs)
             if not detail:
                 detail = f"expected a successful runtime build and matching manifest, actual exit {row.get('exit')}"
             return f"{role}: {step.command}: {detail}; files: {step.files}"

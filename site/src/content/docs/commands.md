@@ -5075,6 +5075,32 @@ cc -Iarchive caller.c archive/libprogram.a -o static-caller
 The linker selects one member per referenced function. Exit status 0
 confirms that the linked function preserved the caller's output on error.
 
+On Linux x86-64, use `ld` to build a shared library for the same caller:
+
+```sh
+second/gilt-driver build candidate.gilt --baseline reviewed.gilt --emit sharedlib --out shared
+cc -Ishared caller.c ./shared/libprogram.so -o shared-caller
+./shared-caller
+```
+
+Check `gilt_abi_version() == 1` in a dynamic loader before calling
+`gilt_v1_*`. The source proof covers the reviewed contract. The caller
+checks the loaded function on the two inputs above.
+
+For runtime checks alone, build the transfer example with a Linux x86-64
+C compiler. Run these commands at the repository root:
+
+```sh
+second/gilt-driver runtime examples/transfer_result.gilt --emit sharedlib --out transfers
+python3 scripts/check_transfer_native.py transfers/libprogram.so
+```
+
+The checker calls `gilt_v2_transfer` on nine inputs. ABI version 2 uses
+64-bit word buffers. `program.h` gives the required lengths. Status 1
+means invalid arguments and status 2 means a failed check. Both leave the
+output unchanged. Use booleans, `u8`, `u64`, records and variants
+of 1 to 1024 words. Omit contracts, generics, recursion and `--verify`.
+
 ## Call a Linux ARM64 library
 
 The production compiler writes `program.h` and either `program.o` for one

@@ -5,7 +5,11 @@ program {
     let format = arg_is(3,"fmt");
     let identities = arg_is(3,"test-ids") || arg_is(3,"trusted-ids");
     let contracts = arg_is(3,"contracts");
-    assert(samples || diagnose || format || identities || contracts || arg_is(3,"check"));
+    let shared = arg_is(3,"shared");
+    let interface = arg_is(3,"header");
+    let entries_mode = arg_is(3,"entries");
+    let native = shared || interface || entries_mode;
+    assert(native || samples || diagnose || format || identities || contracts || arg_is(3,"check"));
     let budget = arg(5);
     let prefix[];
     let size = 0;
@@ -118,6 +122,10 @@ program {
     let until[];
     let distance[];
     let loaded = 0;
+    let width[];
+    let position[];
+    let input_at[];
+    let total[];
     lines(1) {
         assert(loaded == 0 && length == text[tokens]);
         loaded = 1;
@@ -270,6 +278,7 @@ program {
             t = t+1;
         }
         let depth = 1;
+        width[1] = 1; width[2] = 1; width[5] = 1;
         let pending = 1;
         while pending && depth <= 128 {
             pending = 0;
@@ -283,7 +292,22 @@ program {
                         if u >= 16 && (height[u] == 0 || height[u] >= depth) { ready = 0; }
                         j = j+1;
                     }
-                    if ready { height[t] = depth; } else {
+                    if ready {
+                        height[t] = depth;
+                        if native {
+                            j = begin[t];
+                            while j < begin[t]+count[t] {
+                                let u = member_type[j];
+                                assert(u == 0 || width[u]);
+                                position[j] = width[t];
+                                if tagged[t] {
+                                    if width[u]+1 > width[t] { width[t] = width[u]+1; }
+                                } else { width[t] = width[t]+width[u]; }
+                                j = j+1;
+                            }
+                            assert(width[t] && width[t] <= 1024);
+                        }
+                    } else {
                         pending = 1;
                         if diagnose { write(first[label[t]]); write(" "); write(last[label[t]]); print(" cyclic layout or type nesting exceeds 128"); }
                     }
@@ -363,6 +387,54 @@ program {
             t = t+1;
         }
         let emitted = 0;
+        if native {
+            if interface {
+                print("#include <stdint.h>");
+                print("#include <stddef.h>");
+                print("#define GILT_V2_OK 0");
+                print("#define GILT_V2_INVALID_ARGUMENT 1");
+                print("#define GILT_V2_CHECK_FAILED 2");
+                print("uint32_t gilt_abi_version(void);");
+            }
+            if shared {
+                print("#if !defined(__linux__) || !defined(__x86_64__) || defined(__ILP32__)");
+                print("#error runtime sharedlib requires Linux x86-64");
+                print("#endif");
+                print("#include <string.h>");
+                print("uint32_t gilt_abi_version(void){return 2;}");
+                t = 1;
+                while t < types {
+                    if width[t] { write("static int valid"); write(t); print("(const uint64_t*);"); }
+                    t = t+1;
+                }
+                t = 1;
+                while t < types {
+                    if width[t] {
+                        write("static int valid"); write(t); print("(const uint64_t*x){");
+                        if t <= 5 { write("return *x<="); write(cap[t]); print("ULL;"); }
+                        else {
+                            let j = begin[t];
+                            if tagged[t] { print("switch(*x){"); }
+                            while j < begin[t]+count[t] {
+                                let u = member_type[j];
+                                if tagged[t] {
+                                    write("case "); write(j-begin[t]); print(":");
+                                    write("for(size_t i="); write(1+width[u]); write(";i<"); write(width[t]); print(";i++)if(x[i])return 0;");
+                                    if u { write("return valid"); write(u); print("(x+1);"); }
+                                    else { print("return 1;"); }
+                                } else {
+                                    write("if(!valid"); write(u); write("(x+"); write(position[j]); print("))return 0;");
+                                }
+                                j = j+1;
+                            }
+                            if tagged[t] { print("}return 0;"); } else { print("return 1;"); }
+                        }
+                        print("}");
+                    }
+                    t = t+1;
+                }
+            }
+        }
         if contracts {
             write("{"); emit(34); write("schema_version"); emit(34); write(":1,");
             emit(34); write("semantics"); emit(34); write(":"); emit(34); write("proof-pure-unsigned-v2"); emit(34);
@@ -491,6 +563,50 @@ program {
             let h = header[f];
             let test = word[h-1] == test_kw;
             let body = clause[f+1]-1;
+            if native && test == 0 {
+                assert(before[f] == 0 && after[f] == 0 && width[returns[f]]);
+                let i = offset[f];
+                while i < offset[f+1] {
+                    assert(width[param_type[i]]);
+                    input_at[i] = total[f];
+                    total[f] = total[f]+width[param_type[i]];
+                    i = i+1;
+                }
+                if entries_mode {
+                    if emitted { write(","); }
+                    write("{"); emit(34); write("symbol"); emit(34); write(":"); emit(34); write("gilt_v2_");
+                    i = text[h];
+                    while i < text[h+1] { emit(byte(i)); i = i+1; }
+                    emit(34); write(","); emit(34); write("input_words"); emit(34); write(":"); write(total[f]);
+                    write(","); emit(34); write("output_words"); emit(34); write(":"); write(width[returns[f]]); print("}");
+                } else {
+                    let line = 0;
+                    if shared { line = 2; }
+                    while line < 3 {
+                        if line == 0 { write("#define GILT_V2_INPUT_WORDS_"); }
+                        if line == 1 { write("#define GILT_V2_OUTPUT_WORDS_"); }
+                        if line == 2 { write("int32_t gilt_v2_"); }
+                        i = text[h];
+                        while i < text[h+1] { emit(byte(i)); i = i+1; }
+                        if line == 0 { write(" "); print(total[f]); }
+                        if line == 1 { write(" "); print(width[returns[f]]); }
+                        if line == 2 {
+                            write("(const uint64_t*in,size_t ni,uint64_t*out,size_t no)");
+                            if interface { print(";"); }
+                            else {
+                                write("{if((ni&&!in)||!out||ni!="); write(total[f]); write("||no!="); write(width[returns[f]]); print(")return 1;");
+                                i = offset[f];
+                                while i < offset[f+1] {
+                                    write("if(!valid"); write(param_type[i]); write("(in+"); write(input_at[i]); print("))return 1;");
+                                    i = i+1;
+                                }
+                            }
+                        }
+                        line = line+1;
+                    }
+                }
+                emitted = 1;
+            }
             calls[f] = edges;
             if identities && test {
                 let i = 0;
@@ -967,6 +1083,98 @@ program {
                     }
                     n = n+1;
                 }
+                if shared && test == 0 {
+                    n = 0;
+                    while n < nodes {
+                        assert(width[ty[n]]);
+                        write("uint64_t v"); write(n); write("["); write(width[ty[n]]); print("]={0};");
+                        cursor[n] = 0;
+                        n = n+1;
+                    }
+                    n = 0;
+                    while n < nodes {
+                        let code = op[n];
+                        let a = child[n];
+                        let id = operand[n];
+                        let u = ty[n];
+                        if cursor[n] < degree[n] {
+                            let next = a+cursor[n];
+                            if next > a {
+                                if code == if_kw {
+                                    if next == a+1 { write("if(*v"); write(a); print("){"); }
+                                    else { print("}else{"); }
+                                }
+                                if code == 9766 || code == 31868 {
+                                    write("if("); if code == 31868 { write("!"); }
+                                    write("*v"); write(a); print("){");
+                                }
+                                if code == 283 { write("if(*v"); write(a); write("=="); write(slot[next]-1); print("){"); }
+                            }
+                            cursor[n] = cursor[n]+1;
+                            n = next;
+                        } else {
+                            if code == 1 || code == 281 || code == 284 {
+                                write("memcpy(v"); write(n); write(",");
+                                if code == 1 { write("in+"); write(input_at[id]); }
+                                if code == 281 { write("v"); write(a); write("+"); write(position[begin[ty[a]]+id-1]); }
+                                if code == 284 { write("v"); write(id); write("+1"); }
+                                write(",sizeof v"); write(n); print(");");
+                            } else { if code == 280 || code == 282 || code == 2 {
+                                if code == 282 { write("*v"); write(n); write("="); write(id-1); print(";"); }
+                                if code == 2 { write("uint64_t args"); write(n); write("["); write(total[id]+1); print("];"); }
+                                let j = degree[n];
+                                while j {
+                                    j = j-1;
+                                    let at = 0;
+                                    if code == 280 && slot[a+j] { at = position[begin[u]+slot[a+j]-1]; }
+                                    if code == 282 { at = 1; }
+                                    write("memcpy(");
+                                    if code == 2 { write("args"); at = input_at[offset[id]+j]; } else { write("v"); }
+                                    write(n); write("+"); write(at); write(",v"); write(a+j); write(",sizeof v"); write(a+j); print(");");
+                                }
+                                if code == 2 {
+                                    write("if(gilt_v2_");
+                                    j = text[header[id]];
+                                    while j < text[header[id]+1] { emit(byte(j)); j = j+1; }
+                                    write("(args"); write(n); write(","); write(total[id]); write(",v"); write(n); write(","); write(width[u]); print("))return 2;");
+                                }
+                            } else { if code == 9766 || code == 31868 {
+                                write("}else{*v"); write(n); write("="); write(code == 31868); print(";}");
+                            } else { if code != if_kw && code != 283 {
+                                if code == 43 || code == 45 || code == 42 {
+                                    write("if(__builtin_");
+                                    if code == 43 { write("add"); }
+                                    if code == 45 { write("sub"); }
+                                    if code == 42 { write("mul"); }
+                                    write("_overflow(*v"); write(a); write(",*v"); write(a+1); write(",v"); write(n);
+                                    write(")||*v"); write(n); write(">"); write(cap[u]); print("ULL)return 2;");
+                                } else {
+                                    if code == 47 || code == 37 { write("if(!*v"); write(a+1); print(")return 2;"); }
+                                    write("*v"); write(n); write("=");
+                                    if code == 256 { write(id); write("ULL"); }
+                                    else { if code == 33 { write("!*v"); write(a); }
+                                    else { if code == 15677 || code == 8509 {
+                                        write("memcmp(v"); write(a); write(",v"); write(a+1); write(",sizeof v"); write(a); write(")");
+                                        if code == 15677 { write("==0"); } else { write("!=0"); }
+                                    } else {
+                                        assert(code == 47 || code == 37 || code == 60 || code == 62 || code == 15421 || code == 15933);
+                                        write("*v"); write(a); if code > 255 { emit(code/256); } emit(code%256); write("*v"); write(a+1);
+                                    } } }
+                                    print(";");
+                                }
+                            } } } }
+                            if n {
+                                let owner = parent[n];
+                                if n > child[owner] && (op[owner] == if_kw || op[owner] == 283 || op[owner] == 9766 || op[owner] == 31868) {
+                                    write("memcpy(v"); write(owner); write(",v"); write(n); write(",sizeof v"); write(owner); print(");");
+                                    if op[owner] == 283 || (op[owner] == if_kw && n == child[owner]+2) { print("}"); }
+                                }
+                                n = owner;
+                            } else { n = nodes; }
+                        }
+                    }
+                    print("memcpy(out,v0,sizeof v0);return 0;}");
+                }
                 if format || (review && step != 1) {
                     if format {
                         if step == 1 && test == 0 { print("{"); }
@@ -1054,6 +1262,7 @@ program {
         }
         }
         if contracts { print("}}"); }
+        if native { assert(emitted); }
         calls[functions] = edges;
         depth = 0;
         pending = 1;

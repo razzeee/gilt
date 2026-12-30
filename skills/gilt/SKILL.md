@@ -221,6 +221,12 @@ For one or more functions with the same restrictions, use
 `second/gilt-driver build FILE --baseline REVIEWED --emit staticlib --out lib`.
 Include `lib/program.h` and link `lib/libprogram.a` after the caller objects.
 The linker selects one archive member per referenced function.
+With `ld` on PATH, `--emit sharedlib` exports the same functions in
+`libprogram.so`. Check `gilt_abi_version() == 1` before calling `gilt_v1_*`.
+For runtime checks alone, use `second/gilt-driver runtime FILE --emit sharedlib --out lib`.
+This C backend exports ABI version 2. Pass the word counts in `program.h`
+to `gilt_v2_*`. Use `u8`, `u64`, booleans, records and variants
+without contracts, generics or recursion.
 For one Boolean function, set `GILT_REPLAY_PRODUCER_SHA256` as described
 below and add `--require-replay proof.json` to require fresh replay.
 If set, `GILT_REPLAY_CHECKER` must name an absolute executable path
