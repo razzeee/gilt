@@ -83,10 +83,16 @@ function collection(root, id) {
     return {rows: [], statuses, compact, preferences, loading, failure, service: {url, maxBytes, maxRows, timeoutMs}};
 }
 
-export async function fetchRows({url, maxBytes, maxRows, timeoutMs}, query) {
+export async function fetchRows({url, maxBytes, maxRows, timeoutMs}, query, signal) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const stop = () => {
+        clearTimeout(timer);
+        controller.abort();
+    };
+    signal?.addEventListener("abort", stop, {once: true});
     try {
+        signal?.throwIfAborted();
         const response = await fetch(`${url}?query=${encodeURIComponent(query)}`, {
             redirect: "error", credentials: "omit", referrerPolicy: "no-referrer",
             cache: "no-store", signal: controller.signal,
@@ -106,8 +112,8 @@ export async function fetchRows({url, maxBytes, maxRows, timeoutMs}, query) {
         if (rows?.length > maxRows) throw Error("response exceeds maxRows");
         return validateRows(rows, url);
     } finally {
-        clearTimeout(timer);
-        controller.abort();
+        signal?.removeEventListener("abort", stop);
+        stop();
     }
 }
 
@@ -268,7 +274,7 @@ export function mount(model, api, commit, transport = fetchRows) {
     let state;
     let submitted = "";
     let epoch = 0n, active = false, failed = false, requested = "", accepted;
-    let actions;
+    let actions, pending, disposed = false;
     const queue = [];
     let draining = false;
     function update(message) {
@@ -290,7 +296,7 @@ export function mount(model, api, commit, transport = fetchRows) {
                 if (active || failed) label = (active ? loading : failure).replaceAll("{query}", () => requested)
                     + (accepted ? ` ${label}` : "");
                 return {id, role, name, rows: visible, compact: compact && api[compact](next),
-                    status: label, ...(failed && {failed})};
+                    status: label, ...(active && {loading: true}), ...(failed && {failed})};
             }
             if (role === "field") return {id, role, name, required: api[fn](next), value: submitted};
             if (role === "submit") {
@@ -319,6 +325,7 @@ export function mount(model, api, commit, transport = fetchRows) {
     }
     render(api.initial());
     function activate(id, value) {
+        if (disposed) return;
         if (!actions.has(id)) throw Error(`unknown button ${id}`);
         const action = actions.get(id);
         if (typeof action === "function") {
@@ -326,15 +333,19 @@ export function mount(model, api, commit, transport = fetchRows) {
                 throw Error("expected single-line text");
             if (model.service) {
                 if (!api.issue_search(epoch)) return;
+                pending?.abort();
+                const request = pending = new AbortController();
                 active = api.start_active(epoch, active);
                 const ticket = epoch = api.start_epoch(epoch);
                 requested = value;
                 failed = false;
                 render(state);
                 function finish(rows) {
+                    if (disposed) return;
                     const publish = api.publish(epoch, active, ticket);
                     active = api.keep_active(epoch, active, ticket);
                     if (!publish) return;
+                    pending = undefined;
                     if (!rows) {
                         failed = true;
                         render(state);
@@ -343,7 +354,7 @@ export function mount(model, api, commit, transport = fetchRows) {
                     accepted = rows;
                     dispatch({message: action(value), value});
                 }
-                return transport(model.service, value).then(finish, () => finish(null));
+                return transport(model.service, value, request.signal).then(finish, () => finish(null));
             }
             dispatch({message: action(value), value});
         } else if (action.enabled) dispatch(action);
@@ -369,9 +380,17 @@ export function mount(model, api, commit, transport = fetchRows) {
     activate.retry = () => {
         if (failed) return activate(model.controls.find(control => control.role === "submit").id, requested);
     };
+    activate.cancel = () => {
+        if (!active) return;
+        active = api.cancel_active(active);
+        pending.abort();
+        pending = undefined;
+        if (!disposed) render(state);
+    };
     activate.dispose = () => {
+        disposed = true;
+        activate.cancel();
         failed = false;
-        if (model.service) active = api.cancel_active(active);
         actions.clear();
     };
     return activate;

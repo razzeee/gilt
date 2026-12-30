@@ -1509,7 +1509,11 @@ response if the service uses a different origin.
 
 Use a fixed HTTPS endpoint or `http://127.0.0.1:PORT/path`. Redirects
 fail. Set positive limits up to 1048576 bytes, 1024 rows and 60000 ms.
-Native builds with a service also need libcurl and JSON-GLib 1.10
+While a search runs, choose Cancel to keep the last results or submit
+another query to replace the pending search. Both actions stop the old
+request. Closing the window or leaving the page also stops it.
+
+Native builds with a service also need libcurl 7.68 and JSON-GLib 1.10
 development files. Build `live` as above. The compiler checks
 `search.gilt` against `search.contracts.json`. The proof covers which
 ticket may publish a reply. To test delivery and ordering in Chromium,

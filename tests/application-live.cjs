@@ -68,21 +68,36 @@ async function check(compiler) {
         }
         const row = {id: "18446744073709551615", title: "<b> & 東京 \\u0000 \\\\u0000", href: "https://example.org/"};
         const first = await submit("first");
+        async function aborted(response) {
+            if (!response.destroyed)
+                await once(response, "close", {signal: AbortSignal.timeout(2000)});
+            assert(!response.writableEnded);
+        }
         const term = "東京 & e\u0301";
         const second = await submit(term, true);
+        await aborted(first);
         await compact.press("Space");
         await finish(second, {rows: [row]});
         assert(await compact.isChecked());
         assert.equal(await page.evaluate(() => localStorage.getItem("gilt:catalog:compact_view")), "1");
         assert.equal(await status.innerText(), `Books matching ${term}`);
-        await finish(first, {rows: []});
+        first.end('{"rows":[]}');
+        const slow = await submit("slow");
+        const cancel = page.getByRole("button", {name: "Cancel"});
+        await cancel.press("Space");
+        await aborted(slow);
+        slow.writeHead(500).end();
+        assert(await cancel.isHidden());
+        assert.equal(await status.innerText(), `Books matching ${term}`);
+        assert(await field.evaluate(node => node === document.activeElement));
         assert.deepEqual(await links.allTextContents(), [row.title]);
         await finish(await submit("invalid"), {rows: [{...row, title: "prefix\\\0suffix"}]});
         assert.equal(await status.innerText(), `Could not load books for invalid. Try again. Books matching ${term}`);
         assert.deepEqual(await links.allTextContents(), [row.title]);
         const old = await submit("old");
         const latest = await submit("missing");
-        await finish(old, {rows: [null]});
+        await aborted(old);
+        old.end('{"rows":[null]}');
         assert.equal(await status.innerText(), `Searching for missing. Books matching ${term}`);
         assert.deepEqual(await links.allTextContents(), [row.title]);
         await finish(latest, {rows: []});
@@ -94,10 +109,57 @@ async function check(compiler) {
         await page.goBack();
         assert(await compact.isChecked());
         await page.getByText("Enter a title or leave it blank to see all books.").waitFor();
-        await finish(previous, {rows: [row]});
+        await aborted(previous);
+        previous.end(JSON.stringify({rows: [row]}));
         assert.equal(await status.innerText(), "Enter a title or leave it blank to see all books.");
         assert.equal(await links.count(), 0);
-        assert.deepEqual(requests, ["first", term, "invalid", "old", "missing", "previous"]);
+        const leaving = await submit("leaving");
+        await page.goto(url);
+        await aborted(leaving);
+        leaving.writeHead(500).end();
+        await finish(await submit("again"), {rows: [row]});
+        assert.deepEqual(requests, ["first", term, "slow", "invalid", "old", "missing", "previous", "leaving", "again"]);
+        await page.goto(url);
+        await page.evaluate(() => {
+            window.deliveries = [];
+            window.deadlines = new Set();
+            const schedule = window.setTimeout;
+            const clear = window.clearTimeout;
+            window.setTimeout = (fn, delay, ...args) => {
+                const id = schedule(fn, delay, ...args);
+                if (delay === 5000) deadlines.add(id);
+                return id;
+            };
+            window.clearTimeout = id => {
+                deadlines.delete(id);
+                clear(id);
+            };
+            window.fetch = () => new Promise((resolve, reject) => {
+                deliveries.push(success => success ?
+                    resolve(Response.json({rows: []})) : reject(Error("late failure")));
+            });
+        });
+        for (const query of ["cancel", "success", "failure", "current"]) {
+            await field.fill(query);
+            await field.press("Enter");
+            assert.equal(await page.evaluate(() => deadlines.size), 1);
+            if (query === "cancel") await cancel.click();
+            if (query !== "current") {
+                await page.goBack();
+                assert.equal(await page.evaluate(() => deadlines.size), 0);
+            }
+        }
+        await page.evaluate(async () => {
+            deliveries[0](true);
+            deliveries[1](true);
+            deliveries[2](false);
+            await new Promise(resolve => requestAnimationFrame(resolve));
+        });
+        assert.equal(await status.innerText(), "Searching for current.");
+        assert.equal(await links.count(), 0);
+        await page.evaluate(() => deliveries[3](true));
+        await page.getByText("No books match current.").waitFor();
+        assert.equal(await page.evaluate(() => deadlines.size), 0);
         assert.deepEqual(errors, []);
     } finally {
         await browser?.close();
