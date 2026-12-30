@@ -5,9 +5,11 @@ fn initial() -> u8
 }
 
 fn update(state: u8, message: u8) -> u8
-    ensures (result == message);
+    ensures ((message != 3) || ((result % 4) == (state % 4)));
+    ensures ((message == 3) || ((result % 4) == (message % 4)));
+    ensures ((result >= 4) == ((state >= 4) != (message == 3)));
 {
-    message
+    if (message == 3) { if (state >= 4) { (state % 4) } else { (state + 4) } } else { if (state >= 4) { ((message % 4) + 4) } else { (message % 4) } }
 }
 
 fn field_query(state: u8) -> bool
@@ -22,14 +24,26 @@ fn submit_search(state: u8, empty: bool) -> u8
     if empty { 1 } else { 2 }
 }
 
-fn list_results(state: u8, key: u64, contains: bool) -> bool
-    ensures (result == ((state == 1) || ((state == 2) && contains)));
+fn switch_compact_view(state: u8) -> u8
+    ensures (result == 3);
 {
-    ((state == 1) || ((state == 2) && contains))
+    3
+}
+
+fn checked_compact_view(state: u8) -> bool
+    ensures (result == (state >= 4));
+{
+    (state >= 4)
+}
+
+fn list_results(state: u8, key: u64, contains: bool) -> bool
+    ensures (result == (((state % 4) == 1) || (((state % 4) == 2) && contains)));
+{
+    (((state % 4) == 1) || (((state % 4) == 2) && contains))
 }
 
 fn status_results(state: u8, count: u64) -> u8
-    ensures (result == if (state == 0) { 0 } else { if (count == 0) { 3 } else { state } });
+    ensures (result == if ((state % 4) == 0) { 0 } else { if (count == 0) { 3 } else { (state % 4) } });
 {
-    if (state == 0) { 0 } else { if (count == 0) { 3 } else { state } }
+    if ((state % 4) == 0) { 0 } else { if (count == 0) { 3 } else { (state % 4) } }
 }

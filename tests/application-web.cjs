@@ -71,6 +71,50 @@ async function checklist(page, url) {
     await expect(15, 4, true);
 }
 
+async function preferences(page, url) {
+    await page.goto(url);
+    const toggle = page.getByRole("switch", {name: "Compact view"});
+    const field = page.getByRole("textbox", {name: "Query"});
+    const row = page.getByRole("listitem").first();
+    const storage = () => page.evaluate(() => ({...localStorage}));
+    assert.equal(await toggle.isChecked(), false);
+    await field.fill("gardens");
+    await field.press("Enter");
+    const height = (await row.boundingBox()).height;
+    assert.deepEqual(await storage(), {});
+    await toggle.press("Space");
+    assert((await row.boundingBox()).height < height);
+    const key = "gilt:catalog:compact_view";
+    assert.deepEqual(await storage(), {[key]: "1"});
+    await page.reload();
+    assert(await toggle.isChecked());
+    await field.fill("gardens");
+    await field.press("Enter");
+    assert((await row.boundingBox()).height < height);
+    await toggle.click();
+    assert.equal((await row.boundingBox()).height, height);
+    assert.deepEqual(await storage(), {[key]: "0"});
+    await page.evaluate(key => localStorage.setItem(key, "1\n"), key);
+    await page.reload();
+    assert.equal(await toggle.isChecked(), false);
+    await page.evaluate(() => {
+        const write = Storage.prototype.setItem;
+        Storage.prototype.setItem = () => {
+            Storage.prototype.setItem = write;
+            throw new DOMException("Full", "QuotaExceededError");
+        };
+    });
+    await toggle.click();
+    assert.equal(await page.getByRole("alert").innerText(), "Could not save Compact view.");
+    await field.fill("東京");
+    await field.press("Enter");
+    assert.equal(await page.getByRole("status", {name: "Results"}).innerText(), "Books matching 東京");
+    assert.deepEqual(await storage(), {[key]: "1\n"});
+    await toggle.click();
+    assert.equal(await page.getByRole("alert").count(), 0);
+    assert.deepEqual(await storage(), {[key]: "0"});
+}
+
 async function catalog(page, url) {
     await page.goto(url);
     const field = page.getByRole("textbox", {name: "Query"});
@@ -126,9 +170,12 @@ async function run(compiler) {
         page.setDefaultTimeout(5000);
         await check(page, `http://127.0.0.1:${port}`);
         await checklist(page, `http://127.0.0.1:${port}/checklist/`);
-        execFileSync(compiler, ["build", join(__dirname, "../examples/catalog"),
-            "--target", "web", "--out", join(out, "catalog")], {stdio: "inherit"});
+        const report = JSON.parse(execFileSync(compiler, ["build", join(__dirname, "../examples/catalog"),
+            "--target", "web", "--out", join(out, "catalog"), "--json"]));
+        assert.deepEqual(report.targets[0].required_services, ["dom", "localStorage"]);
+        assert.equal(report.targets[0].limits.preference_bytes, 1);
         await catalog(page, `http://127.0.0.1:${port}/catalog/`);
+        await preferences(page, `http://127.0.0.1:${port}/catalog/`);
     } finally {
         server?.kill();
         await browser?.close();

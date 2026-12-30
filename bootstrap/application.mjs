@@ -46,7 +46,10 @@ function checkServices(file, source, input, targets) {
 function collection(root, id) {
     const file = join(root, `${id}.json`);
     if (realpathSync(file) !== file) throw Error(`expected a project-local list: ${file}`);
-    const {rows, statuses} = JSON.parse(readFileSync(file, "utf8"));
+    const {rows, statuses, compact, preferences} = JSON.parse(readFileSync(file, "utf8"));
+    if (preferences !== undefined && (compact === undefined || typeof preferences !== "string"
+        || !/^[a-z][a-z0-9_-]{0,62}$/.test(preferences)))
+        throw Error(`${file}: preferences needs an app identifier and a compact switch`);
     const valid = value => typeof value === "string" && value.isWellFormed() && !value.includes("\0");
     if (!Array.isArray(statuses) || !statuses.length || !statuses.every(valid) || !Array.isArray(rows))
         throw Error(`${file}: expected rows and status strings`);
@@ -59,7 +62,7 @@ function collection(root, id) {
         if (!valid(title) || !title.trim() || !valid(href) || !/^https?:\/\//.test(href) || !URL.canParse(href))
             throw Error(`${file}: row ${id} needs a title and an HTTP or HTTPS link`);
     }
-    return {rows, statuses};
+    return {rows, statuses, compact, preferences};
 }
 
 function bindings(functions, bodies, file, source, root) {
@@ -122,7 +125,17 @@ function bindings(functions, bodies, file, source, root) {
     if (controls.some(c => ["field", "submit", "list"].includes(c.role)) &&
         ["field", "submit"].some(role => controls.filter(c => c.role === role).length !== 1))
         throw Error(`${file}: expected one field_ and one submit_ control`);
-    return {state, message, effect, controls};
+    let preference;
+    for (const list of controls.filter(c => c.compact !== undefined)) {
+        const toggle = controls.find(c => c.role === "switch" && c.id === list.compact);
+        if (!toggle) invalid(list.fn, `expected a switch for compact rows in ${list.id}.json`);
+        if (list.preferences) {
+            if (preference) invalid(list.fn, "expected only one compact preference per application");
+            preference = {app: list.preferences, ...toggle};
+        }
+        list.compact = toggle.checked;
+    }
+    return {state, message, effect, controls, preference};
 }
 
 export function compileApplication(project, targets = ["native"]) {
@@ -189,12 +202,13 @@ export function mount(model, api, commit) {
     }
     function render(next) {
         const handlers = new Map();
-        const view = model.controls.map(({id, name, role, fn, checked, max, enabled, emphasis, rows, statuses, status}) => {
+        const view = model.controls.map(({id, name, role, fn, checked, max, enabled, emphasis, rows, statuses, status, compact}) => {
             if (role === "list") {
                 const visible = rows.filter(row => api[fn](next, BigInt(row.id), row.title.includes(submitted)));
                 const template = statuses[api[status](next, BigInt(visible.length))];
                 if (template === undefined) throw Error(`unknown status for ${id}`);
-                return {id, role, name, rows: visible, status: template.replaceAll("{query}", () => submitted)};
+                return {id, role, name, rows: visible, compact: compact && api[compact](next),
+                    status: template.replaceAll("{query}", () => submitted)};
             }
             if (role === "field") return {id, role, name, required: api[fn](next), value: submitted};
             if (role === "submit") {
@@ -283,8 +297,15 @@ function build(project, args) {
             sha256: sha256(readFileSync(join(stage, "gilt-driver")))},
         source: application, source_sha256: sha256(source),
         source_proof: {status: proof.status},
-        targets: targets.map(target => ({target, required_services: [target === "native" ? "gtk4" : "dom"],
-            limits: {messages_per_activation: 65536}})),
+        targets: targets.map(target => {
+            const required_services = [target === "native" ? "gtk4" : "dom"];
+            const limits = {messages_per_activation: 65536};
+            if (compiled.model.preference) {
+                required_services.push(target === "native" ? "preference_file" : "localStorage");
+                limits.preference_bytes = 1;
+            }
+            return {target, required_services, limits};
+        }),
     };
     const destination = resolve(output);
     if (lstatSync(destination, {throwIfNoEntry: false})) throw Error(`output already exists: ${output}`);
