@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "semantics": "proof-pure-unsigned-v2",
+  "functions": {
+    "issue_search": {
+      "parameters": [["epoch", "u64"]],
+      "returns": "bool",
+      "requires": [],
+      "ensures": ["(result == (epoch < 18446744073709551615))"]
+    },
+    "start_epoch": {
+      "parameters": [["epoch", "u64"]],
+      "returns": "u64",
+      "requires": [],
+      "ensures": ["(result == if (epoch < 18446744073709551615) { (epoch + 1) } else { epoch })"]
+    },
+    "start_active": {
+      "parameters": [["epoch", "u64"], ["active", "bool"]],
+      "returns": "bool",
+      "requires": [],
+      "ensures": ["(result == if (epoch < 18446744073709551615) { true } else { active })"]
+    },
+    "cancel_active": {
+      "parameters": [["active", "bool"]],
+      "returns": "bool",
+      "requires": [],
+      "ensures": ["(result == false)"]
+    },
+    "publish": {
+      "parameters": [["epoch", "u64"], ["active", "bool"], ["ticket", "u64"]],
+      "returns": "bool",
+      "requires": [],
+      "ensures": ["(result == (active && (ticket == epoch)))"]
+    },
+    "keep_active": {
+      "parameters": [["epoch", "u64"], ["active", "bool"], ["ticket", "u64"]],
+      "returns": "bool",
+      "requires": [],
+      "ensures": ["(result == (active && (ticket != epoch)))"]
+    }
+  }
+}

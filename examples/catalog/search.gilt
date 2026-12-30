@@ -1,0 +1,35 @@
+fn issue_search(epoch: u64) -> bool
+    ensures result == (epoch < 18446744073709551615);
+{
+    epoch != 18446744073709551615
+}
+
+fn start_epoch(epoch: u64) -> u64
+    ensures result == if epoch < 18446744073709551615 { epoch + 1 } else { epoch };
+{
+    if issue_search(epoch) { epoch + 1 } else { epoch }
+}
+
+fn start_active(epoch: u64, active: bool) -> bool
+    ensures result == if epoch < 18446744073709551615 { true } else { active };
+{
+    issue_search(epoch) || active
+}
+
+fn cancel_active(active: bool) -> bool
+    ensures result == false;
+{
+    false
+}
+
+fn publish(epoch: u64, active: bool, ticket: u64) -> bool
+    ensures result == (active && (ticket == epoch));
+{
+    active && ticket == epoch
+}
+
+fn keep_active(epoch: u64, active: bool, ticket: u64) -> bool
+    ensures result == (active && (ticket != epoch));
+{
+    active && !publish(epoch, active, ticket)
+}
