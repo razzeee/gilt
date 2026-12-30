@@ -208,6 +208,37 @@ the reference checks. Local results cannot establish native platform coverage,
 hosted reproducibility, a public release or a verified Rust-free replacement.
 Those requirements stay missing until their evidence can be verified.
 
+### Check Linux consumer records
+
+Keep the records private. Select the revision and obtain independent SHA-256
+digests of the candidate outputs before checking the native runs:
+
+```sh
+scripts/dev python3 scripts/retirement_platforms.py "$(git rev-parse HEAD)" pins.json records.json
+```
+
+In `pins.json`, map each target to an object of check names and lowercase
+SHA-256 digests. Use the check names in
+[`LINUX`](../scripts/retirement_platforms.py). Hash the executable or library
+that the consumer exercised, or the object file it linked.
+
+In `records.json`, supply a JSON array with one record each for `linux-x86_64`
+and `linux-arm64`. Each record has these fields:
+
+* `schema` is `gilt-platform-v1`. `revision` is the full Git commit ID.
+* `target`, `builder` and `host` identify the intended target, build machine
+  and execution machine by OS and architecture. All three must match.
+* `execution` must be `native` and `rust_free` must be `true`. Record the
+  actual execution mode even when a translated or emulated run succeeds.
+* `checks` maps each check name to `status` and `sha256`. Record `passed`
+  only after comparing the consumer result with an independent expectation.
+  Record the digest of the bytes the consumer tested.
+
+The command exits with status 1 for missing, stale or inconsistent evidence.
+Status 0 confirms that the records match the pins. It cannot authenticate
+the builders or prove that the runs occurred. A trial on x86-64 leaves
+ARM64 coverage open.
+
 ### Prepare a compiler version
 
 Choose the release month when preparing the first alpha. Write
