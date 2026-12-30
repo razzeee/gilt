@@ -482,7 +482,9 @@ program {
                         if section == 0 {
                             let benchmarks = name == 7090194561597530482 && part[1] == 27507;
                             let application = name == 7021235429997502836 && part[1] == 6909806;
-                            assert(name == edition_key || name == sources_key || name == verify_key || name == lint_key || benchmarks || application);
+                            let package = name == 31632277022795621;
+                            assert(name == edition_key || name == sources_key || name == verify_key || name == lint_key || benchmarks || application || package);
+                            if package { assert(tag == object); }
                             if application {
                                 assert(tag == quote && byte(value[field]+1));
                                 if references {

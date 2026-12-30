@@ -21,6 +21,7 @@ bootstrap/lower.gilt
 bootstrap/modular.gilt
 bootstrap/operator.gilt
 bootstrap/operator_pairs.in
+bootstrap/package.mjs
 bootstrap/precedence.gilt
 bootstrap/precedence.in
 bootstrap/preview.gilt

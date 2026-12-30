@@ -1,4 +1,39 @@
 program {
+    if arg_is(1,"help") {
+        print("exit 0");
+        print("gilt --version");
+        print("gilt -V");
+        print("gilt skills");
+        print("gilt init DIR --app counter|checklist|catalog");
+        print("gilt replay PROJECT [BUTTON ...]");
+        print("gilt package api [PROJECT] [--json]");
+        print("gilt build PROJECT --target native [--target web] --out DIR [--json]");
+        print("gilt build PROJECT --target web --out DIR [--json]");
+        print("gilt build PROJECT --target server --out DIR [--json]");
+        print("gilt bootstrap [STAGE] OUTPUT");
+        print("gilt rebuild OUTPUT [--backend c|direct]");
+        print("gilt init [PATH]");
+        print("gilt samples SOURCE");
+        print("gilt lsp");
+        print("gilt workspace MODULES.json");
+        print("gilt preview FILE --function NAME --baseline FILE --expect SHA256 [--workspace MODULES.json] --body EXPR [--body EXPR ...] [--json]");
+        print("gilt check [PATH] [--edition 1] [--json | --jsonl]");
+        print("gilt test [PATH] [--edition 1] [--list] [--filter TEXT | --exact ID | --failed] [--show-output] [--json | --jsonl]");
+        print("gilt verify [PATH] [--edition 1] [--trusted-ref REF] [--json | --jsonl]");
+        print("gilt fmt SOURCE [--check]");
+        print("gilt baseline SOURCE --out FILE");
+        print("gilt obligation SOURCE --function NAME --baseline TRUSTED.json --replay PROOF.json [--json]");
+        print("gilt prove SOURCE [--baseline REVIEWED_SOURCE_OR_JSON] [--modular [--recheck SOURCE]] [--json]");
+        print("gilt build --list-targets");
+        print("gilt build SOURCE --baseline FILE --out DIR [OPTIONS]");
+        print("gilt build --source FILE [--trusted-ref REF] --out DIR [OPTIONS]");
+        print("gilt runtime SOURCE [--verify [--baseline FILE] | --library FILE] [--backend c|direct] --out OUTPUT");
+        print("gilt runtime SOURCE --verify [--baseline FILE]");
+        print("Build options: [--target native|web|wasm|all]... [--emit exe|object|module] [--backend c|direct] [--json]");
+        print("Use --require-replay FILE [--replay-timeout-ms N] for a file or single-source project.");
+        print("Use --require-translation-validation [--translation-timeout-ms N] for native direct executables.");
+        print("JSONL ends with a summary. For project file checks, use --edition 1 or --jsonl.");
+    }
     if arg_is(1,"guidance") {
         print("exit 0");
         if arg_is(4,"skills") {
@@ -12,6 +47,10 @@ program {
             print("Use the selected trial executable for `gilt` below. Keep its siblings together.");
             print("Run `gilt --version` to identify it and `gilt --help` for supported requests.");
             print("These commands and this guide need no solver or development tools.");
+            print("");
+            print("For a project with package metadata, run `gilt package api --json` with Node.js.");
+            print("Read public functions from `exports` and contract helpers from `definitions`.");
+            print("Inspection checks types without proving the contracts.");
             print("");
             print("## Try a file offline");
             print("");

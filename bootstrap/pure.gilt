@@ -36,7 +36,8 @@ program {
     let needed[];
     let ordered = single || proof || arg_is(3,"smt") || c_target || wasm || arg_is(3,"expected") || arg_is(3,"locations");
     let identities = arg_is(3,"test-ids");
-    let check = bodies || arg_is(3,"check") || exhaustive || identities || format || contracts || file_error;
+    let api = arg_is(3,"api");
+    let check = api || bodies || arg_is(3,"check") || exhaustive || identities || format || contracts || file_error;
     assert(ordered || js || direct || object || baseline || check || samples || diagnose || locate || review || summary);
     let budget = arg(5);
     let size = 0;
@@ -2434,6 +2435,23 @@ program {
                     root = root+1;
                 }
                 resolved = 1;
+                if api {
+                    let f = 0;
+                    while f < total {
+                        let k = entry[f];
+                        let b = body_at[k];
+                        write(first[header_at[k]]); emit(32); write(last[close[b]]);
+                        emit(32); write(first[b+1]); emit(32); write(last[close[b]-1]);
+                        let i = pre_at[k];
+                        while i < close[b] {
+                            if i == b { write(" :"); }
+                            if calls[i] { emit(32); write(ordinal[calls[i]-1]); }
+                            i = i+1;
+                        }
+                        emit(10);
+                        f = f+1;
+                    }
+                }
                 if summary {
                     let row = 0;
                     let k = 0;

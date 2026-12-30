@@ -1781,6 +1781,90 @@ process.on('beforeExit', () => {
         self.trusted = self.work / "reviewed.gilt"
         self.out = self.work / "app"
 
+    def test_installed_package_api(self):
+        src = self.work / "src"
+        src.mkdir()
+        (src / "prices.gilt").write_text(
+            "fn limit(x:u8)->bool {x <= 50}\n"
+            "fn valid(x:u8)->bool {limit(x)}\n"
+            "fn compute(x:u8)->u8 {x}\n"
+            "fn discount(x:u8)->u8 requires valid(x); ensures result == x; {compute(x)}\n")
+        (src / "lookup.gilt").write_text("fn find(x:Result<bool,u8>)->Result<bool,u8> {x}")
+        package = {"name": "shop", "version": "1.2.3", "exports": [
+            {"module": "prices", "symbols": ["discount"]},
+            {"module": "lookup", "symbols": ["find"]}]}
+        (self.work / "gilt.json").write_text(json.dumps({
+            "edition": 1, "sources": ["src"], "package": package,
+            "verify": {"contracts": "contracts.json", "proof": "required"}}))
+        command = (self.tool, "package", "api")
+        api = json.loads(run(*command, "--json", cwd=src, check=True).stdout)
+        self.assertEqual((api["schema_version"], api["name"], api["version"]), (1, "shop", "1.2.3"))
+        self.assertEqual(set(api["exports"]), {"prices.discount", "lookup.find"})
+        discount = api["exports"]["prices.discount"]
+        self.assertEqual(discount["parameters"], [["x", "u8"]])
+        self.assertEqual(discount["returns"], "u8")
+        self.assertEqual(discount["requires"], ["valid(x)"])
+        self.assertEqual(discount["ensures"], ["(result == x)"])
+        self.assertEqual(discount["dependencies"], ["prices.limit", "prices.valid"])
+        self.assertEqual(api["definitions"]["prices.limit"]["body"], "x <= 50")
+        self.assertEqual(api["types"]["u8"], {"kind": "integer", "min": "0", "max": "255"})
+        self.assertEqual(api["exports"]["lookup.find"]["returns"], "Result<bool, u8>")
+        self.assertEqual(api["types"]["Result<bool, u8>"], {
+            "kind": "union", "variants": [["Ok", "bool"], ["Err", "u8"]]})
+        human = run(*command, self.work, check=True).stdout
+        self.assertIn("prices.discount(x: u8) -> u8", human)
+        self.assertNotIn("prices.compute", human)
+        run(self.tool, "check", cwd=self.work, check=True)
+
+    def test_package_source_paths(self):
+        source = self.work / "src" / "lookup.gilt"
+        source.parent.mkdir()
+        source.write_text("fn find(x:Option<u8>)->Option<u8> {x}")
+        (self.work / "gilt.json").write_text(json.dumps({
+            "edition": 1, "sources": ["src/lookup.gilt"],
+            "package": {"name": "shop", "version": "1.0.0",
+                        "exports": [{"module": "lookup", "symbols": ["find"]}]},
+            "verify": {"contracts": "contracts.json", "proof": "required"}}))
+        args = (self.tool, "package", "api", "--json")
+        api = json.loads(run(*args, cwd=self.work, check=True).stdout)
+        self.assertEqual(api["exports"]["lookup.find"]["file"], "src/lookup.gilt")
+        self.assertEqual(api["types"]["Option<u8>"]["variants"], [["None", None], ["Some", "u8"]])
+        rejected = run(*args, "old.proof", cwd=self.work)
+        self.assertEqual(rejected.returncode, 2)
+        self.assertIn("rename", json.loads(rejected.stdout)["diagnostics"][0]["message"])
+
+    def test_package_declaration_errors(self):
+        for directory in ("src", "other"):
+            (self.work / directory).mkdir()
+            (self.work / directory / "prices.gilt").write_text("fn discount(x:u8)->u8 {x}")
+        module = {"module": "prices", "symbols": ["discount"]}
+        for change, field, reason in [
+                ({"name": "../shop"}, "name", "invalid"),
+                ({"version": "1.02.0"}, "version", "invalid"),
+                ({"version": "1.0.0-beta"}, "version", "invalid"),
+                ({"exports": []}, "exports", "expected"),
+                ({"exports": [module, module]}, "exports[1].module", "duplicate"),
+                ({"exports": [module, dict(module, module="src/prices")]}, "exports[1].module", "duplicate"),
+                ({"exports": [dict(module, symbols=["discount", "discount"])]}, "exports[0].symbols[1]", "duplicate"),
+                ({"exports": [dict(module, symbols=["missing"])]}, "exports[0].symbols[0]", "unresolved"),
+                ({"exports": [dict(module, module="absent")]}, "exports[0].module", "unresolved"),
+                ({}, "exports[0].module", "ambiguous")]:
+            with self.subTest(change=change):
+                package = dict(name="shop", version="1.0.0", exports=[module]) | change
+                sources = ["src", "other"] if reason == "ambiguous" else ["src", "."]
+                (self.work / "gilt.json").write_text(json.dumps({
+                    "edition": 1, "sources": sources, "package": package,
+                    "verify": {"contracts": "contracts.json", "proof": "required"}}))
+                args = (self.tool, "package", "api")
+                result = run(*args, "--json", cwd=self.work)
+                self.assertEqual(result.returncode, 2, result)
+                issue, = json.loads(result.stdout)["diagnostics"]
+                self.assertEqual((issue["file"], issue["field"]), ("gilt.json", "package." + field))
+                self.assertIn(reason, issue["message"])
+                plain = run(*args, cwd=self.work)
+                self.assertEqual(plain.returncode, 2)
+                self.assertIn("gilt.json: package." + field, plain.stderr)
+
     def test_installed_application_starters(self):
         for name in ("counter", "checklist", "catalog"):
             project = self.work / name

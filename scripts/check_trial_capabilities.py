@@ -152,6 +152,7 @@ def check_guidance(data, response):
         "runtime probe.gilt --backend c --library ABSOLUTE_PATH --out probe",
         "init counter --app counter",
         "replay counter increment increment",
+        "package api --json",
         "init checklist --app checklist",
         "init catalog --app catalog",
         "replay checklist checks__tests_passed",
@@ -168,7 +169,7 @@ def check_guidance(data, response):
 
 def check_operations(data):
     operations = data["operations"]
-    driver = (ROOT / "bootstrap/driver.gilt").read_text()
+    driver = RESPONSE.read_text().split('    if arg_is(1,"guidance")')[0]
     usage = re.findall(r'print\("gilt ([^"]+)"\);', driver)
     requests = {"--help", "check FILE", "test FILE"}
     for line in usage:
@@ -183,7 +184,7 @@ def check_operations(data):
         formats = ["human"]
         if name in ("init [PATH]", "check [PATH]", "test [PATH]", "verify [PATH]"):
             formats += ["json", "jsonl"]
-        elif name.startswith(("check ", "test ", "prove ", "obligation ", "build PROJECT", "build SOURCE", "build --source",
+        elif name.startswith(("package api ", "check ", "test ", "prove ", "obligation ", "build PROJECT", "build SOURCE", "build --source",
                               "runtime SOURCE --verify")):
             formats += ["json"]
         elif name.startswith("preview "):
@@ -200,6 +201,7 @@ def check_operations(data):
         "skills": "none",
         "init [PATH]": "none",
         "init DIR --app counter|checklist|catalog": "none",
+        "package api [PROJECT]": "types only",
         "test [PATH]": "examples only",
         "verify [PATH]": "format, types, lint, examples and inline proof against the contract map",
         "samples SOURCE": "examples only",
@@ -248,6 +250,7 @@ def check_limits(data):
         "init [PATH]": "Create an edition 1 project with sample contracts and trusted examples.",
         "init DIR --app counter|checklist|catalog":
             "Create a new directory with the selected application and reviewed contracts.",
+        "package api [PROJECT]": "Inspect explicit function exports of an edition 1 package with a stable semantic version.",
         "check FILE": "Put the file first. Skip named examples.",
         "test FILE": "Put the file first. Passing examples cannot complete an inconclusive check.",
         "check [PATH]": "Select an edition 1 project or part of it. For one file use --edition 1, --jsonl or check --json FILE.",
@@ -348,6 +351,7 @@ def check_requirements(data):
     requirements = {
         "verify [PATH]": ["Z3", git],
         "init DIR --app counter|checklist|catalog": ["Node.js"],
+        "package api [PROJECT]": ["Node.js"],
         "lsp": ["Node.js for application bindings"],
         "replay PROJECT [BUTTON ...]": ["Node.js", "Z3 and sha256sum for live search"],
         "build PROJECT --target native --out DIR": [
@@ -383,7 +387,7 @@ def check_unsupported(data):
                 if entry != "(no arguments)"}
     commands.update(entry.split()[0] for entry in compare_installed.STANDALONE
                     if entry.startswith(("bootstrap ", "rebuild ")))
-    commands.add("replay")
+    commands.update(("replay", "package"))
     supported = {entry.split()[0] for entry in data["operations"]}
     commands.update(f"--cli-version 2 {name}" for name in compare_installed.VERSIONED)
     exact("installed commands", [*supported, *data["unsupported"]["unsupported-command"]], commands)

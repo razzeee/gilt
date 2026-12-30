@@ -275,6 +275,13 @@ trusted examples and all verified sources.
 Project builds also accept `--trusted-ref REF`.
 Use the Cargo build for other project commands and loop proofs.
 
+For the installed compiler with Node.js, add a `package` object to `gilt.json`:
+`{"name":"shop","version":"1.0.0","exports":[{"module":"prices","symbols":["discount"]}]}`.
+Run `gilt package api --json`. The `prices` module selects `prices.gilt`
+under exactly one source root. Read public functions from `exports` and
+contract helpers from `definitions`. Inspection checks types without proving
+the contracts.
+
 Use `second/gilt-driver prove examples/broken.gilt --json` to inspect a failure.
 Standalone `prove` and single-file `build` report source errors with `source`, `start`,
 `end` and `expression`. Slice the original bytes at `[start,end)`. Read

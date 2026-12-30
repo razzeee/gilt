@@ -79,40 +79,7 @@ program {
     }
     let guidance = arg(3) == 2 && (arg_is(4,"--version") || arg_is(4,"-V") || arg_is(4,"skills"));
     if invalid == 0 && guidance { print("dispatch response guidance"); }
-    if invalid == 0 && help {
-        print("exit 0");
-        print("gilt --version");
-        print("gilt -V");
-        print("gilt skills");
-        print("gilt init DIR --app counter|checklist|catalog");
-        print("gilt replay PROJECT [BUTTON ...]");
-        print("gilt build PROJECT --target native [--target web] --out DIR [--json]");
-        print("gilt build PROJECT --target web --out DIR [--json]");
-        print("gilt build PROJECT --target server --out DIR [--json]");
-        print("gilt bootstrap [STAGE] OUTPUT");
-        print("gilt rebuild OUTPUT [--backend c|direct]");
-        print("gilt init [PATH]");
-        print("gilt samples SOURCE");
-        print("gilt lsp");
-        print("gilt workspace MODULES.json");
-        print("gilt preview FILE --function NAME --baseline FILE --expect SHA256 [--workspace MODULES.json] --body EXPR [--body EXPR ...] [--json]");
-        print("gilt check [PATH] [--edition 1] [--json | --jsonl]");
-        print("gilt test [PATH] [--edition 1] [--list] [--filter TEXT | --exact ID | --failed] [--show-output] [--json | --jsonl]");
-        print("gilt verify [PATH] [--edition 1] [--trusted-ref REF] [--json | --jsonl]");
-        print("gilt fmt SOURCE [--check]");
-        print("gilt baseline SOURCE --out FILE");
-        print("gilt obligation SOURCE --function NAME --baseline TRUSTED.json --replay PROOF.json [--json]");
-        print("gilt prove SOURCE [--baseline REVIEWED_SOURCE_OR_JSON] [--modular [--recheck SOURCE]] [--json]");
-        print("gilt build --list-targets");
-        print("gilt build SOURCE --baseline FILE --out DIR [OPTIONS]");
-        print("gilt build --source FILE [--trusted-ref REF] --out DIR [OPTIONS]");
-        print("gilt runtime SOURCE [--verify [--baseline FILE] | --library FILE] [--backend c|direct] --out OUTPUT");
-        print("gilt runtime SOURCE --verify [--baseline FILE]");
-        print("Build options: [--target native|web|wasm|all]... [--emit exe|object|module] [--backend c|direct] [--json]");
-        print("Use --require-replay FILE [--replay-timeout-ms N] for a file or single-source project.");
-        print("Use --require-translation-validation [--translation-timeout-ms N] for native direct executables.");
-        print("JSONL ends with a summary. For project file checks, use --edition 1 or --jsonl.");
-    }
+    if invalid == 0 && help { print("dispatch response help"); }
     let dispatch = invalid == 0 && help == 0 && listing == 0 && guidance == 0;
     let imperative = arg_is(4,"runtime");
     let proving = arg_is(4,"prove");

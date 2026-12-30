@@ -700,17 +700,18 @@ int main(int argc, char **argv) {
     int application = argc > 3 && !strcmp(argv[1], "build") && argv[2][0] != '-' &&
         !stat(argv[2], &project) && S_ISDIR(project.st_mode);
     int starter = argc > 3 && !strcmp(argv[1], "init") && !strcmp(argv[3], "--app");
-    if (application || starter || (argc > 1 && !strcmp(argv[1], "replay"))) {
+    int package = argc > 1 && !strcmp(argv[1], "package");
+    if (package || application || starter || (argc > 1 && !strcmp(argv[1], "replay"))) {
         char runner[PATH_MAX];
-        if (snprintf(runner, sizeof runner, "%s/application.mjs", root) >= (int)sizeof runner)
-            fail("cannot locate application runner");
+        if (snprintf(runner, sizeof runner, "%s/%s.mjs", root, package ? "package" : "application") >= (int)sizeof runner)
+            fail("cannot locate command runner");
         char **args = calloc(argc + 2, sizeof *args);
-        if (!args) fail("cannot allocate application arguments");
+        if (!args) fail("cannot allocate command arguments");
         args[0] = "node";
         args[1] = runner;
         memcpy(args + 2, argv + 1, (argc - 1) * sizeof *args);
         execvp(args[0], args);
-        fail("cannot launch application runner: install Node.js");
+        fail(package ? "cannot launch package runner: install Node.js" : "cannot launch application runner: install Node.js");
     }
     enum { buffers = 35 };
     int files[buffers];

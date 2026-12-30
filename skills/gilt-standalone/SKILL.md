@@ -9,6 +9,10 @@ Use the selected trial executable for `gilt` below. Keep its siblings together.
 Run `gilt --version` to identify it and `gilt --help` for supported requests.
 These commands and this guide need no solver or development tools.
 
+For a project with package metadata, run `gilt package api --json` with Node.js.
+Read public functions from `exports` and contract helpers from `definitions`.
+Inspection checks types without proving the contracts.
+
 ## Try a file offline
 
 Save this as `keep.gilt` in an empty directory:

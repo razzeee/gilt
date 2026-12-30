@@ -1179,6 +1179,48 @@ without running examples or reading contracts. Use `--edition 1` with an
 explicit file. A file with `--json` alone requests the legacy exhaustive
 check.
 
+### Inspect a package API
+
+With the installed self-hosted compiler and Node.js, try this in a fresh directory:
+
+```sh
+mkdir src
+cat > src/prices.gilt <<'EOF'
+fn valid(x: u8) -> bool { x <= 50 }
+fn discount(x: u8) -> u8 requires valid(x); ensures result == x; { x }
+EOF
+cat > gilt.json <<'EOF'
+{
+  "edition": 1,
+  "sources": ["src"],
+  "verify": {"contracts": "contracts.json", "proof": "required"},
+  "package": {
+    "name": "shop",
+    "version": "1.0.0",
+    "exports": [{"module": "prices", "symbols": ["discount"]}]
+  }
+}
+EOF
+gilt package api
+gilt package api . --json
+```
+
+Use a lowercase package name starting with a letter. Separate words with
+hyphens. Use three decimal version components without leading zeroes.
+Each module names a file relative to one source root. For example,
+`sales/prices` selects `src/sales/prices.gilt`. If `sources` lists the file
+itself, use its stem `prices`. List each module once and
+give it a nonempty list of function names. A module must match exactly one
+file across all source roots.
+
+The only export here is `prices.discount`. The JSON `types` map describes
+integer ranges and the ordered variants of `Option` and `Result`. The
+`definitions` map includes `prices.valid` because the precondition calls it.
+Inspection checks project types. Run `gilt verify` with reviewed contracts
+to check the promises.
+
+### Check imports
+
 To check imports separately from an edition 1 project, list modules in
 dependency order. Each import is the zero-based index of an earlier file.
 Paths are relative to the manifest.

@@ -16,7 +16,7 @@ compiler.in scan.in byte_classes.in operator_pairs.in precedence.in
 baseline.gilt samples.gilt elf.gilt integer.gilt lower.gilt response.gilt report.gilt
 driver.c driver.gilt projects.gilt imperative.gilt preview.gilt editor.gilt rebuild.gilt modular.gilt
 application-native.mjs application-runtime.mjs application-starters.json application-web.mjs application.mjs
-scalar.h scalar.mjs scalar.smt2
+package.mjs scalar.h scalar.mjs scalar.smt2
 """.split()}
 BOOTSTRAP_SOURCES.update({
     "runtime.c": "src/runtime.c",

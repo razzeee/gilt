@@ -121,6 +121,12 @@
       "proof": "format, types, lint, examples and inline proof against the contract map",
       "limits": "Edition 1 only. A file or subdirectory verifies a selection. Require project scope for the whole project. No modular verification. The only supported verify.proof policy is required."
     },
+    "package api [PROJECT]": {
+      "formats": ["human", "json"],
+      "requires": ["Node.js"],
+      "proof": "types only",
+      "limits": "Inspect explicit function exports of an edition 1 package with a stable semantic version."
+    },
     "replay PROJECT [BUTTON ...]": {
       "formats": ["jsonl"],
       "requires": ["Node.js", "Z3 and sha256sum for live search"],
