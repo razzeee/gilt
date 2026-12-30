@@ -8,12 +8,44 @@ import unittest
 from unittest.mock import patch
 
 import check_reference
+import retirement_inventory
 
 
 WORKFLOWS = Path(__file__).resolve().parents[1] / ".github/workflows"
 
 
 class ReferenceWorkflow(unittest.TestCase):
+    def test_comparison_requires_reviewed_inputs(self):
+        for groups in ([], [("boundary", [])]):
+            with self.subTest(groups=groups), self.assertRaisesRegex(ValueError, "no reviewed"):
+                check_reference.compare_cases(Path("reference"), Path("installed"), groups)
+
+    def test_reference_requires_success_for_each_frozen_rust_case(self):
+        report = retirement_inventory.inventory()
+        default = """     Running tests/png.rs (target/debug/deps/png-abcd)
+test pixelflut_client ... ignored
+     Running tests/other.rs (target/debug/deps/other-abcd)
+test pixelflut_client ... ok
+     Running unittests src/lib.rs (target/debug/deps/gilt-abcd)
+test symbolic::tests::symbolic_paths_include_every_concrete_byte_state ... ok
+     Running tests/project.rs (target/debug/deps/project-abcd)
+test prove::wrong_name ... ok
+"""
+        editor = """     Running tests/navigation.rs (target/debug/deps/navigation-abcd)
+test formatting_uses_the_first_supported_position_encoding ... ok
+"""
+        with self.assertRaises(ValueError) as failure:
+            retirement_inventory.qualify(report, default, "", editor)
+        diagnostic = str(failure.exception)
+        self.assertIn("ignored tests/png.rs:pixelflut_client", diagnostic)
+        self.assertIn("src/lsp/recovery.rs:tail_measure_survives_an_edit", diagnostic)
+        self.assertIn("tests/project/prove.rs:", diagnostic)
+        self.assertIn("default required tests/navigation.rs:formatting_uses_the_first_supported_position_encoding",
+                      diagnostic)
+        self.assertNotIn("editor required tests/navigation.rs:formatting_uses_the_first_supported_position_encoding",
+                         diagnostic)
+        self.assertNotIn("symbolic_paths_include_every_concrete_byte_state", diagnostic)
+
     def test_workflow_requires_each_proof_result_without_timing(self):
         cases = ("base", "debit-refactor", "credit-refactor", "combined-refactor",
                  "rare-authorization-bypass", "rare-missing-debit", "rare-intermediate-overflow")
@@ -48,6 +80,7 @@ class ReferenceWorkflow(unittest.TestCase):
                          {"fault", "translation", "invalid", "replay"})
         for backend in ("c", "direct"):
             self.assertTrue(any(f"--emit exe --backend {backend}" in command for command in commands))
+        self.assertIn("runtime inc.gilt --backend c --out app", commands)
 
     def test_exact_tagged_identity_parity_needs_no_exception(self):
         name = "unsupported exhaustive domain"
@@ -118,6 +151,7 @@ echo '{"schema_version":1,"evidence_kind":"exhaustive-verification","status":"pa
                         "cargo clippy --locked --all-targets -- -D warnings",
                         "cargo test --locked -- --include-ignored",
                         "--features editor --lib lsp::recovery", "--features editor --test navigation",
+                        "scripts/retirement_inventory.py --qualify",
                         "bootstrap/generate.py target/debug/gilt --check", "unittest discover",
                         "scripts/check_reference.py target/debug/gilt", "scripts/check_workflow.py",
                         "scripts/modular_benchmark.py"):

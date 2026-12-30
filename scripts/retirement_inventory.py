@@ -1,3 +1,4 @@
+import argparse
 import ast
 from copy import deepcopy
 import hashlib
@@ -324,8 +325,65 @@ def validate(report):
             raise ValueError(f"changed retirement {key}")
 
 
+EDITOR_ONLY = {
+    "integer_alias_hover_survives_a_formatting_error_in_another_declaration",
+    "navigation_keeps_original_ranges_after_an_incomplete_declaration",
+    "recovered_hover_distinguishes_a_function_and_its_parameter",
+    "recovery_resumes_only_after_renaming_a_legacy_document",
+}
+
+
+def rust_results(log):
+    target = None
+    results = set()
+    for line in log.splitlines():
+        if line.lstrip().startswith("Running "):
+            header = re.fullmatch(r"\s*Running (?:unittests )?(\S+\.rs) \(.+\)", line)
+            target = header[1] if header else None
+        elif line.startswith("test result:"):
+            target = None
+        elif target and (case := re.fullmatch(r"test ([\w:]+) \.\.\. ok", line)):
+            results.add((target, case[1]))
+    return results
+
+
+def qualify(report, default, recovery, navigation):
+    validate(report)
+    runs = {"default": rust_results(default), "recovery": rust_results(recovery),
+            "editor": rust_results(navigation)}
+    missing = []
+    counts = {"required": 0, "ignored": 0}
+    for path, cases in report["checks"].items():
+        if not path.endswith(".rs"):
+            continue
+        root, *modules = Path(path).with_suffix("").parts
+        if root == "src":
+            target = "src/main.rs" if modules[0] in ("build", "wasm") else "src/lib.rs"
+        else:
+            target = f"tests/{modules.pop(0)}.rs"
+        for name, kind in cases.items():
+            profiles = ["default"]
+            if path == "src/lsp/recovery.rs":
+                profiles = ["recovery"]
+            elif target == "tests/navigation.rs":
+                profiles = ["editor"] if name in EDITOR_ONLY else ["default", "editor"]
+            for profile in profiles:
+                if (target, "::".join([*modules, name])) not in runs[profile]:
+                    missing.append(f"{profile} {kind} {path}:{name}")
+            counts[kind] += 1
+    if missing:
+        raise ValueError("missing successful Rust tests:\n" + "\n".join(missing))
+    return counts
+
+
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--qualify", nargs=3, type=Path, metavar=("DEFAULT", "RECOVERY", "NAVIGATION"))
+    args = parser.parse_args()
     try:
-        print(json.dumps(inventory(), indent=2, sort_keys=True))
+        report = inventory()
+        if args.qualify:
+            report = qualify(report, *(path.read_text() for path in args.qualify))
+        print(json.dumps(report, indent=2, sort_keys=True))
     except (ValueError, KeyError, OSError, subprocess.CalledProcessError) as error:
         sys.exit(f"retirement inventory: {error}")

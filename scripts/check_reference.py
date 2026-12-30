@@ -4,7 +4,7 @@ from pathlib import Path
 
 from compiler_version import reference_version
 import installed_workflows as workflows
-from installed_builds import OUTPUT
+from installed_builds import OUTPUT, runtime_failure
 from linux_manifest import digest
 from release_policy import require_compatibility
 
@@ -26,7 +26,7 @@ def cases(producer=""):
     for name in ("check [PATH] --json", "test [PATH] --failed --jsonl",
                  "verify [PATH] --trusted-ref REF --json", "prove FILE --baseline FILE --json",
                  "prove FILE --modular --baseline FILE --json", "build FILE --require-translation-validation",
-                 "build FILE --require-replay FILE", "native exe c", "native exe direct"):
+                 "build FILE --require-replay FILE", "native exe c", "native exe direct", "runtime FILE --backend c"):
         yield name, reviewed[name][1]
 
 
@@ -64,6 +64,12 @@ def failure(role, step, row, contract):
         if step.retry is not workflows.Retry.UNCHECKED:
             detail = detail or mismatch("retry", step.retry, row.get("retry"))
     else:
+        if step.command.startswith("runtime "):
+            if not detail and "results" in row:
+                detail = runtime_failure(row["results"])
+            if not detail:
+                detail = f"expected a successful runtime build and matching manifest, actual exit {row.get('exit')}"
+            return f"{role}: {step.command}: {detail}; files: {step.files}"
         outcome = getattr(step, "outcome", "build")
         code = {"invalid": 1, "fault": 1 if role == "production" else 2}.get(outcome, 0)
         if not code:
@@ -82,9 +88,15 @@ def compare(reference, standalone):
             "status": "failed", "function_status": "inconclusive", "exit": 1, "code": "unsupported-domain"
     } or inventory["exhaustive"]["types"] != ["bool", "u8", "i8", "u16", "i16"]:
         raise ValueError("unsupported exhaustive domain: trial limit changed, review the comparison")
+    return compare_cases(reference, standalone, cases(digest(reference)))
+
+
+def compare_cases(reference, standalone, reviewed):
     differences = []
     count = 0
-    for name, steps in cases(digest(reference)):
+    for name, steps in reviewed:
+        if not steps:
+            raise ValueError(f"{name}: no reviewed steps")
         observations = {}
         failures = []
         for role, tool in (("production", reference), ("installed", standalone)):
@@ -104,6 +116,8 @@ def compare(reference, standalone):
         if (shared or name == TAGGED) and workflows.differences(observations, steps):
             differences.append(name)
         count += len(steps)
+    if not count:
+        raise ValueError("no reviewed cases")
     return count, tuple(differences)
 
 

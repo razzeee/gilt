@@ -51,7 +51,8 @@ def run(log, run_tests, benchmark):
     print("Required checks: self-hosted compiler tests with Wasm and reviewed reference comparisons")
     try:
         compiler = select_compiler()
-        required = {"test_standalone_version_matches_reference", "test_installed_comparison_retains_boundary_failure"}
+        required = {"test_standalone_version_matches_reference", "test_installed_comparison_retains_boundary_failure",
+                    "test_shared_runtime_fault"}
         missing = required.difference(unittest.defaultTestLoader.getTestCaseNames(SelfHost))
         if missing:
             raise ValueError("Missing SelfHost comparisons: " + ", ".join(sorted(missing)))
