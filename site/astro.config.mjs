@@ -15,9 +15,10 @@ export default defineConfig({
         { icon: 'github', label: 'GitHub', href: 'https://github.com/razzeee/gilt' },
       ],
       sidebar: [
-        { label: 'Start here', items: ['start'] },
-        { label: 'Guides', items: ['contracts', 'agent-review'] },
+        { label: 'Start here', items: ['start', 'guides/project'] },
+        { label: 'Guides', items: ['agent-review', 'contracts'] },
         { label: 'Reference', items: ['commands'] },
+        { label: 'Benchmarks', link: 'https://razzeee.github.io/language-benchmarks/' },
       ],
     }),
   ],

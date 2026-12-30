@@ -381,7 +381,7 @@ first/gilt-driver prove unions.gilt
 
 Start `gilt lsp` over standard input and output for `.gilt`
 files. It provides diagnostics, formatting, hover, symbols, function
-completion, navigation and rename. [Try a repair in Neovim](site/src/content/docs/commands.md#verify-an-edit-in-neovim)
+completion, navigation and rename. [Try a repair in Neovim](https://razzeee.github.io/gilt/commands/#verify-an-edit-in-neovim)
 to check an unsaved body against its project contract. Build with
 `--features editor` for incremental [Tree-sitter recovery](vendor/tree-sitter-gilt/README.md).
 For multi-file type checking, see the [workspace protocol](skills/gilt/SKILL.md#incremental-type-checks).

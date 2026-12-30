@@ -6,6 +6,7 @@
   --sl-color-accent-high: #c99aff;
   --sl-color-bg-accent: #ffda4b;
   --sl-color-text-invert: #150e29;
+  --current-page: #ffda4b;
   --sl-color-bg-inline-code: var(--sl-color-accent-low);
   --sl-font: Inter, system-ui, sans-serif;
   --sl-font-mono: 'JetBrains Mono', ui-monospace, monospace;
@@ -21,6 +22,12 @@
   --sl-color-accent-high: #462571;
   --sl-color-bg-accent: #61379e;
   --sl-color-text-invert: #fff9e1;
+  --current-page: #462571;
+}
+
+.sidebar a[aria-current='page'] {
+  background-color: var(--sl-color-accent-low);
+  color: var(--current-page);
 }
 
 h1, h2, h3, h4, .site-title {
@@ -38,6 +45,9 @@ code, pre {
 }
 
 .expressive-code {
+  --ec-codeFontFml: var(--sl-font-mono);
+  --ec-codeLineHt: 1.5;
+  --ec-focusBrd: var(--sl-color-accent);
   --ec-frm-edBg: var(--sl-color-bg-inline-code);
   --ec-frm-edActTabBg: var(--sl-color-bg-inline-code);
   --ec-frm-trmBg: var(--sl-color-bg-inline-code);

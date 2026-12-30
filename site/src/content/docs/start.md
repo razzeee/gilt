@@ -122,6 +122,9 @@ passed; 2 tests passed
 Examples only: no universal verification was performed.
 ```
 
+Next, [set up a checkout project](/gilt/guides/project/) to protect the
+shipping rule and its boundary tests before an agent edits the code.
+
 ## Install gilt
 
 If you already have the Rust reference compiler and Z3 on your `PATH`,
@@ -162,4 +165,5 @@ Z3 version 4.16.0 - 64 bit
 If your shell can't find `z3`, add its directory to `PATH` and repeat
 the check.
 
-Return to [the checkout rule](#write-the-checkout-rule).
+Return to [the checkout rule](#write-the-checkout-rule). If both tests
+already pass, [set up a checkout project](/gilt/guides/project/).

@@ -29,7 +29,11 @@ echo "$compiler"
 base=$(git rev-parse HEAD)
 echo "$base"
 git rev-parse "$base^{tree}"
-git show "$base:gilt.json" "$base:contracts.json" "$base:expected.gilt"
+git show "$base:gilt.json"
+printf '\n'
+git show "$base:contracts.json"
+printf '\n'
+git show "$base:expected.gilt"
 ```
 
 Check that the manifest selects `contracts.json` and `expected.gilt`.
