@@ -95,7 +95,8 @@ The service receives `GET /search?query=...` and returns `{"rows":[...]}`.
 The service selects matches, so `contains` is true for each returned row.
 Keep `search.gilt` and its reviewed `search.contracts.json` in the project
 root. The build proves the ticket decisions. Test the transport separately.
-Native live builds also need libcurl and JSON-GLib 1.10 development files.
+Cancel or replace a pending search to stop the request and keep the last results.
+Native live builds also need libcurl 7.68 and JSON-GLib 1.10 development files.
 
 Set `"compact": "compact_view"` in the list JSON to reduce row spacing
 when `checked_compact_view` is true. Add `"preferences": "catalog"` to

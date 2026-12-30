@@ -230,8 +230,53 @@ typedef struct {
 } Search;
 
 static U epoch;
-static gboolean active;
+static GCancellable *pending;
 static JsonParser *response;
+
+static void wake_transfer(GCancellable *cancel, gpointer multi) {
+    curl_multi_wakeup(multi);
+}
+
+static gboolean transfer(CURL *curl, GCancellable *cancel) {
+    CURLM *multi = curl_multi_init();
+    if (!multi) return FALSE;
+    gulong handler = g_cancellable_connect(cancel, G_CALLBACK(wake_transfer), multi, NULL);
+    gboolean ok = FALSE;
+    if (curl_multi_add_handle(multi, curl) == CURLM_OK) {
+        int running;
+        while (!g_cancellable_is_cancelled(cancel) &&
+               curl_multi_perform(multi, &running) == CURLM_OK) {
+            if (!running) {
+                int left;
+                CURLMsg *message = curl_multi_info_read(multi, &left);
+                ok = message && message->msg == CURLMSG_DONE && message->data.result == CURLE_OK;
+                break;
+            }
+            if (curl_multi_poll(multi, NULL, 0, 1000, NULL) != CURLM_OK) break;
+        }
+        curl_multi_remove_handle(multi, curl);
+    }
+    g_cancellable_disconnect(cancel, handler);
+    curl_multi_cleanup(multi);
+    return ok;
+}
+
+static void stop_search(void) {
+    active = gilt_cancel_active(active);
+    if (pending) g_cancellable_cancel(pending);
+    g_clear_object(&pending);
+}
+
+static void cancel_search(GtkButton *button, gpointer field) {
+    stop_search();
+    g_clear_pointer(&notice, g_free);
+    render(state);
+    gtk_widget_grab_focus(field);
+}
+
+static void window_removed(GtkApplication *app, GtkWindow *window, gpointer data) {
+    stop_search();
+}
 
 static void free_search(gpointer data) {
     Search *search = data;
@@ -262,10 +307,11 @@ static void fetch_rows(GTask *task, gpointer source, gpointer data, GCancellable
         configure_url(curl, &request, url, ms) &&
         !curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, ms) &&
         !curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L) &&
-        !curl_easy_perform(curl) &&
+        transfer(curl, cancel) &&
         !curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status) &&
         status >= 200 && status < 300;
     if (curl) curl_easy_cleanup(curl);
+    if (g_task_return_error_if_cancelled(task)) return;
     bytes[request.result.t_count] = 0;
     g_autoptr(JsonParser) parser = json_parser_new();
     json_parser_set_strict(parser, TRUE);
@@ -316,10 +362,12 @@ static gboolean replace_rows(List *list, JsonParser *parser) {
 }
 
 static void completed(GObject *source, GAsyncResult *result, gpointer data) {
+    g_application_release(G_APPLICATION(source));
     Search *search = g_task_get_task_data(G_TASK(result));
     gboolean publish = gilt_publish(epoch, active, search->ticket);
     active = gilt_keep_active(epoch, active, search->ticket);
     if (!publish) return;
+    g_clear_object(&pending);
     g_autoptr(JsonParser) parser = g_task_propagate_pointer(G_TASK(result), NULL);
     g_clear_pointer(&notice, g_free);
     if (g_get_monotonic_time() >= search->deadline || !replace_rows(&list${index}, parser)) {
@@ -336,6 +384,7 @@ static void completed(GObject *source, GAsyncResult *result, gpointer data) {
 
 static void search_rows(const char *value) {
     if (!gilt_issue_search(epoch)) return;
+    stop_search();
     active = gilt_start_active(epoch, active);
     epoch = gilt_start_epoch(epoch);
     Search *search = g_new(Search, 1);
@@ -345,7 +394,10 @@ static void search_rows(const char *value) {
     notice = format_query(${literal(loading)}, value);
     g_clear_pointer(&failed_query, g_free);
     render(state);
-    GTask *task = g_task_new(NULL, NULL, completed, NULL);
+    GApplication *app = g_application_get_default();
+    g_application_hold(app);
+    pending = g_cancellable_new();
+    GTask *task = g_task_new(app, pending, completed, NULL);
     g_task_set_task_data(task, search, free_search);
     g_task_run_in_thread(task, fetch_rows);
     g_object_unref(task);
@@ -414,7 +466,8 @@ static gboolean required;` : ""}
 ${service ? `static char *notice;
 static char *failed_query;
 static GtkWidget *retry;
-static gboolean accepted;` : ""}
+static GtkWidget *cancel_button;
+static gboolean accepted, active;` : ""}
 ${lists(controls, model.state, service)}
 ${preference ? storage(preference) : ""}
 
@@ -422,6 +475,7 @@ static void render(U next) {
     char text[32];
     rendering = TRUE;
     state = next;
+    ${service ? "gtk_widget_set_visible(cancel_button, active);" : ""}
 ${controls.map((item, index) => render(item, index) + style(item, index)).join("\n")}
     rendering = FALSE;
 }
@@ -479,7 +533,10 @@ static void activate(GtkApplication *app, gpointer data) {
     gtk_widget_set_margin_start(box, 18);
     gtk_widget_set_margin_end(box, 18);
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroll), box);
-${controls.map((item, index) => append(item, index, controls, toggle)).join("\n")}
+${controls.map((item, index) => append(item, index, controls, toggle) + (service && item === submit ? `
+    cancel_button = gtk_button_new_with_label("Cancel");
+    g_signal_connect(cancel_button, "clicked", G_CALLBACK(cancel_search), widgets[${field}]);
+    gtk_box_append(GTK_BOX(gtk_widget_get_parent(widgets[${index}])), cancel_button);` : "")).join("\n")}
     ${service ? `g_signal_connect(retry, "clicked", G_CALLBACK(retry_search), NULL);` : ""}
     ${submit ? `submitted = g_strdup("");` : ""}
     render(gilt_initial());
@@ -496,9 +553,11 @@ int main(int argc, char **argv) {
     ${service ? "if (curl_global_init(CURL_GLOBAL_DEFAULT)) return 1;" : ""}
     GtkApplication *app = gtk_application_new(NULL, G_APPLICATION_NON_UNIQUE);
     g_signal_connect(app, "activate", G_CALLBACK(activate), NULL);
+    ${service ? `g_signal_connect(app, "window-removed", G_CALLBACK(window_removed), NULL);` : ""}
     int status = g_application_run(G_APPLICATION(app), argc, argv);
     ${submit ? "g_free(submitted);" : ""}
-    ${service ? `g_free(notice);
+    ${service ? `curl_global_cleanup();
+    g_free(notice);
     g_free(failed_query);
     g_clear_object(&response);
     if (accepted) g_free(list${controls.findIndex(c => c.service)}.items);` : ""}
@@ -513,10 +572,10 @@ export function buildNative(compiled, directory) {
         throw Error("native applications require Linux x86-64");
     let flags;
     try {
-        const extra = compiled.model.service ? ["libcurl", "json-glib-1.0 >= 1.10"] : [];
+        const extra = compiled.model.service ? ["libcurl >= 7.68", "json-glib-1.0 >= 1.10"] : [];
         flags = execFileSync("pkg-config", ["--cflags", "--libs", "gtk4", ...extra], {encoding: "utf8"}).trim().split(/\s+/);
     } catch {
-        const extra = compiled.model.service ? ", libcurl and JSON-GLib 1.10" : "";
+        const extra = compiled.model.service ? ", libcurl 7.68 and JSON-GLib 1.10" : "";
         throw Error(`install pkg-config and the GTK 4${extra} development files to build a native application`);
     }
     const header = fileURLToPath(new URL("./scalar.h", import.meta.url));
