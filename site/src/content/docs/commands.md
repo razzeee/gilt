@@ -3,6 +3,19 @@ title: Project commands
 description: Choose a gilt project command and interpret its output in a terminal or CI.
 ---
 
+## Find a command by task
+
+- [Check types or enumerate every input](#choose-type-checking-or-exhaustive-checking)
+- [Prove contracts without running examples](#prove-contracts-without-running-examples)
+- [Verify a change against a reviewed revision](#verify-against-a-reviewed-revision)
+- [Choose a build target for your program](#choose-a-build-target)
+- [Set up the language server in Neovim](#verify-an-edit-in-neovim)
+- [Read verification results in continuous integration](#read-results-in-ci)
+
+For syntax and type rules, see the [language reference](https://github.com/razzeee/gilt/blob/main/docs/language.md).
+
+## Run project commands
+
 Run these commands in a project created with `gilt init DIRECTORY`.
 The nearest `gilt.json` up to the Git root defines the project.
 
