@@ -1,8 +1,8 @@
 import {execFileSync, spawnSync} from "node:child_process";
 import {createHash} from "node:crypto";
-import {existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync} from "node:fs";
+import {existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync} from "node:fs";
 import {tmpdir} from "node:os";
-import {dirname, isAbsolute, join, normalize} from "node:path";
+import {basename, dirname, isAbsolute, join, normalize} from "node:path";
 import {fileURLToPath} from "node:url";
 import {isDeepStrictEqual} from "node:util";
 import {readModule, resolvePackage, showPromise, withPure} from "./package.mjs";
@@ -492,18 +492,19 @@ export function consumer(args, json) {
         const dependency = modules[0]?.file, file = modules[1]?.file;
         if (!isDeepStrictEqual(modules, [{file: dependency}, {file, imports: [0]}]))
             throw Error("expected one locked module and one direct consumer");
-        const read = path => {
+        for (const path of [dependency, file, baseline]) {
             if (path.endsWith(".proof")) throw Error(`rename ${path} to use the .gilt extension`);
             if (!path.endsWith(".gilt")) throw Error(`expected a .gilt source: ${path}`);
-            const bytes = readFileSync(path);
-            if (!Buffer.from(bytes.toString()).equals(bytes)) throw Error(`${path}: expected UTF-8`);
-            return bytes.toString();
-        };
-        const input = name => realpathSync(join(dirname(workspace), local(name)));
-        if (locked.files.length !== 1 || read(input(dependency)) !== locked.inputs[locked.files[0]])
+        }
+        const root = dirname(workspace);
+        const inputs = readInputs(root, [dependency, file]);
+        if (locked.files.length !== 1 || inputs[dependency] !== locked.inputs[locked.files[0]])
             throw Error(`${dependency}: expected the exact locked module for ${version}`);
-        if (input(file) === baseline) throw Error("supply a separate trusted caller baseline");
-        const caller = read(input(file)), trusted = read(baseline);
+        const app = statSync(join(root, file)), requirements = statSync(baseline);
+        if (app.dev === requirements.dev && app.ino === requirements.ino)
+            throw Error("supply a separate trusted caller baseline");
+        const name = basename(baseline);
+        const caller = inputs[file], trusted = readInputs(dirname(baseline), [name])[name];
         report.scope = {file, version, proof_modes: ["inline", "modular"],
             source_sha256: digest(caller), baseline_sha256: digest(trusted)};
         report.locked = checkCaller(locked, file, caller, trusted);

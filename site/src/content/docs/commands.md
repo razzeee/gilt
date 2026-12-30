@@ -1377,6 +1377,49 @@ on a union signature blocks the recommendation. The report keeps known
 changes and leaves `minimum_version` null. A candidate that violates its
 own contract fails verification before comparison.
 
+### Check a package upgrade in one workspace
+
+Suppose `releases` contains the published `shop` 1.0.0 sample. Your
+workspace has its exact source in `shop.gilt` and this caller in `app.gilt`:
+
+```gilt
+fn accepts(x: u8) -> bool
+    ensures (result == (x == 7));
+{
+    matches_byte(x)
+}
+
+test accepted { accepts(7) }
+```
+
+Keep the reviewed caller source in `trusted.gilt` outside the proposed
+package. The workspace file `modules.json` lists the existing dependency
+first and its caller second:
+
+```json
+[{"file":"shop.gilt"},{"file":"app.gilt","imports":[0]}]
+```
+
+With the next version in `sample`, run:
+
+```sh
+gilt package consumer sample --store releases --workspace modules.json \
+  --locked 1.0.0 --baseline trusted.gilt --json
+```
+
+The command checks the locked bytes against the trusted history, then
+checks the caller in private copies with each dependency. It holds the
+caller contracts and tests fixed. It leaves the workspace and store alone.
+`calls` names the caller and export. `existing_failure` means the locked
+check failed. `upgrade_failure` means only the proposed check failed.
+Both exit 1. Exit 2 reports invalid inputs.
+
+Exit 0 covers the listed workspace under inline and modular proof.
+Exit 3 means incomplete coverage. Examples include extra modules, calls
+inside caller contracts and guarantees too weak for a modular proof.
+`package` reports the package diff against the latest release. A passing
+caller can still see `package.bump` set to `major`.
+
 ### Check imports
 
 To check imports separately from an edition 1 project, list modules in

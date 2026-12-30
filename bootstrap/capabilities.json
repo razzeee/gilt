@@ -127,6 +127,12 @@
       "proof": "inline proof of current source contracts",
       "limits": "Edition 1 package exports only. Preview generation can succeed with failed or incomplete proofs."
     },
+    "package consumer [PROJECT] --store DIR --workspace MODULES.json --locked VERSION --baseline TRUSTED.gilt": {
+      "formats": ["human", "json"],
+      "requires": ["Node.js", "Z3"],
+      "proof": "inline and modular caller proofs",
+      "limits": "One locked module and one direct caller module with independent requirements."
+    },
     "package api [PROJECT]": {
       "formats": ["human", "json"],
       "requires": ["Node.js"],

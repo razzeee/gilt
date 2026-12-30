@@ -32,6 +32,12 @@ verification is incomplete, even if a known change requires a major bump.
 Inspect `witness.allowed_by` for the revision that permits a call or result.
 An `allowed_result` can break a guarantee even if the body never returns it.
 
+For one locked module and its direct caller, run
+`gilt package consumer --store DIR --workspace modules.json --locked 1.0.0 --baseline trusted.gilt --json`.
+Keep the reviewed caller contracts and tests in a separate trusted source.
+Check `locked` and `proposed` for failures. A pass covers only this workspace.
+Read `package.bump` separately.
+
 ## Try a file offline
 
 Save this as `keep.gilt` in an empty directory:

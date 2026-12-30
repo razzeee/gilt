@@ -329,6 +329,7 @@ def command_cases():
         prefix += "gilt replay PROJECT [BUTTON ...]\n"
         prefix += "gilt docs [PROJECT] [--include PROJECT ...] [--open]\n"
         prefix += "gilt docs [PROJECT] [--json]\n"
+        prefix += "gilt package consumer [PROJECT] --store DIR --workspace MODULES.json --locked VERSION --baseline TRUSTED.gilt [--json]\n"
         prefix += "gilt package api [PROJECT] [--json]\n"
         prefix += "gilt package baseline [PROJECT] --store DIR [--json]\n"
         prefix += "gilt package diff [PROJECT] --store DIR [--json]\n"

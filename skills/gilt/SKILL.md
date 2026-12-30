@@ -314,6 +314,13 @@ a breaking change. For integer and boolean promises, check `witness.inputs`
 and `witness.allowed_by`. An `allowed_result` shows what a contract permits.
 The function body may never return that value.
 
+To check an upgrade with the standalone compiler, run
+`gilt package consumer candidate --store releases --workspace modules.json --locked 1.0.0 --baseline trusted.gilt --json`.
+List the exact locked module first and the caller with `"imports":[0]` second.
+Supply the reviewed caller source separately. Keep its contracts and tests
+fixed. Read `locked`, `proposed` and `calls`. Exit 3 means incomplete coverage.
+Success covers this workspace only. The package keeps its own `package.bump`.
+
 Use `second/gilt-driver prove examples/broken.gilt --json` to inspect a failure.
 Standalone `prove` and single-file `build` report source errors with `source`, `start`,
 `end` and `expression`. Slice the original bytes at `[start,end)`. Read
