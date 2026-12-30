@@ -12,7 +12,7 @@ check() {
     python3 scripts/linux_manifest.py check "$archive" "$root"
 }
 
-drivers=(driver.c driver.gilt projects.gilt imperative.gilt preview.gilt editor.gilt rebuild.gilt modular.gilt)
+drivers=(driver.c driver.gilt projects.gilt imperative.gilt preview.gilt editor.gilt rebuild.gilt modular.gilt named.gilt)
 check
 LC_ALL=C python3 - "$archive" "$root" "${drivers[@]}" <<'PY'
 import hashlib, json, pathlib, platform, re, subprocess, sys, tarfile, tomllib

@@ -29,6 +29,7 @@ program {
             print("baseline");
             print("rebuild");
             print("pure");
+            print("named");
             print("elf");
             print("lower");
             print("samples");

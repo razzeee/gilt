@@ -7,6 +7,12 @@ set -- \
     scripts.test_trial_capabilities \
     scripts.test_solver_diagnostics \
     scripts.test_self_host.SelfHost.test_fixed_point_and_runtime \
+    scripts.test_self_host.SelfHost.test_record_examples \
+    scripts.test_self_host.SelfHost.test_record_round_trip \
+    scripts.test_self_host.SelfHost.test_record_layouts \
+    scripts.test_self_host.SelfHost.test_record_diagnostics \
+    scripts.test_self_host.SelfHost.test_record_project \
+    scripts.test_self_host.SelfHost.test_record_boundaries \
     scripts.test_self_host.SelfHost.test_runtime_library \
     scripts.test_self_host.SelfHost.test_runtime_library_arguments \
     scripts.test_self_host.SelfHost.test_runtime_library_rejections \

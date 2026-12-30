@@ -21,7 +21,7 @@ STEPS = ("install", "offline", "bootstrap")
 TRIAL_STEPS = ("previous", "trial", "targets", "sample", "skills", "rebuild", "rollback")
 STAGE_INPUTS = set(BOOTSTRAP_FILES) - {"gilt", "native_strings.c", "native_strings.h"}
 STAGE_TOOLS = set("""
-    gilt-driver compiler project scan rules tables baseline rebuild pure elf lower samples
+    gilt-driver compiler project scan rules tables baseline rebuild pure named elf lower samples
     response report projects imperative preview editor modular driver
 """.split())
 

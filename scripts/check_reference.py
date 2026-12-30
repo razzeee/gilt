@@ -13,6 +13,20 @@ from release_policy import require_compatibility
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def record_cases():
+    source = (ROOT / "examples/inventory_item.gilt").read_text()
+    files = {"item.gilt": " ".join(source.split())}
+    expected = "passed; 1 tests passed\nExamples only: no universal verification was performed.\n"
+    sample = workflows.Step("samples item.gilt", {}, stdout="examples passed: 1\n",
+                            reference=(0, expected, ""), unchanged=True)
+    yield "record update and projection", [
+        workflows.Step(sample.command, files, stdout=sample.stdout, reference=sample.reference, unchanged=True),
+        workflows.Step("fmt item.gilt", {}, written={"item.gilt": source}),
+        workflows.Step("fmt item.gilt --check", {}, unchanged=True),
+        sample,
+    ]
+
+
 def scalar_cases():
     source = """fn offset(x:int8)->byte ensures convert<int16>(result)==x+128; {
     convert<uint8>(convert<int16>(x)+128)
@@ -40,6 +54,7 @@ def cases(producer=""):
         yield name, exhaustive[name][1]
     yield "check Option<u8> identity", list(workflows.optional_byte_cases())
     yield from scalar_cases()
+    yield from record_cases()
     reviewed = workflows.reviewed(producer)
     for name in ("check [PATH] --json", "test [PATH] --failed --jsonl",
                  "verify [PATH] --trusted-ref REF --json", "prove FILE --baseline FILE --json",
