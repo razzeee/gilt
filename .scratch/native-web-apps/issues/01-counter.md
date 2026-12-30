@@ -6,8 +6,8 @@
 
 **Blocked by:** None
 
-**Status:** in-progress
+**Status:** done
 
-- [ ] Start at zero and observe one and two after two activations. Use typed messages, a pure update and a pure view without handwritten host code.
-- [ ] Replay an immediately completed effect. Observe the initiating state and view before the completion takes effect.
-- [ ] Reject a mismatched handler or property at the offending expression. Keep ordinary programs working without an application entry.
+- [x] Start at zero and observe one and two after two activations. Use typed messages, a pure update and a pure view without handwritten host code.
+- [x] Replay an immediately completed effect. Observe the initiating state and view before the completion takes effect.
+- [x] Reject a mismatched handler or property at the offending expression. Keep ordinary programs working without an application entry.
