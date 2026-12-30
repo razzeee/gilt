@@ -242,11 +242,11 @@ compares each file with that build, then checks the archive digest and
 the entire `.tar.gz.json` manifest. Keep both files private. This check
 does not authorize distribution or verify a publisher.
 
-Read `runtime.glibc_min` in the manifest before trying the archive.
-The build host can raise the minimum above glibc 2.36. The package records
-the highest requirement across its executables in both `runtime.glibc_min`
-and `capabilities.host`. The manifest
-lists the libraries required by the launcher and its helpers. See
+The GNU/Linux x86-64 trial supports glibc 2.44 or later. The manifest
+records this minimum in `runtime.glibc_min` and `capabilities.host`.
+`runtime.glibc_required` reports the highest glibc symbol version across
+the packaged executables. Packaging fails if that version exceeds 2.44.
+The manifest lists the libraries required by the launcher and its helpers. See
 `capabilities` for kernel requirements and tools needed by each command.
 Extract the checked archive in an empty directory. Keep the files together
 and run `./gilt samples examples/transfer.gilt` inside the extracted

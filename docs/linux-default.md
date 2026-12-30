@@ -142,8 +142,7 @@ gaps open.
 We also lack a qualifying clean trial, separate release results for the
 Rust-free `bootstrap` job and the reference `check` job, and maintainer
 review. Record the revision, archive digest, reviewer, date, findings and
-decision with the evidence. Review cold build and repeated edit time and
-memory separately. Check the external tools and libraries needed for each
+decision with the evidence. Check the external tools and libraries needed for each
 advertised workflow. Rehearse restoring the previous compiler on the clean
 host and verify that the project and default launcher stay unchanged.
 
