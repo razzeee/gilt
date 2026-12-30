@@ -1789,6 +1789,9 @@ process.on('beforeExit', () => {
             example = ROOT / "examples" / name
             for path in ("gilt.json", "contracts.json", "src/main.gilt"):
                 self.assertEqual((project / path).read_bytes(), (example / path).read_bytes())
+            if name == "catalog":
+                for path in ("results.json", "search.gilt", "search.contracts.json"):
+                    self.assertEqual((project / path).read_bytes(), (example / path).read_bytes())
             run(self.tool, "replay", name, cwd=self.work, check=True)
             source = project / "src/main.gilt"
             source.write_text("keep my changes")

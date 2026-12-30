@@ -611,7 +611,7 @@ def render_starters():
         root = ROOT / "examples" / name
         files = ["gilt.json", "contracts.json", "src/main.gilt"]
         if name == "catalog":
-            files.append("results.json")
+            files.extend(["results.json", "search.gilt", "search.contracts.json"])
         starters[name] = {file: (root / file).read_text() for file in files}
     return json.dumps(starters, ensure_ascii=False, indent=2) + "\n"
 
