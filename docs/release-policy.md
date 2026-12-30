@@ -145,6 +145,12 @@ remain pending.
 
 ## Install and select a trial
 
+The GNU/Linux x86-64 trial requires glibc 2.44 or later. Check your host
+with `getconf GNU_LIBC_VERSION`. Even if `runtime.glibc_required` reports
+2.38, the installer rejects glibc 2.43. Only a clean native run on glibc
+2.44 can qualify the trial. A change to `runtime.glibc_min` requires
+explicit review of the support policy and a new inventory approval.
+
 On GNU/Linux x86-64, use the function above with a private directory you
 own. Keep each download and its independent verification inputs for later
 switches. Every operation repeats offline verification.
