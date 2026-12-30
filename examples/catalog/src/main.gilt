@@ -1,3 +1,9 @@
+fn http_status(known: bool, get: bool, valid: bool) -> u16
+    ensures (result == if known { if get { if valid { 200 } else { 400 } } else { 405 } } else { 404 });
+{
+    if known { if get { if valid { 200 } else { 400 } } else { 405 } } else { 404 }
+}
+
 fn initial() -> u8
     ensures (result == 0);
 {
