@@ -44,6 +44,7 @@ program {
     let text_length[];
     let strings = 0;
     let row[5];
+    let field_slot[];
     lines(2) {
         let i = 0;
         let j = 0;
@@ -56,6 +57,7 @@ program {
             j = j+1;
         }
         let code = row[0];
+        if code == 14 { field_slot[nodes] = row[1]; }
         if code == 13 {
             points[point_count] = row[1];
             point_count = point_count+1;
@@ -100,7 +102,7 @@ program {
                         next[root] = root+row[1];
                         lo[root] = row[2];
                         hi[root] = row[3];
-                    } else { if code != 11 && code != 12 && code != 13 {
+                    } else { if code != 11 && code != 12 && code != 13 && code != 14 {
                         op[nodes] = code;
                         owner[nodes] = f;
                         operand[nodes] = row[1];
@@ -122,6 +124,11 @@ program {
         }
     }
     let stack[];
+    let fields[];
+    let signs[];
+    let tags[];
+    let records[];
+    let allocated = 1;
     let cursor[];
     let clause[];
     let stepped[];
@@ -476,6 +483,46 @@ program {
                     tag[n] = 0;
                     let copy = 0;
                     if code == 256 || code == 257 { value[n] = id; }
+                    if code == 280 {
+                        let base = allocated;
+                        allocated = allocated+id+1;
+                        let j = 0;
+                        if degree[n] && field_slot[a+degree[n]-1] == 0 {
+                            let original = value[a+degree[n]-1];
+                            while j < id {
+                                j = j+1;
+                                fields[base+j] = fields[original+j];
+                                signs[base+j] = signs[original+j];
+                                tags[base+j] = tags[original+j];
+                            }
+                        }
+                        j = 0;
+                        while j < degree[n] && field_slot[a+j] {
+                            let slot = base+field_slot[a+j];
+                            fields[slot] = value[a+j];
+                            signs[slot] = minus[a+j];
+                            tags[slot] = tag[a+j];
+                            j = j+1;
+                        }
+                        let prior = records[id];
+                        let same = 0;
+                        while prior && same == 0 {
+                            same = 1;
+                            j = 1;
+                            while j <= id && same {
+                                same = fields[base+j] == fields[prior+j] && signs[base+j] == signs[prior+j] && tags[base+j] == tags[prior+j];
+                                j = j+1;
+                            }
+                            if same == 0 { prior = fields[prior]; }
+                        }
+                        if same { value[n] = prior; allocated = base; }
+                        else { fields[base] = records[id]; records[id] = base; value[n] = base; }
+                    }
+                    if code == 281 {
+                        value[n] = fields[value[a]+id];
+                        minus[n] = signs[value[a]+id];
+                        tag[n] = tags[value[a]+id];
+                    }
                     if code == 273 {
                         let x = value[a]%2147483648;
                         let e = x/8388608;
@@ -713,7 +760,7 @@ program {
                         value[n] = value[a];
                         minus[n] = minus[a];
                     }
-                    if degree[n] == 2 && code != 2 && code != 9766 && code != 31868 && (code < 261 || code > 263) {
+                    if degree[n] == 2 && code != 2 && code != 280 && code != 9766 && code != 31868 && (code < 261 || code > 263) {
                         let x = value[a];
                         let y = value[b];
                         let arithmetic = code == 43 || code == 45 || code == 42 || code == 47 || code == 37;

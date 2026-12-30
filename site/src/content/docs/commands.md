@@ -2953,14 +2953,17 @@ one input to the executable. They do not prove the generated code correct.
 `samples` runs the seven named examples without Z3. It checks the calls in
 the examples and reports a failed test's name and expression byte range.
 
-The production compiler can also run `gilt samples examples/inventory_item.gilt`.
+Run `gilt samples examples/inventory_item.gilt` or
+`stage/gilt-driver samples examples/inventory_item.gilt`.
 This example checks that `Item { count: item.count + 1, ..item }` keeps the
 SKU and leaves the original count unchanged. Project `check` checks record
-types and project `test` runs examples. Run `gilt prove examples/inventory_item.gilt`
+types and project `test` runs examples. With the production compiler,
+run `gilt prove examples/inventory_item.gilt`
 to find the overflow at count 255. Exhaustive checks count all field
 combinations before applying preconditions. The `u64` SKU alone exceeds
-the 65,536 input limit. The standalone compiler and ABI v1 do not
-support records.
+the 65,536 input limit. The standalone compiler supports `fmt`, `samples`,
+project `check` and project `test` for records with integer, Boolean and
+nested record fields. Standalone proofs and ABI v1 do not support records.
 
 ### Run functions with a standalone stage
 

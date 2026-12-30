@@ -43,6 +43,129 @@ def check_stage(stage):
 
 
 class SelfHost(PackageRelease, unittest.TestCase):
+    def test_record_examples(self):
+        source = (ROOT / "examples/inventory_item.gilt").read_text()
+        self.source.write_text(source)
+        result = run(self.tool, "samples", self.source)
+        self.assertEqual((result.returncode, result.stdout), (0, "examples passed: 1\n"), result)
+        self.source.write_text(source.replace("item.count + 1", "item.count + 2"))
+        failed = run(self.tool, "samples", self.source)
+        self.assertEqual(failed.returncode, 1, failed)
+        self.assertIn("test inventory failed", failed.stderr)
+
+    def test_record_round_trip(self):
+        for example, passed in (("inventory_item", 1), ("transfer_result", 6)):
+            expected = (ROOT / f"examples/{example}.gilt").read_text()
+            self.source.write_text(" ".join(expected.split()))
+            for step in ((), ("--check",)):
+                result = run(self.tool, "samples", self.source, check=True)
+                self.assertEqual(result.stdout, f"examples passed: {passed}\n")
+                run(self.tool, "fmt", self.source, *step, check=True)
+                self.assertEqual(self.source.read_text(), expected)
+
+    def test_record_layouts(self):
+        source = """record Parcel { item: Item, live: bool }
+record Item { sku: u64, count: byte }
+record Spare { count: u8 }
+fn unwrap(x: Parcel) -> Item ensures result.count == x.item.count; { x.item }
+fn flag(x: bool) -> bool { x }
+test nested { unwrap(Parcel { live: true, item: Item { count: 4, sku: 500 } }) ==
+              Item { sku: 500, count: 4 } && Item { count: 4, sku: 500 } != Item { count: 5, sku: 500 } }
+"""
+        self.source.write_text(source)
+        stage = self.tool.parent
+        events = self.work / "events"
+        tokens = self.work / "tokens"
+        events.write_text(run(stage / "scan", self.source, "0", "0", check=True).stdout)
+        tokens.write_text(run(stage / "project", "tokens", self.source, events, check=True).stdout)
+        result = run(stage / "named", tokens, events, "contracts", "0", "0", check=True)
+        self.assertEqual(json.loads(result.stdout), {
+            "schema_version": 1, "semantics": "proof-pure-unsigned-v2",
+            "functions": {
+                "unwrap": {"parameters": [["x", "Parcel"]], "returns": "Item",
+                           "layouts": {"Item": {"record": ["sku: u64", "count: u8"]},
+                                       "Parcel": {"record": ["item: Item", "live: bool"]}},
+                           "requires": [], "ensures": ["(result.count == x.item.count)"]},
+                "flag": {"parameters": [["x", "bool"]], "returns": "bool",
+                         "requires": [], "ensures": []}}})
+        self.assertEqual(run(self.tool, "samples", self.source, check=True).stdout, "examples passed: 1\n")
+        run(self.tool, "fmt", self.source, check=True)
+        self.assertIn("count: u8,", self.source.read_text())
+        self.assertEqual(run(self.tool, "samples", self.source, check=True).stdout, "examples passed: 1\n")
+
+    def test_record_diagnostics(self):
+        declarations = """record Item { count: u8, valid: bool }
+record Order { count: u8, valid: bool }
+fn read(x: Item) -> u8 { x.count }
+fn make(item: Item, order: Order) -> Item """
+        missing = "Item { count: 1 }"
+        for body, span, message in (
+                (missing, missing, "missing field"),
+                ("Item { count: 1, count: 2, valid: true }", "count", "duplicate field"),
+                ("Item { value: 1, ..item }", "value", "unknown field"),
+                ("Item { count: item.other, ..item }", "other", "unknown field"),
+                ("Item { count: 256, ..item }", "256", "out of range"),
+                ("Item { count: order.valid, ..item }", "order.valid", "incompatible"),
+                ("Item { count: read(order), ..item }", "order", "incompatible"),
+                ("Item { ..order }", "order", "incompatible"),
+                ("order", "order", "incompatible")):
+            with self.subTest(body=body):
+                source = declarations + "{ " + body + " }"
+                self.source.write_text(source)
+                result = run(self.tool, "samples", self.source)
+                self.assertNotEqual(result.returncode, 0)
+                start = source.rindex(span)
+                self.assertIn(f"at bytes {start}..{start+len(span)}: {span}", result.stderr)
+                self.assertIn(message, result.stderr)
+        for source in ("record Item { count: bool, count: u8 }",
+                       "record Item { x: bool } record Item { x: u8 }",
+                       "record Box { inner: Item } record Item { outer: Box }",
+                       "record Box { x: Missing }",
+                       declarations + "{ Item { ..item, count: 7 } }",
+                       declarations + "{ if item == order { item } else { item } }"):
+            self.source.write_text(source)
+            self.assertNotEqual(run(self.tool, "samples", self.source).returncode, 0, source)
+            self.assertNotEqual(run(self.tool, "fmt", self.source).returncode, 0, source)
+            self.assertEqual(self.source.read_text(), source)
+
+    def test_record_project(self):
+        run(self.tool, "init", cwd=self.work, check=True)
+        source = (ROOT / "examples/inventory_item.gilt").read_text()
+        for text, success in ((source, True), (source.replace("item.count", "item.missing"), False)):
+            (self.work / "src/main.gilt").write_text(text)
+            for command in ("check", "test"):
+                result = run(self.tool, command, "--jsonl", cwd=self.work)
+                rows = [json.loads(line) for line in result.stdout.splitlines()]
+                self.assertEqual(result.returncode == 0, success, result)
+                self.assertEqual(rows[-1]["exit"], result.returncode)
+                if success and command == "test":
+                    self.assertIn("src/main.gilt::inventory", result.stdout)
+
+    def test_record_boundaries(self):
+        declarations = """record Reading { delta: i8, count: u8 }
+fn adjust(x: Reading) -> Reading
+    requires x.count < 255;
+    ensures result.count == x.count + 1;
+{ Reading { count: x.count + 1, ..x } }
+"""
+        passing = """test edge {
+    (if true { adjust(Reading { delta: -128, count: 254 }) }
+     else { adjust(Reading { delta: 0, count: 255 }) }).count == 255
+}"""
+        self.source.write_text(declarations + passing)
+        run(self.tool, "fmt", self.source, check=True)
+        run(self.tool, "fmt", self.source, "--check", check=True)
+        self.assertEqual(run(self.tool, "samples", self.source, check=True).stdout, "examples passed: 1\n")
+        for faulty in (passing.replace("if true", "if false"), passing.replace("-128", "-129"),
+                       passing.replace("254", "255"), passing.replace("254", "256")):
+            self.source.write_text(declarations + faulty)
+            self.assertNotEqual(run(self.tool, "samples", self.source).returncode, 0)
+        for depth in (128, 129):
+            self.source.write_text("record R0 { v: bool }\n" + "".join(
+                f"record R{i} {{ v: R{i-1} }}\n" for i in range(1, depth)))
+            result = run(self.tool, "samples", self.source)
+            self.assertEqual(result.returncode == 0, depth == 128, result)
+
     @classmethod
     def setUpClass(cls):
         if MISSING and os.environ.get("GILT_REQUIRE_WASM") == "1":
@@ -219,7 +342,12 @@ class SelfHost(PackageRelease, unittest.TestCase):
                 self.assertTrue(path.read_bytes() == other.read_bytes(), other)
             self.check_scanner_rules(output)
         self.check_imperative_driver(second / "gilt-driver")
-        for name in "scan rules tables compiler pure lower elf baseline samples project response report projects imperative preview editor rebuild modular driver".split():
+        for stage in (moved, self.out, second):
+            example = ROOT / "examples/inventory_item.gilt"
+            run(stage / "gilt-driver", "fmt", example, "--check", env=env, check=True)
+            result = run(stage / "gilt-driver", "samples", example, env=env, check=True)
+            self.assertEqual(result.stdout, "examples passed: 1\n")
+        for name in "scan rules tables compiler pure named lower elf baseline samples project response report projects imperative preview editor rebuild modular driver".split():
             binary = (self.out / name).read_bytes()
             self.assertEqual(binary[:4], b"\x7fELF")
             self.assertNotEqual(binary, (self.tool.parent / name).read_bytes(), name)
@@ -8945,9 +9073,8 @@ test minimum { remainder(-128, -1) == 0 }
         reference = self.reference()
         record = ROOT / "examples/transfer_result.gilt"
         run(reference, "--cli-version", "2", "test", record, check=True)
-        rejected = run(self.tool, "samples", record)
-        self.assertNotEqual(rejected.returncode, 0)
-        self.assertIn("record", rejected.stderr)
+        examples = run(self.tool, "samples", record, check=True)
+        self.assertEqual(examples.stdout, "examples passed: 6\n")
         scalar = ROOT / "examples/eligibility.gilt"
         baseline = self.work / "policy.json"
         run(reference, "baseline", scalar, "--out", baseline, check=True)

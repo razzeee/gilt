@@ -587,13 +587,27 @@ program {
                     } else { problem = 8; }
                 }
             }
+            let named = 0;
+            if verify == 0 && (arg_is(1,"tokens") || arg_is(1,"checked")) {
+                lines(17) {
+                    let i = 0;
+                    let head = 0;
+                    while i < 6 && i < length { head = head*256+byte(i); i = i+1; }
+                    named = head == 125779785511524;
+                }
+            }
             if exhaustive == 0 && (arg_is(1,"scanned") || arg_is(1,"tokens")) {
                 if ok == 0 { problem = 8; } else {
-                    if arg_is(1,"scanned") { print("run tokens 2 0 project tokens $0 $1"); }
+                    if arg_is(1,"scanned") {
+                        if verify { print("run tokens 2 0 project tokens $0 $1"); }
+                        else { print("run tokens 11 0 project tokens $0 $1"); }
+                    }
                     else {
                         if verify { print("run normalizedFile 11 0 project results $0"); }
                         else {
-                            write("run checked 3 0 pure $2 $1 ");
+                            write("run checked 3 0 ");
+                            if named { write("named "); } else { write("pure "); }
+                            write("$11 $1 ");
                             if test { write("tests 0 "); } else { write("check 0 "); }
                             print(budgets[0]);
                         }
@@ -638,7 +652,9 @@ program {
                     while i < n { emit(id[i]); i = i+1; }
                     emit(10);
                 } else { if ok && test && failed == 0 {
-                    write("run identities 12 0 pure $2 $1 test-ids $9 "); print(budgets[0]);
+                    write("run identities 12 0 ");
+                    if named { write("named "); } else { write("pure "); }
+                    write("$11 $1 test-ids $9 "); print(budgets[0]);
                 } else { if ok {
                     if failed {
                         if bad_text && verify { print("append invalid"); } else { print("append more 1"); }
@@ -676,7 +692,9 @@ program {
                     }
                 } else {
                     if failed == 0 && arg_is(2,"2") {
-                        write("run trace 3 0 pure $2 $1 ");
+                        write("run trace 3 0 ");
+                        if verify { write("pure $2 $1 "); }
+                        else { if named { write("named $11 $1 "); } else { write("pure $11 $1 "); } }
                         if test { write("diagnose-file "); write(arg(10)); } else { write("diagnose 0"); }
                         write(" "); print(budgets[0]);
                     } else { problem = 8; }

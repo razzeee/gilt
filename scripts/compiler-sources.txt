@@ -21,6 +21,7 @@ bootstrap/integer.gilt
 bootstrap/lexer.gilt
 bootstrap/lower.gilt
 bootstrap/modular.gilt
+bootstrap/named.gilt
 bootstrap/operator.gilt
 bootstrap/operator_pairs.in
 bootstrap/package.mjs
