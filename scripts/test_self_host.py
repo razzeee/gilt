@@ -8955,6 +8955,67 @@ test minimum { remainder(-128, -1) == 0 }
             self.skipTest("build the reference with cargo build --locked --bin gilt")
         return binary.resolve()
 
+    def test_replay_verified_builds(self):
+        reference = self.reference()
+        command = (sys.executable, ROOT / "scripts/check_reference.py", reference, self.tool)
+        record = self.work / "record.json"
+        run(*command, "--record-gates", record, check=True)
+        replay = (*command, "--replay-gates", record)
+        run(*replay, check=True)
+        original = record.read_bytes()
+        with patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
+            import check_reference
+
+        fresh = json.loads(original)
+        for case, key, value in (
+            ("translation", "program_sha256", "0" * 64),
+            ("translation", "source_sha256", "0" * 64),
+            ("translation", "baseline_sha256", "0" * 64),
+            ("translation", "inputs_checked", 255),
+            ("translation", "output", "0\n" * 256),
+            ("replay", "certificate_sha256", "0" * 64),
+            ("replay", "output", "0\n0\n"),
+        ):
+            with self.subTest(case=case, key=key):
+                altered = json.loads(original)
+                altered["installed"][case][key] = value
+                record.write_text(json.dumps(altered))
+                with self.assertRaisesRegex(ValueError, f"installed.{case}.{key}"):
+                    check_reference.check_record(fresh, record)
+        result = run(*replay)
+        self.assertEqual(result.returncode, 1, result)
+        self.assertIn("installed.replay.output", result.stderr)
+
+    def test_translation_execution_disagrees_with_passing_checks(self):
+        reference = self.reference()
+        with patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
+            import check_reference
+
+        name = "build FILE --require-translation-validation"
+        step = dict(check_reference.cases())[name][-1]
+        faulty = self.work / "faulty"
+        faulty.write_text(f"""#!{sys.executable}
+import hashlib, json, subprocess, sys
+from pathlib import Path
+subprocess.run([{str(self.tool)!r}, *sys.argv[1:]], check=True)
+program = Path("app/program")
+program.write_text('''#!{sys.executable}
+import sys
+for line in sys.stdin:
+    x = int(line.split()[1])
+    y = min(x, 254)
+    assert y == min(x, 254)
+    print(y)
+''')
+manifest = Path("app/build.json")
+report = json.loads(manifest.read_bytes())
+report["artifacts"][0]["sha256"] = hashlib.sha256(program.read_bytes()).hexdigest()
+manifest.write_text(json.dumps(report))
+""")
+        faulty.chmod(0o700)
+        with self.assertRaisesRegex(ValueError, "installed: .*input 255: expected 255, actual 254"):
+            check_reference.compare_cases(reference, faulty, [(name, [step])])
+
     def test_shared_runtime_fault(self):
         reference = self.reference()
         with patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):

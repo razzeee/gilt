@@ -125,6 +125,20 @@ esac
         self.assertFalse(os.path.lexists(self.active))
         self.invoke(command, error="already exists")
 
+    def test_private_trial_selection_preserves_the_host_default(self):
+        default = self.home / "gilt"
+        default.write_text("#!/bin/sh\necho 'host compiler'\n")
+        default.chmod(0o700)
+        before = sha(default)
+        command = self.package(FIRST)
+        installed = self.invoke(command)
+        self.assertEqual(self.invoke([installed], "--version"), f"gilt {FIRST}")
+        self.assertEqual(self.invoke(["gilt"], "--version"), "host compiler")
+        self.invoke(command, "--activate")
+        self.assertEqual(self.invoke([self.active], "--version"), f"gilt {FIRST}")
+        self.assertEqual(self.invoke(["gilt"], "--version"), "host compiler")
+        self.assertEqual(sha(default), before)
+
     def test_select_switch_rollback_and_remove(self):
         protected = [self.prefix / name for name in ("project.gilt", "contracts.json", "other/gilt")]
         for path in protected:
