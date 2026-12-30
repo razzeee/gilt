@@ -37,6 +37,24 @@ The package contains no **reference compiler** and never falls back to one.
 The default workflow for building, testing and benchmarking the self-hosted
 compiler without a Rust toolchain.
 
+**Rust retirement**:
+The point at which no required development, build, verification or release
+workflow needs a Rust toolchain on any supported platform. Git history
+retains the last verified revision of the **reference compiler**.
+
+**Python retirement**:
+The point after **Rust retirement** at which contributors can develop,
+build, test, verify, benchmark, package and release gilt without Python.
+Historical experiments keep their original dependencies for replay.
+
+**Supported runtime minimum**:
+The oldest runtime version a **trial release** promises to support on a
+given platform. It can be newer than the **binary runtime requirement**.
+
+**Binary runtime requirement**:
+The oldest runtime version that provides all versioned symbols required
+by the executables in a **trial package**.
+
 **C seed**:
 The initial C source used to build a working compiler from a fresh checkout.
 That compiler can then rebuild itself.
@@ -102,7 +120,17 @@ as **public distribution**, even when the artifact expires.
 
 **Reproducible build**:
 A build whose unsigned payload matches byte for byte across clean builds
-on the same host and an independent host with the same declared inputs.
+with the same declared inputs, including a build on an independent runner.
+
+**Independent runner**:
+A fresh build environment that receives the declared inputs and shares
+no build outputs or writable state with the original builder. This
+establishes isolation without making a claim about physical hardware.
+
+**Self-hosted release cycle**:
+Public distribution of a release built by the self-hosted compiler,
+followed by installation, verification and execution of the published
+**trial package**. A **trial release** can satisfy this milestone.
 
 **Publication rehearsal**:
 A local exercise that tests release, download, verification, withdrawal

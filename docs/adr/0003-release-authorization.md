@@ -30,6 +30,5 @@ security requirements force removal.
 
 An alpha may document known compatibility differences outside its advertised
 scope. New regressions, silent fallbacks and incorrect verification results
-block publication. A confirmed performance budget breach warrants a warning
-for an alpha and blocks a stable release. Inconclusive measurements prevent
-performance claims while ordinary development can continue.
+block publication. [ADR 0007](0007-release-evidence.md) supersedes the
+performance budget rules for publication.
