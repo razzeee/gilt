@@ -4,8 +4,9 @@ from pathlib import Path
 
 from compiler_version import reference_version
 import installed_workflows as workflows
-from installed_builds import OUTPUT, runtime_failure
+from installed_builds import OUTPUT, runtime_failure, stage_digest
 from linux_manifest import digest
+from linux_notices import strict_json
 from release_policy import require_compatibility
 
 
@@ -72,6 +73,12 @@ def failure(role, step, row, contract):
         code = {"invalid": 1, "fault": 1 if role == "production" else 2}.get(outcome, 0)
         if not code:
             output = "0\n1\n" if outcome == "replay" else OUTPUT
+            if not detail and outcome in ("translation", "replay"):
+                actual = row.get("results", {}).get("native", "")
+                for index, (expected, observed) in enumerate(zip(output.splitlines(), actual.splitlines())):
+                    if expected != observed:
+                        detail = f"input {index}: expected {expected}, actual {observed}"
+                        break
             detail = detail or mismatch("results", dict.fromkeys(step.targets, output), row.get("results"))
         if not detail:
             actual = {key: value for key, value in row.items() if key not in ("input", "argv")}
@@ -80,14 +87,32 @@ def failure(role, step, row, contract):
             f"{detail or 'exit mismatch'}; files: {step.files}")
 
 
-def compare(reference, standalone):
+def gate_result(step, row):
+    report = row["manifest"]
+    artifact, = report["artifacts"]
+    result = dict(source_sha256=report["source_sha256"], baseline_sha256=report["baseline_sha256"],
+                  program_sha256=row["digests"]["program"], output=row["results"]["native"],
+                  command=step.command, source_proof=report["source_proof"]["status"])
+    if step.outcome == "translation":
+        return result | {key: artifact[key] for key in (
+            "translation_validation", "translation_checker", "translation_timeout_ms", "inputs_checked")}
+    return result | {key: report["replay"][key] for key in (
+        "certificate_sha256", "checker", "status", "limits")}
+
+
+def check_record(gates, path):
+    if detail := mismatch("gates", gates, strict_json(path.read_bytes())):
+        raise ValueError(detail)
+
+
+def compare(reference, standalone, gates=None):
     inventory = json.loads((ROOT / "bootstrap/capabilities.json").read_text())
     if inventory.get("exhaustive", {}).get("types") != ["bool", "u8", "i8", "u16", "i16", "Option<u8>"]:
         raise ValueError("Option<u8> exhaustive domain: trial limit changed, review the comparison")
-    return compare_cases(reference, standalone, cases(digest(reference)))
+    return compare_cases(reference, standalone, cases(digest(reference)), gates=gates)
 
 
-def compare_cases(reference, standalone, reviewed):
+def compare_cases(reference, standalone, reviewed, *, gates=None):
     differences = []
     count = 0
     for name, steps in reviewed:
@@ -102,6 +127,8 @@ def compare_cases(reference, standalone, reviewed):
                 if not workflows.matches([row], [step], role):
                     failures.append(failure(role, step, row, role))
                     break
+                if gates is not None and getattr(step, "outcome", None) in ("translation", "replay"):
+                    gates[role][step.outcome] = gate_result(step, row)
             else:
                 if len(rows) != len(steps):
                     failures.append(f"{role}: expected {len(steps)} results, got {len(rows)}")
@@ -120,11 +147,29 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("reference", type=Path)
     parser.add_argument("standalone", type=Path)
+    evidence = parser.add_mutually_exclusive_group()
+    evidence.add_argument("--record-gates", type=Path, metavar="FILE")
+    evidence.add_argument("--replay-gates", type=Path, metavar="FILE")
     args = parser.parse_args()
     try:
         version = reference_version(ROOT)
-        count, differences = compare(args.reference.resolve(), args.standalone.resolve())
+        reference, standalone = args.reference.resolve(), args.standalone.resolve()
+        gates = None
+        if args.record_gates or args.replay_gates:
+            gates = {"reference_sha256": digest(reference), "standalone_sha256": digest(standalone),
+                     "stage_sha256": stage_digest(standalone.parent),
+                     "production": {}, "installed": {}}
+        count, differences = compare(reference, standalone, gates)
         require_compatibility(version, differences)
+        if gates is not None:
+            for role in ("production", "installed"):
+                if gates[role].keys() != {"translation", "replay"}:
+                    raise ValueError(f"{role}: missing translation or replay evidence")
+            if args.record_gates:
+                with args.record_gates.open("x") as output:
+                    json.dump(gates, output, indent=2)
+            else:
+                check_record(gates, args.replay_gates)
         print(json.dumps({"version": version, "cases": count, "differences": differences}))
     except (OSError, ValueError) as error:
         raise SystemExit(str(error))
