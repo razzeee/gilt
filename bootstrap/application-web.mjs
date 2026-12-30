@@ -106,15 +106,85 @@ progress {
 @media (prefers-reduced-motion: reduce) {
     progress { transition: none; animation: none; }
 }
+main:has(form) {
+    inline-size: min(32rem, 100vi - 2rem);
+    align-self: start;
+}
+form {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .75rem;
+    align-items: end;
+}
+form label {
+    display: grid;
+    justify-content: stretch;
+    flex: 1 1 12em;
+    min-inline-size: 0;
+    gap: .35em;
+}
+form input {
+    font: inherit;
+    padding: .5em;
+    min-inline-size: 0;
+}
+section output {
+    font: inherit;
+    font-weight: 600;
+}
+ul {
+    max-block-size: 48svh;
+    overflow: auto;
+    padding-inline-start: 1.5em;
+    margin-block: .5em 0;
+}
+li {
+    padding-block: .5em;
+}
+a {
+    color: light-dark(#61379e, #c99aff);
+}
 `;
 
 function start(model, api) {
     const root = document.querySelector("main");
     const nodes = new Map();
+    const form = document.createElement("form");
+    const field = document.createElement("input");
+    const lists = new Map();
     for (const {id, role, name, parent} of model.controls) {
         const container = parent ? nodes.get(parent) : root;
         let node;
-        if (role === "button") {
+        if (role === "field" || role === "submit") {
+            if (!form.parentNode) container.append(form);
+            if (role === "field") {
+                const label = document.createElement("label");
+                field.name = id;
+                label.append(name, field);
+                node = field;
+                form.append(label);
+            } else {
+                const button = document.createElement("button");
+                button.type = "submit";
+                button.textContent = name;
+                node = button;
+                form.append(button);
+                form.addEventListener("submit", event => {
+                    event.preventDefault();
+                    activate(id, field.value);
+                });
+            }
+        } else if (role === "list") {
+            const section = document.createElement("section");
+            const status = document.createElement("output");
+            const list = document.createElement("ul");
+            status.setAttribute("aria-label", name);
+            list.setAttribute("aria-label", name);
+            section.append(status, list);
+            node = section;
+            container.append(section);
+            lists.set(id, {status, list, items: new Map()});
+        } else if (role === "button") {
             const button = document.createElement("button");
             button.type = "button";
             button.textContent = name;
@@ -174,6 +244,31 @@ function start(model, api) {
             if (item.role === "text" || item.role === "notice") {
                 const text = item.text ?? (item.visible ? item.name : "");
                 if (node.textContent !== text) node.textContent = text;
+            }
+            const {id, role, required, rows, status} = item;
+            if (role === "field") field.required = required;
+            if (role === "list") {
+                const group = lists.get(id);
+                if (group.status.textContent !== status) group.status.textContent = status;
+                const visible = new Set(rows.map(row => row.id));
+                for (const [key, item] of group.items) {
+                    if (!visible.has(key)) {
+                        item.remove();
+                        group.items.delete(key);
+                    }
+                }
+                rows.forEach((row, i) => {
+                    let item = group.items.get(row.id);
+                    if (!item) {
+                        item = document.createElement("li");
+                        item.append(document.createElement("a"));
+                        group.items.set(row.id, item);
+                    }
+                    const link = item.firstChild;
+                    if (link.textContent !== row.title) link.textContent = row.title;
+                    if (link.getAttribute("href") !== row.href) link.href = row.href;
+                    if (group.list.children[i] !== item) group.list.insertBefore(item, group.list.children[i] ?? null);
+                });
             }
         }
     });

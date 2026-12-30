@@ -1930,6 +1930,38 @@ process.on('beforeExit', () => {
         self.assertIn("123: expected checked_extra(u8) -> bool", failed.stderr)
         self.assertFalse(failed.stdout)
 
+    def test_local_catalog(self):
+        project = ROOT / "examples/catalog"
+        result = run(self.tool, "replay", project, "query=東京", "query=missing", "query=", check=True)
+        views = [json.loads(line)["view"] for line in result.stdout.splitlines()]
+        self.assertEqual([view[-1]["status"] for view in views],
+                         ["Enter a title or leave it blank to see all books.",
+                          "Books matching 東京", "No books match missing.", "All books"])
+        self.assertEqual(views[1][0]["value"], "東京")
+        self.assertEqual(views[1][-1]["rows"], [
+            {"id": "9007199254740993", "title": "東京 <Tokyo> & its gardens",
+             "href": "https://en.wikipedia.org/wiki/Gardens_of_Tokyo"}])
+        self.assertEqual(views[2][-1]["rows"], [])
+        self.assertGreater(len(views[3][-1]["rows"]), 5)
+
+    def test_application_rejects_invalid_rows_before_mount(self):
+        project = shutil.copytree(ROOT / "examples/catalog", self.work / "project")
+        path = project / "results.json"
+        original = path.read_text()
+        for key, value, diagnostic in [
+            ("id", "9007199254740993", "duplicate row"),
+            ("id", "18446744073709551616", "unsigned 64-bit"),
+            ("href", "javascript:alert(1)", "HTTP or HTTPS"),
+        ]:
+            with self.subTest(value=value):
+                data = json.loads(original)
+                data["rows"][1][key] = value
+                path.write_text(json.dumps(data))
+                result = run(self.tool, "replay", project)
+                self.assertEqual(result.returncode, 2, result)
+                self.assertEqual(result.stdout, "")
+                self.assertIn(diagnostic, result.stderr)
+
     def test_application_commits_before_immediate_effect(self):
         project = shutil.copytree(ROOT / "examples/counter", self.work / "project")
         (project / "src/main.gilt").write_text("""

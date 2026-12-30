@@ -1,0 +1,35 @@
+fn initial() -> u8
+    ensures (result == 0);
+{
+    0
+}
+
+fn update(state: u8, message: u8) -> u8
+    ensures (result == message);
+{
+    message
+}
+
+fn field_query(state: u8) -> bool
+    ensures (result == false);
+{
+    false
+}
+
+fn submit_search(state: u8, empty: bool) -> u8
+    ensures (result == if empty { 1 } else { 2 });
+{
+    if empty { 1 } else { 2 }
+}
+
+fn list_results(state: u8, key: u64, contains: bool) -> bool
+    ensures (result == ((state == 1) || ((state == 2) && contains)));
+{
+    ((state == 1) || ((state == 2) && contains))
+}
+
+fn status_results(state: u8, count: u64) -> u8
+    ensures (result == if (state == 0) { 0 } else { if (count == 0) { 3 } else { state } });
+{
+    if (state == 0) { 0 } else { if (count == 0) { 3 } else { state } }
+}

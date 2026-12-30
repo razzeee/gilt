@@ -151,6 +151,7 @@ def check_guidance(data, response):
         "prove FILE --baseline TRUSTED.json", "build --list-targets",
         "replay examples/counter increment increment",
         "replay examples/checklist checks__tests_passed",
+        "replay examples/catalog query=Tokyo query=missing query=",
         "build examples/counter --target native --out desktop",
         "build examples/counter --target web --out site-out",
         "build examples/counter --target native --target web --out pair",

@@ -70,6 +70,18 @@ For example, `gilt replay examples/checklist checks__tests_passed` turns
 on the first switch. Expect progress of 1 out of 4 and a disabled Publish
 button.
 
+Run `second/gilt-driver replay examples/catalog query=東京 query=missing query=`
+to check a match, no matches and all books. A form has one
+`field_ID(state) -> bool` for required input and one
+`submit_ID(state, empty: bool)` that returns a message. Pass `ID=value`
+using the field ID. Edits stay in the field until submission.
+
+`list_ID(state, key: u64, contains: bool) -> bool` selects rows from
+`ID.json` in the project root. Each row has a unique decimal string `id`,
+a `title` and an HTTP or HTTPS `href`. `contains` means the title includes
+the exact submitted text. `status_ID(state, count: u64) -> u8` selects
+a zero-based entry in `statuses`. Use `{query}` for the submitted text.
+
 On Linux x86-64, install Node.js, Z3, GCC, pkg-config and the GTK 4
 development files. Run `second/gilt-driver build examples/counter --target native --out desktop`
 in the repository. Run `./desktop/program` with the GTK 4 runtime in a

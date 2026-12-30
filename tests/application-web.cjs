@@ -71,6 +71,41 @@ async function checklist(page, url) {
     await expect(15, 4, true);
 }
 
+async function catalog(page, url) {
+    await page.goto(url);
+    const field = page.getByRole("textbox", {name: "Query"});
+    const status = page.getByRole("status", {name: "Results"});
+    const list = page.getByRole("list", {name: "Results"});
+    await field.focus();
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Input.imeSetComposition", {text: "東", selectionStart: 1, selectionEnd: 1});
+    await cdp.send("Input.insertText", {text: "東京"});
+    await field.selectText();
+    await field.press("Enter");
+    assert.equal(await status.innerText(), "Books matching 東京");
+    assert.deepEqual(await field.evaluate(e => [e === document.activeElement, e.selectionStart, e.selectionEnd]),
+        [true, 0, 2]);
+    const link = list.getByRole("link", {name: "東京 <Tokyo> & its gardens"});
+    const original = await link.elementHandle();
+    await field.press("Control+c");
+    await field.press("Backspace");
+    await field.press("Enter");
+    assert.equal(await status.innerText(), "All books");
+    assert(await link.evaluate((e, old) => e === old, original));
+    await list.getByRole("link").last().scrollIntoViewIfNeeded();
+    assert(await list.evaluate(e => e.scrollTop > 0 && e.scrollWidth <= e.clientWidth));
+    await field.press("Control+v");
+    await page.getByRole("button", {name: "Search"}).click();
+    assert.equal(await field.inputValue(), "東京");
+    assert.equal(await list.getByRole("link").count(), 1);
+    assert.equal(await link.getAttribute("href"), "https://en.wikipedia.org/wiki/Gardens_of_Tokyo");
+    await field.fill("e\u0301 <img> $&");
+    await field.press("Enter");
+    assert.equal(await status.innerText(), "No books match e\u0301 <img> $&.");
+    assert.equal(await list.getByRole("link").count(), 0);
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+}
+
 async function run(compiler) {
     assert(compiler, "Pass the installed gilt compiler path");
     const root = mkdtempSync(join(tmpdir(), "gilt-web-"));
@@ -91,6 +126,9 @@ async function run(compiler) {
         page.setDefaultTimeout(5000);
         await check(page, `http://127.0.0.1:${port}`);
         await checklist(page, `http://127.0.0.1:${port}/checklist/`);
+        execFileSync(compiler, ["build", join(__dirname, "../examples/catalog"),
+            "--target", "web", "--out", join(out, "catalog")], {stdio: "inherit"});
+        await catalog(page, `http://127.0.0.1:${port}/catalog/`);
     } finally {
         server?.kill();
         await browser?.close();

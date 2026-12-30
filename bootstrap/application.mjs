@@ -43,7 +43,26 @@ function checkServices(file, source, input, targets) {
     }
 }
 
-function bindings(functions, bodies, file, source) {
+function collection(root, id) {
+    const file = join(root, `${id}.json`);
+    if (realpathSync(file) !== file) throw Error(`expected a project-local list: ${file}`);
+    const {rows, statuses} = JSON.parse(readFileSync(file, "utf8"));
+    const valid = value => typeof value === "string" && value.isWellFormed() && !value.includes("\0");
+    if (!Array.isArray(statuses) || !statuses.length || !statuses.every(valid) || !Array.isArray(rows))
+        throw Error(`${file}: expected rows and status strings`);
+    const keys = new Set();
+    for (const {id, title, href} of rows) {
+        if (typeof id !== "string" || !/^(0|[1-9]\d{0,19})$/.test(id) || BigInt(id) > 18446744073709551615n)
+            throw Error(`${file}: expected an unsigned 64-bit decimal row id`);
+        if (keys.has(id)) throw Error(`${file}: duplicate row ${id}`);
+        keys.add(id);
+        if (!valid(title) || !title.trim() || !valid(href) || !/^https?:\/\//.test(href) || !URL.canParse(href))
+            throw Error(`${file}: row ${id} needs a title and an HTTP or HTTPS link`);
+    }
+    return {rows, statuses};
+}
+
+function bindings(functions, bodies, file, source, root) {
     const spans = new Map(bodies.trim().split("\n").map(line => {
         const [name, start, end] = line.split(" ");
         return [name, [+start, +end]];
@@ -69,12 +88,14 @@ function bindings(functions, bodies, file, source) {
     const effect = Object.hasOwn(functions, "effect");
     if (effect) expect("effect", [state, message], [`Option<${message}>`]);
     const controls = [];
-    const output = {text: scalars, button: [message], switch: [message], notice: ["bool"]};
+    const output = {text: scalars, button: [message], switch: [message], notice: ["bool"],
+        field: ["bool"], submit: [message], list: ["bool"]};
     for (const fn of Object.keys(functions)) {
-        const match = /^(text|button|switch|progress|row|column|notice)_(.+)$/.exec(fn);
+        const match = /^(text|button|switch|progress|row|column|notice|field|submit|list)_(.+)$/.exec(fn);
         if (!match) continue;
         const [, role, id] = match;
-        const type = expect(fn, [state], output[role] ?? ["u8"]);
+        const inputs = role === "list" ? [state, "u64", "bool"] : role === "submit" ? [state, "bool"] : [state];
+        const type = expect(fn, inputs, output[role] ?? ["u8"]);
         if (controls.some(control => control.id === id)) invalid(fn, `duplicate control ${id}`);
         const parts = id.split("__");
         const leaf = parts.pop();
@@ -90,9 +111,17 @@ function bindings(functions, bodies, file, source) {
         for (const prop of ["enabled", "checked", "max", "emphasis"]) {
             if (control[prop]) expect(control[prop], [state], [prop === "max" ? "u8" : "bool"]);
         }
+        if (role === "list") {
+            control.status = `status_${id}`;
+            expect(control.status, [state, "u64"], ["u8"]);
+            Object.assign(control, collection(root, id));
+        }
         controls.push(control);
     }
     if (!controls.length) throw Error(`${file}: expected application view functions`);
+    if (controls.some(c => ["field", "submit", "list"].includes(c.role)) &&
+        ["field", "submit"].some(role => controls.filter(c => c.role === role).length !== 1))
+        throw Error(`${file}: expected one field_ and one submit_ control`);
     return {state, message, effect, controls};
 }
 
@@ -137,7 +166,7 @@ export function compileApplication(project, targets = ["native"]) {
             throw diagnostic(file, source, +start, +end, reason.join(" "));
         }
         const {functions} = JSON.parse(pure("contracts"));
-        const model = bindings(functions, pure("bodies"), file, source);
+        const model = bindings(functions, pure("bodies"), file, source, root);
         const module = readFileSync(join(stage, "scalar.mjs"), "utf8") + "\n" + code;
         const native = targets.includes("native") ? pure("application-c") : undefined;
         return {model, module, source, native, title: basename(root), application, manifest};
@@ -148,6 +177,7 @@ export function compileApplication(project, targets = ["native"]) {
 
 export function mount(model, api, commit) {
     let state;
+    let submitted = "";
     let actions;
     const queue = [];
     let draining = false;
@@ -159,7 +189,18 @@ export function mount(model, api, commit) {
     }
     function render(next) {
         const handlers = new Map();
-        const view = model.controls.map(({id, name, role, fn, checked, max, enabled, emphasis}) => {
+        const view = model.controls.map(({id, name, role, fn, checked, max, enabled, emphasis, rows, statuses, status}) => {
+            if (role === "list") {
+                const visible = rows.filter(row => api[fn](next, BigInt(row.id), row.title.includes(submitted)));
+                const template = statuses[api[status](next, BigInt(visible.length))];
+                if (template === undefined) throw Error(`unknown status for ${id}`);
+                return {id, role, name, rows: visible, status: template.replaceAll("{query}", () => submitted)};
+            }
+            if (role === "field") return {id, role, name, required: api[fn](next), value: submitted};
+            if (role === "submit") {
+                handlers.set(id, value => api[fn](next, value === ""));
+                return {id, role, name};
+            }
             const value = api[fn](next);
             const node = {id, role};
             if (emphasis) node.emphasis = api[emphasis](next);
@@ -181,18 +222,25 @@ export function mount(model, api, commit) {
         commit({state, view});
     }
     render(api.initial());
-    return id => {
+    return (id, value) => {
         if (!actions.has(id)) throw Error(`unknown button ${id}`);
-        if (!actions.get(id).enabled) return;
-        queue.push(actions.get(id).message);
+        const action = actions.get(id);
+        if (typeof action === "function") {
+            if (typeof value !== "string" || !value.isWellFormed() || /[\r\n\0]/.test(value))
+                throw Error("expected single-line text");
+            queue.push({message: action(value), value});
+        } else if (action.enabled) queue.push(action);
+        else return;
         if (draining) return;
         draining = true;
         try {
             for (let i = 0; i < queue.length; i++) {
                 if (i === 65536) throw Error("application exceeded 65536 messages in one activation");
-                const {next, completion} = update(queue[i]);
+                const {message, value} = queue[i];
+                const {next, completion} = update(message);
+                if (value !== undefined) submitted = value;
                 render(next);
-                if (completion?.[0] === 1) queue.push(completion[1]);
+                if (completion?.[0] === 1) queue.push({message: completion[1]});
             }
         } finally {
             queue.length = 0;
@@ -264,7 +312,12 @@ async function replay(project, buttons) {
     const api = await import(`data:text/javascript;base64,${Buffer.from(module).toString("base64")}`);
     const activate = mount(model, api, frame => console.log(JSON.stringify(frame,
         (_, value) => typeof value === "bigint" ? String(value) : value)));
-    for (const button of buttons) activate(button);
+    const field = model.controls.find(c => c.role === "field");
+    for (const button of buttons) {
+        if (field && button.startsWith(`${field.id}=`))
+            activate(model.controls.find(c => c.role === "submit").id, button.slice(field.id.length + 1));
+        else activate(button);
+    }
 }
 
 if (process.argv[1] === runner) {

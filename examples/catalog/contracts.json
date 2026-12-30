@@ -1,0 +1,32 @@
+{
+  "src/main.gilt": {
+    "schema_version": 1,
+    "semantics": "proof-pure-unsigned-v2",
+    "functions": {
+      "initial": {
+        "parameters": [], "returns": "u8", "requires": [],
+        "ensures": ["(result == 0)"]
+      },
+      "update": {
+        "parameters": [["state","u8"], ["message","u8"]], "returns": "u8", "requires": [],
+        "ensures": ["(result == message)"]
+      },
+      "field_query": {
+        "parameters": [["state","u8"]], "returns": "bool", "requires": [],
+        "ensures": ["(result == false)"]
+      },
+      "submit_search": {
+        "parameters": [["state","u8"], ["empty","bool"]], "returns": "u8", "requires": [],
+        "ensures": ["(result == if empty { 1 } else { 2 })"]
+      },
+      "list_results": {
+        "parameters": [["state","u8"], ["key","u64"], ["contains","bool"]], "returns": "bool", "requires": [],
+        "ensures": ["(result == ((state == 1) || ((state == 2) && contains)))"]
+      },
+      "status_results": {
+        "parameters": [["state","u8"], ["count","u64"]], "returns": "u8", "requires": [],
+        "ensures": ["(result == if (state == 0) { 0 } else { if (count == 0) { 3 } else { state } })"]
+      }
+    }
+  }
+}
