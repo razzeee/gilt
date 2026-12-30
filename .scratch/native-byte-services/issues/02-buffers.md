@@ -4,10 +4,10 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Requirements:** REQ-store, REQ-life, REQ-host
 
-- [ ] Compare exact output for empty input, decimal zero, maximum unsigned 64-bit values and all 256 two-digit lowercase hexadecimal bytes.
-- [ ] Test exact capacity, overflow, invalid ranges and allocation failure. A failed append leaves length and contents unchanged.
-- [ ] Reject mutation after sealing, invalid aliases and use after release. Check cleanup on early exits and report applicable limits.
+- [x] Compare exact output for empty input, decimal zero, maximum unsigned 64-bit values and all 256 two-digit lowercase hexadecimal bytes.
+- [x] Test exact capacity, overflow, invalid ranges and allocation failure. A failed append leaves length and contents unchanged.
+- [x] Reject mutation after sealing, invalid aliases and use after release. Check cleanup on early exits and report applicable limits.
