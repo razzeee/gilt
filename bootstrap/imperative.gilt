@@ -2,6 +2,7 @@ program {
     let direct = 0;
     let backend = 0;
     let library = 0;
+    let module = 0;
     let absolute = 0;
     let destination = 0;
     let verify = 0;
@@ -15,9 +16,10 @@ program {
     lines(11) {
         let option = at+39;
         if valid && at < arg(3) {
-            if at == 2 || at == destination || at == baseline || at == backend || at == library {
+            if at == 2 || at == destination || at == baseline || at == backend || at == library || at == module {
                 if length == 0 || byte(0) == 45 { missing = at; valid = 0; }
                 if valid && at == library { absolute = byte(0) == 47; }
+                if valid && at == module && arg_is(option,"module") == 0 { valid = 0; bad_emit = 1; }
                 if valid && at == backend {
                     direct = arg_is(option,"direct");
                     if direct == 0 && arg_is(option,"c") == 0 { valid = 0; bad_backend = 1; }
@@ -29,6 +31,7 @@ program {
                 if arg_is(option,"--backend") && backend == 0 { backend = at+1; accepted = 1; }
                 if arg_is(option,"--library") && library == 0 { library = at+1; accepted = 1; }
                 if arg_is(option,"--out") && destination == 0 { destination = at+1; accepted = 1; }
+                if arg_is(option,"--emit") && module == 0 { module = at+1; accepted = 1; }
                 if accepted == 0 {
                     valid = 0;
                     bad_emit = arg_is(option,"--emit");
@@ -41,6 +44,7 @@ program {
     let empty = arg_is(1,"empty");
     let ok = (empty && arg_is(2,"1")) || (empty == 0 && arg_is(2,"0"));
     if arg_is(1,"start") {
+        if module && (module >= at || verify || backend || library || baseline) { valid = 0; bad_emit = 1; }
         if valid && (at == destination || at == backend || at == baseline || at == library) { missing = at; }
         if valid && at == arg(3) && at > 2 && missing == 0 &&
            (destination || (verify && backend == 0)) && (baseline == 0 || verify) {
@@ -154,9 +158,13 @@ program {
     }
     if ok && arg_is(1,"values") == 0 {
         if arg_is(1,"model") { print("external values 31 32 10 GILT_Z3 z3 -in"); }
-        if arg_is(1,"input") { print("run events 1 0 scan $0 0 1"); }
+        if arg_is(1,"input") {
+            if module { print("run events 1 0 scan $0 0 0"); }
+            else { print("run events 1 0 scan $0 0 1"); }
+        }
         if arg_is(1,"events") { print("run text 2 0 project tokens $0 $1"); }
-        if arg_is(1,"text") {
+        if arg_is(1,"text") && module { print("dispatch driver native"); }
+        if arg_is(1,"text") && module == 0 {
             write("run lowered 3 0 lower $2 $1 ");
             if library { write("library "); }
             lines(16) {

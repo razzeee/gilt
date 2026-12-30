@@ -153,6 +153,7 @@ def check_guidance(data, response):
         "check FILE --json", "check FILE --jsonl", "--cli-version 2 check PATH",
         "prove FILE --baseline TRUSTED.json", "build --list-targets",
         "runtime probe.gilt --backend c --library ABSOLUTE_PATH --out probe",
+        "runtime narrow.gilt --emit module --out modules",
         "init counter --app counter",
         "replay counter increment increment",
         "package consumer --store DIR --workspace modules.json --locked 1.0.0 --baseline trusted.gilt --json",
@@ -198,7 +199,7 @@ def check_operations(data):
         elif name.startswith(("package ", "check ", "test ", "prove ", "obligation ", "build PROJECT", "build SOURCE", "build --source",
                               "runtime SOURCE --verify")):
             formats += ["json"]
-        elif name.startswith("preview "):
+        elif name.startswith(("preview ", "runtime SOURCE --emit module")):
             formats = ["json"]
         elif name == "lsp":
             formats = ["json-rpc"]
@@ -238,6 +239,7 @@ def check_operations(data):
         "build SOURCE --baseline FILE --out DIR": "inline against reviewed source or JSON",
         "build --source FILE --out DIR": "whole project verification before building one source",
         "runtime SOURCE --out OUTPUT": "runtime checks only",
+        "runtime SOURCE --emit module --out DIR": "runtime checks only",
         "runtime SOURCE --verify": "runtime source obligations",
         "bootstrap [STAGE] OUTPUT": "scanner rules",
         "rebuild OUTPUT": "scanner rules",
@@ -327,10 +329,14 @@ def check_limits(data):
         ),
         "runtime SOURCE --out OUTPUT": (
             "Choose --backend c or direct. Both accept fixed u64 arrays and exclude bytes, slice, "
-            "budget and task scopes. No module or library output. Only C builds without --verify accept "
+            "budget and task scopes. No library output. Only C builds without --verify accept "
             "--library FILE for external u32 calls. Successful builds are silent and write "
             "program and build.json. With --verify, build.json includes the proof in source_proof. "
             "Otherwise its status is not-run. Failures send human diagnostics to stderr and exit 2."
+        ),
+        "runtime SOURCE --emit module --out DIR": (
+            "Export pure functions supported by both module targets. No contracts, generics, recursion, "
+            "--verify or --backend. Success prints build.json and publishes program.mjs and program.wasm together."
         ),
         "runtime SOURCE --verify": (
             "Optional --baseline FILE must be a separate source. Supply at least one obligation. "
@@ -359,6 +365,10 @@ def check_limits(data):
         "native object direct": (
             "One bool or u8 identity or literal, or a tagged identity with bool, u8 or u64 payloads. "
             "Only u8 accepts requires x > N with N below 255. No execution."
+        ),
+        "native staticlib direct": (
+            "One or more functions with the same restrictions as native object direct. "
+            "Link libprogram.a after the caller objects. No execution."
         ),
         "web module javascript": (
             "Load and run examples. Use scalar parameter returns for signed integers and u32. "
@@ -400,6 +410,7 @@ def check_requirements(data):
         "build SOURCE --baseline FILE --out DIR": build,
         "build --source FILE --out DIR": [*build, git],
         "runtime SOURCE --out OUTPUT": ["sha256sum", "CC or GCC with assembler and linker for C"],
+        "runtime SOURCE --emit module --out DIR": ["sha256sum", "Clang with Wasm multivalue", "wasm-ld", "Node.js"],
         "runtime SOURCE --verify": ["Z3", "sha256sum"],
         "bootstrap [STAGE] OUTPUT": ["CC or GCC", "binutils", "libc headers", "GNU sed", "Z3"],
         "rebuild OUTPUT": ["Z3", "CC or GCC, binutils, libc headers and GNU sed for C"],
@@ -432,9 +443,10 @@ def check_unsupported(data):
         },
         "unsupported-target": {"both", "linux-x86_64", "linux-arm64", "macos-arm64", "macos-x86_64",
                                "windows-arm64", "windows-x86_64"},
-        "unsupported-backend": {"llvm", "web with explicit backend", "wasm with explicit backend", "native object c"},
+        "unsupported-backend": {"llvm", "web with explicit backend", "wasm with explicit backend",
+                                "native object c", "native staticlib c"},
         "unsupported-emit": check_support.UNSUPPORTED | {
-            "web object", "wasm object", "sharedlib", "staticlib", "runtime module", "prove --emit",
+            "web object", "wasm object", "sharedlib", "web staticlib", "wasm staticlib", "runtime module with --verify or --backend", "prove --emit",
         },
         "unsupported-proof": {
             "preview --prove", "verify --modular", "baseline --modular", "build --modular",

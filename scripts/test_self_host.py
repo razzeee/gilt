@@ -471,10 +471,11 @@ fn adjust(x: Reading) -> Reading
             self.check_scanner_rules(output)
         self.check_imperative_driver(second / "gilt-driver")
         for stage in (moved, self.out, second):
-            example = ROOT / "examples/inventory_item.gilt"
-            run(stage / "gilt-driver", "fmt", example, "--check", env=env, check=True)
-            result = run(stage / "gilt-driver", "samples", example, env=env, check=True)
-            self.assertEqual(result.stdout, "examples passed: 1\n")
+            for name, count in (("inventory_item", 1), ("inventory-error", 2)):
+                example = ROOT / f"examples/{name}.gilt"
+                run(stage / "gilt-driver", "fmt", example, "--check", env=env, check=True)
+                result = run(stage / "gilt-driver", "samples", example, env=env, check=True)
+                self.assertEqual(result.stdout, f"examples passed: {count}\n")
         for name in "scan rules tables compiler pure named lower elf baseline samples project response report projects imperative preview editor rebuild modular driver".split():
             binary = (self.out / name).read_bytes()
             self.assertEqual(binary[:4], b"\x7fELF")
@@ -3143,6 +3144,8 @@ fn button_play(state: u8) -> u8 { if (state == 3) { 9 } else { 7 } }
                     capabilities = {"general": {"positionEncodings": [encoding]}} if encoding else {}
                     if encoding == "utf-16":
                         capabilities["general"]["positionEncodings"].append("utf-8")
+                        capabilities["workspace"] = dict(workspaceEdit=dict(
+                            documentChanges=True, failureHandling="textOnlyTransactional"))
                     send("initialize", {"capabilities": capabilities}, "one")
                     reply = receive()
                     self.assertEqual(reply["id"], "one")
@@ -3251,6 +3254,8 @@ fn button_play(state: u8) -> u8 { if (state == 3) { 9 } else { 7 } }
                     })
                     if broken:
                         self.check_editor_requests(send, receive, caps, uri, encoding or "utf-16")
+                        if encoding in ("utf-16", "utf-32"):
+                            self.check_editor_workspace(send, receive, caps, encoding == "utf-16")
                     if encoding is None:
                         source = ROOT / "examples/counter/src/main.gilt"
                         text = source.read_text()
@@ -3467,6 +3472,118 @@ fn button_play(state: u8) -> u8 { if (state == 3) { 9 } else { 7 } }
             path.write_text(output)
             run(self.tool, "fmt", path, "--check", check=True)
 
+    def check_editor_workspace(self, send, receive, caps, transactional):
+        root = self.work / ("modules " + str(transactional))
+        root.mkdir()
+        provider, caller, unrelated = [root / name for name in ("lib.gilt", "use.gilt", "other.gilt")]
+        (root / "modules.json").write_text(json.dumps([
+            dict(file=provider.name), dict(file=caller.name, imports=[0]), dict(file=unrelated.name)
+        ]))
+        saved = "fn size()->u8{1}"
+        provider.write_text(saved)
+        unrelated.write_text(saved)
+        source = "fn read(size:u8)->u8{size()+size}"
+        caller.write_text("fn old()->u8{0}")
+
+        def update(path, text, version=1):
+            doc = dict(uri=path.as_uri(), version=version)
+            if version == 1:
+                send("textDocument/didOpen", dict(textDocument=dict(doc, text=text)))
+            else:
+                send("textDocument/didChange", dict(textDocument=doc, contentChanges=[dict(text=text)]))
+            self.assertEqual(receive()["params"]["uri"], doc["uri"])
+
+        def request(method, path=caller, line=0, column=21, **params):
+            send("textDocument/" + method, dict(textDocument=dict(uri=path.as_uri()),
+                 position=dict(line=line, character=column), **params), method)
+            reply = receive()
+            if reply.get("method") == "window/showMessage":
+                self.assertEqual(method, "rename")
+                self.assertIn("contract", reply["params"]["message"])
+                reply = receive()
+            elif method == "rename" and path in (caller, provider) and column != 29:
+                self.assertIsNone(reply["result"])
+            self.assertEqual(reply["id"], method)
+            return reply["result"]
+
+        def span(line, start, end):
+            return dict(start=dict(line=line, character=start), end=dict(line=line, character=end))
+
+        update(caller, source)
+        definition = dict(uri=provider.as_uri(), range=span(0, 3, 7))
+        self.assertEqual(request("definition"), definition)
+        self.assertEqual(caps["renameProvider"], dict(prepareProvider=True))
+        self.assertIsNone(request("prepareRename"))
+        self.assertIsNone(request("rename", newName="width"))
+        update(provider, saved)
+        update(provider, "// 📦\r\n" + saved, 2)
+        definition["range"] = span(1, 3, 7)
+        self.assertEqual(request("definition"), definition)
+        call = dict(uri=caller.as_uri(), range=span(0, 21, 25))
+        self.assertEqual(request("references", context=dict(includeDeclaration=True)), [definition, call])
+        self.assertEqual(request("references", provider, 1, 4), [call])
+        self.assertEqual(request("definition", column=29), dict(uri=caller.as_uri(), range=span(0, 8, 12)))
+        self.assertEqual(request("prepareRename"), call["range"] if transactional else None)
+        edits = [dict(textDocument=dict(uri=loc["uri"], version=version),
+                      edits=[dict(range=loc["range"], newText="width")])
+                 for loc, version in ((definition, 2), (call, 1))]
+        self.assertEqual(request("rename", newName="width"),
+                         dict(documentChanges=edits) if transactional else None)
+        for name in ("", "2x", "bad-name", "fn", "Some", "read"):
+            self.assertIsNone(request("rename", newName=name), name)
+        self.assertEqual(request("rename", column=29, newName="count"), dict(documentChanges=[
+            dict(textDocument=dict(uri=caller.as_uri(), version=1),
+                 edits=[dict(range=span(0, i, i+4), newText="count") for i in (8, 28)])
+        ]))
+        update(caller, source + "\nfn unfinished(", 2)
+        self.assertEqual(request("definition"), definition)
+        self.assertIsNone(request("prepareRename"))
+        self.assertIsNone(request("rename", provider, 1, 4, newName="width"))
+        update(caller, source.replace("u8{", "bool{"), 3)
+        self.assertIsNone(request("rename", newName="width"))
+        update(caller, source, 4)
+        self.assertEqual(request("definition"), definition)
+        if transactional:
+            edits[1]["textDocument"]["version"] = 4
+            unrelated.unlink()
+            self.assertEqual(request("rename", newName="width"), dict(documentChanges=edits))
+            unrelated.write_text(saved)
+            caller.chmod(0o400)
+            self.assertIsNone(request("rename", newName="width"))
+            caller.chmod(0o600)
+        manifest = root / "modules.json"
+        ambiguous = [dict(file=provider.name), dict(file=unrelated.name),
+                     dict(file=caller.name, imports=[0, 1])]
+        update(manifest, json.dumps(ambiguous))
+        self.assertIsNone(request("definition"))
+        self.assertEqual(request("references", provider, 1, 4), [])
+        self.assertIsNone(request("rename", provider, 1, 4, newName="width"))
+        duplicate = [dict(file=provider.name), dict(file=caller.name, imports=[0])]
+        update(manifest, json.dumps(duplicate + [duplicate[1]]), 2)
+        self.assertIsNone(request("rename", provider, 1, 4, newName="width"))
+        update(manifest, manifest.read_text(), 3)
+        self.assertEqual(request("definition"), definition)
+        send("textDocument/didClose", dict(textDocument=dict(uri=provider.as_uri())))
+        self.assertEqual(receive()["params"], dict(uri=provider.as_uri(), diagnostics=[]))
+        self.assertEqual(request("definition"), dict(uri=provider.as_uri(), range=span(0, 3, 7)))
+        self.assertEqual(provider.read_text(), saved)
+        self.assertEqual(caller.read_text(), "fn old()->u8{0}")
+        local = self.work / (root.name + ".gilt")
+        update(local, "fn pick(r:Result<u8,u8>)->u8{match r {\nOk(n) => n,\nErr(n) => n }}")
+        self.assertEqual(request("definition", local, 2, 10),
+                         dict(uri=local.as_uri(), range=span(2, 4, 5)))
+        self.assertEqual(request("rename", local, 1, 3, newName="value"), dict(documentChanges=[
+            dict(textDocument=dict(uri=local.as_uri(), version=1),
+                 edits=[dict(range=span(1, i, i+1), newText="value") for i in (3, 9)])
+        ]))
+        for name in ("_", "r", "result", "decreases"):
+            self.assertIsNone(request("rename", local, 1, 3, newName=name))
+        self.assertEqual(request("rename", local, 0, 4, newName="choose"),
+                         dict(changes={local.as_uri(): [dict(range=span(0, 3, 7), newText="choose")]}))
+        update(self.work / "gilt.json", json.dumps(dict(
+            edition=1, sources=["src"], verify=dict(contracts=local.name, proof="required"))))
+        self.assertIsNone(request("rename", local, 0, 4, newName="choose"))
+
     def build(self, targets=NATIVE_WEB, **kwargs):
         result = run(self.tool, "build", self.source, "--baseline", self.trusted,
                      *targets, "--out", self.out, cwd=self.work, **kwargs)
@@ -3592,7 +3709,7 @@ fn button_play(state: u8) -> u8 { if (state == 3) { 9 } else { 7 } }
         for name in ("b", "longer"):
             for ty, flags in (("int16", ("--backend", "direct")),
                               ("string", ("--target", "web")),
-                              ("int16", ("--target", "wasm")),
+                              ("f32", ("--target", "wasm")),
                               ("string", ("--target", "wasm")),
                               ("uint32", ("--emit", "object")),
                               ("string", ("--emit", "object"))):
@@ -5825,6 +5942,86 @@ else printf 'sat\\nsat\\n'; fi
 
     @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
                          "requires Linux x86-64")
+    def test_native_staticlib(self):
+        reviewed = ("fn echo(x:u8)->u8 requires x>0; ensures result==x; {x}\n"
+                    "fn answer(x:u8)->u8 requires x>0; ensures result==42; {42}\n")
+        self.trusted.write_text(reviewed)
+        baseline = self.work / "trusted.json"
+        run(self.tool, "baseline", self.trusted, "--out", baseline, check=True)
+        args = (self.tool, "build", self.source, "--baseline", baseline,
+                "--target", "all", "--emit", "staticlib", "--out", self.out, "--json")
+        env = {"PATH": "", "GILT_Z3": shutil.which("z3")}
+        self.source.write_text(reviewed)
+        report = json.loads(run(*args, env=env, check=True).stdout)
+        self.assertEqual(report["source_proof"]["status"], "passed")
+        self.assertEqual(report["targets"], ["native"])
+        self.assertEqual(report, json.loads((self.out / "build.json").read_bytes()))
+        self.assertEqual([a["path"] for a in report["artifacts"]], ["libprogram.a", "program.h"])
+        for artifact in report["artifacts"]:
+            self.assertEqual(artifact["abi"], "x86_64-linux-sysv-gilt-v1")
+            self.assertEqual(artifact["execution"], "not-run")
+            data = (self.out / artifact["path"]).read_bytes()
+            self.assertEqual(artifact["sha256"], hashlib.sha256(data).hexdigest())
+        archive = self.out / "libprogram.a"
+        self.assertEqual(run("ar", "t", archive, check=True).stdout.splitlines(), ["0.o", "1.o"])
+        for name, expected in (("echo", 255), ("answer", 42)):
+            self.static_client(archive, name, expected)
+        before = {p.name: p.read_bytes() for p in self.out.iterdir()}
+        self.source.write_text(reviewed.replace("{42}", "{41}"))
+        self.assertEqual(run(*args, env=env).returncode, 1)
+        self.assertEqual({p.name: p.read_bytes() for p in self.out.iterdir()}, before)
+
+    @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
+                         "requires Linux x86-64")
+    def test_native_staticlib_tagged(self):
+        reviewed = ("fn maybe(x:Option<u8>)->Option<u8> {x}\n"
+                    "fn flag(x:bool)->bool {false}\n")
+        self.source.write_text(reviewed)
+        self.trusted.write_text(reviewed)
+        args = (self.tool, "build", self.source, "--baseline", self.trusted,
+                "--target", "native", "--emit", "staticlib", "--out", self.out)
+        refused = run(*args, "--backend", "c")
+        self.assertEqual(refused.returncode, 2)
+        self.assertIn("--emit staticlib requires --backend direct", refused.stderr)
+        self.assertFalse(self.out.exists())
+        run(*args, "--backend", "direct", check=True)
+        caller = """#include "program.h"
+#include <stddef.h>
+#include <string.h>
+_Static_assert(sizeof(gilt_tagged_v1) == 16 && _Alignof(gilt_tagged_v1) == 8, "layout");
+_Static_assert(offsetof(gilt_tagged_v1, payload) == 8, "payload");
+int main(void) {
+    uint8_t flag = 17;
+    if (gilt_v1_flag(2, &flag) != 1 || flag != 17 || gilt_v1_flag(1, &flag) || flag) return 1;
+    gilt_tagged_v1 input = {0, {0}, 255}, out = {1, {0}, 42}, before = out;
+    if (gilt_v1_maybe(input, &out) != 1 || memcmp(&out, &before, 16)) return 2;
+    input.tag = 1;
+    if (gilt_v1_maybe(input, &out) || memcmp(&input, &out, 16)) return 3;
+}
+"""
+        run("gcc", "-std=c11", "-Werror", "-x", "c", "-", "-x", "none", "libprogram.a",
+            "-o", "caller", cwd=self.out, input=caller, check=True)
+        run("./caller", cwd=self.out, check=True)
+
+    def static_client(self, archive, name, expected):
+        client = f"""#include "program.h"
+extern int32_t gilt_v1_{name}(uint8_t, uint8_t *);
+int main(void) {{
+    uint8_t out = 17;
+    if (gilt_v1_{name}(255, 0) != 1) return 1;
+    if (gilt_v1_{name}(0, &out) != 2 || out != 17) return 2;
+    return gilt_v1_{name}(255, &out) != 0 || out != {expected} ? 3 : 0;
+}}
+"""
+        run("gcc", "-std=c11", "-Werror", "-I", self.out, "-x", "c", "-", "-x", "none",
+            archive, "-o", "client", cwd=self.work, input=client, check=True)
+        symbols = run("nm", "-g", "--defined-only", "client", cwd=self.work, check=True)
+        self.assertEqual([s for s in symbols.stdout.split() if s.startswith("gilt_v1_")],
+                         [f"gilt_v1_{name}"])
+        run("./client", cwd=self.work, check=True)
+
+    @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
+                         "requires Linux x86-64")
     def test_native_driver_object(self):
         reviewed = "fn echo(x:u8)->u8 requires x>0; ensures result==x; {x}"
         self.trusted.write_text(reviewed)
@@ -6280,6 +6477,117 @@ test one {previous(1)==0}
         shutil.rmtree(self.out)
         built = run(*args, "--emit", "module", cwd=self.work, check=True)
         self.assertIn("startup: not-run", built.stdout)
+
+    @unittest.skipIf(MISSING, "missing " + ", ".join(MISSING))
+    def test_wasm_integer_exports(self):
+        reviewed = """fn widen(x:u32)->u64 {0}
+fn signed(x:i32)->i64 {0}
+fn byte(x:i8)->i8 {0}
+fn word(x:int16)->int16 {0}
+fn narrow(x:u16)->i8 {0}
+fn reflect(x:i64)->i64 {0}
+fn unsigned(x:u64)->u64 {0}
+fn twice(x:i32)->i64 {0}
+fn remainder(x:i64)->i64 {0}
+"""
+        self.trusted.write_text(reviewed)
+        self.source.write_text("""fn widen(x:u32)->u64 {convert<u64>(x)}
+fn signed(x:i32)->i64 {convert<i64>(x)}
+fn byte(x:i8)->i8 {x/2}
+fn word(x:int16)->int16 {x%3}
+fn narrow(x:u16)->i8 {if x<=127 {convert<i8>(x)} else {-128}}
+fn reflect(x:i64)->i64 {if x == -9223372036854775808 {x} else {-x}}
+fn unsigned(x:u64)->u64 {x}
+fn twice(x:i32)->i64 {convert<i64>(x)*2}
+fn remainder(x:i64)->i64 {x % -1}
+""")
+        run(self.tool, "build", self.source, "--baseline", self.trusted,
+            "--target", "wasm", "--out", self.out, check=True)
+        run("node", "-e", """
+            const a = require('node:assert/strict');
+            const bytes = require('node:fs').readFileSync('program.wasm');
+            const p = new WebAssembly.Instance(new WebAssembly.Module(bytes)).exports;
+            a.deepEqual(Object.keys(p).filter(k => typeof p[k] === 'function').sort(),
+                ['byte','narrow','reflect','remainder','signed','twice','unsigned','widen','word']);
+            for (const x of [0, 2147483648, 4294967295]) a.equal(p.widen(x), BigInt(x));
+            a.equal(p.signed(-2147483648), -2147483648n);
+            a.equal(p.twice(-2147483648), -4294967296n);
+            a.equal(p.twice(2147483647), 4294967294n);
+            for (let x = -128; x <= 127; ++x) a.equal(p.byte(x), Math.trunc(x/2) || 0);
+            a.equal(p.word(-32768), -2);
+            a.equal(p.narrow(127), 127);
+            a.equal(p.narrow(65535), -128);
+            for (const [fn, lo, hi] of [[p.byte,-128,127],[p.word,-32768,32767],[p.narrow,0,65535]])
+                for (const x of [lo-1, hi+1]) a.throws(() => fn(x), WebAssembly.RuntimeError);
+            const min = -(1n << 63n);
+            a.equal(p.remainder(min), 0n);
+            for (const x of [min, min+1n, -1n, 0n, -min-1n])
+                a.equal(p.reflect(x), x === min ? min : -x);
+            for (const x of [0n, 9007199254740993n, 1n<<63n, (1n<<64n)-1n])
+                a.equal(BigInt.asUintN(64, p.unsigned(x)), x);
+        """, cwd=self.out, check=True)
+        shutil.rmtree(self.out)
+        self.source.write_text(self.source.read_text().replace("x<=127", "x<=128"))
+        failed = run(self.tool, "build", self.source, "--baseline", self.trusted,
+                     "--target", "wasm", "--out", self.out, "--json")
+        self.assertEqual(failed.returncode, 1, failed)
+        self.assertIn("128", failed.stdout)
+        self.assertFalse(self.out.exists())
+
+    @unittest.skipIf(MISSING, "missing " + ", ".join(MISSING))
+    def test_runtime_wasm_module(self):
+        self.source.write_text("""fn narrow(x:u16)->u8 {convert<u8>(x)}
+fn increment(x:u64)->u64 {x+1}
+fn quotient(x:u64,y:u64)->u64 {x/y}
+fn maybe(x:Option<u8>)->Option<u8> {x}
+""")
+        command = (self.tool, "runtime", self.source, "--emit", "module", "--out", self.out)
+        report = json.loads(run(*command, check=True).stdout)
+        self.assertEqual(report, json.loads((self.out / "build.json").read_bytes()))
+        self.assertIsNone(report["source_proof"])
+        self.assertIsNone(report["baseline_sha256"])
+        self.assertEqual(report["evidence_kind"], "runtime-checks-only")
+        self.assertEqual(report["source_sha256"], hashlib.sha256(self.source.read_bytes()).hexdigest())
+        self.assertEqual([(a["target"], a["abi"]) for a in report["artifacts"]],
+                         [("web", "gilt-js-v2"), ("wasm", "gilt-wasm-v1")])
+        for artifact in report["artifacts"]:
+            self.assertEqual(artifact["sha256"], hashlib.sha256((self.out / artifact["path"]).read_bytes()).hexdigest())
+        run("node", "--input-type=module", "-e", """
+            import assert from 'node:assert/strict';
+            import {readFileSync} from 'node:fs';
+            import * as js from './program.mjs';
+            const {instance} = await WebAssembly.instantiate(readFileSync('program.wasm'));
+            for (const [p, trap] of [[js, RangeError], [instance.exports, WebAssembly.RuntimeError]]) {
+                for (let x = 0; x < 256; ++x) assert.equal(p.narrow(x), x);
+                for (const x of [-1, 256, 65535, 65536]) assert.throws(() => p.narrow(x), trap);
+                assert.throws(() => p.increment((1n<<64n)-1n), trap);
+                assert.throws(() => p.quotient(9n,0n), trap);
+                assert.equal(p.quotient(9n,2n), 4n);
+            }
+            const {maybe} = instance.exports;
+            assert.deepEqual(maybe(1,255), [1,255]);
+            for (const args of [[0,1],[2,0],[1,256]])
+                assert.throws(() => maybe(...args), WebAssembly.RuntimeError);
+        """, cwd=self.out, check=True)
+        before = {p.name: p.read_bytes() for p in self.out.iterdir()}
+        self.assertEqual(run(*command).returncode, 2)
+        self.assertEqual({p.name: p.read_bytes() for p in self.out.iterdir()}, before)
+
+    def test_runtime_wasm_rejections(self):
+        for source in ("program {print(1);}", "fn f(x:u8)->u8 ensures result==x; {x}",
+                       "fn f(x:u8)->u8 requires x>0; {x}", "fn f<T>(x:T)->T {x}",
+                       "fn f(x:u8)->u8 decreases x; {if x==0 {0} else {f(x-1)}}",
+                       "fn f(x:string)->string {x}"):
+            self.source.write_text(source)
+            result = run(self.tool, "runtime", self.source, "--out", self.out, "--emit", "module")
+            self.assertEqual(result.returncode, 2, result)
+            self.assertIn("module", result.stderr)
+            self.assertFalse(self.out.exists())
+        self.source.write_text("fn f(x:u8)->u8 {x}")
+        for flags in (("--verify",), ("--backend", "c"), ("--backend", "direct")):
+            result = run(self.tool, "runtime", self.source, "--emit", "module", *flags, "--out", self.out)
+            self.assertEqual(result.returncode, 2, result)
+            self.assertFalse(self.out.exists())
 
     def test_driver_wasm_rejections(self):
         params = ",".join(f"x{i}:Option<u8>" for i in range(500))

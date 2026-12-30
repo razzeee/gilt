@@ -12,7 +12,7 @@
   "build_options": {
     "--target": ["native", "web", "wasm", "all"],
     "--backend": ["c", "direct"],
-    "--emit": ["exe", "object", "module"]
+    "--emit": ["exe", "object", "staticlib", "module"]
   },
   "timeout_ms": {"minimum": 0, "maximum": 60000, "default": 10000},
   "outcomes": {
@@ -263,7 +263,13 @@
       "formats": ["human"],
       "requires": ["sha256sum", "CC or GCC with assembler and linker for C"],
       "proof": "runtime checks only",
-      "limits": "Choose --backend c or direct. Both accept fixed u64 arrays and exclude bytes, slice, budget and task scopes. No module or library output. Only C builds without --verify accept --library FILE for external u32 calls. Successful builds are silent and write program and build.json. With --verify, build.json includes the proof in source_proof. Otherwise its status is not-run. Failures send human diagnostics to stderr and exit 2."
+      "limits": "Choose --backend c or direct. Both accept fixed u64 arrays and exclude bytes, slice, budget and task scopes. No library output. Only C builds without --verify accept --library FILE for external u32 calls. Successful builds are silent and write program and build.json. With --verify, build.json includes the proof in source_proof. Otherwise its status is not-run. Failures send human diagnostics to stderr and exit 2."
+    },
+    "runtime SOURCE --emit module --out DIR": {
+      "formats": ["json"],
+      "requires": ["sha256sum", "Clang with Wasm multivalue", "wasm-ld", "Node.js"],
+      "proof": "runtime checks only",
+      "limits": "Export pure functions supported by both module targets. No contracts, generics, recursion, --verify or --backend. Success prints build.json and publishes program.mjs and program.wasm together."
     },
     "runtime SOURCE --verify": {
       "formats": ["human", "json"],
@@ -311,6 +317,10 @@
       "requires": [],
       "limits": "One bool or u8 identity or literal, or a tagged identity with bool, u8 or u64 payloads. Only u8 accepts requires x > N with N below 255. No execution."
     },
+    "native staticlib direct": {
+      "requires": [],
+      "limits": "One or more functions with the same restrictions as native object direct. Link libprogram.a after the caller objects. No execution."
+    },
     "web module javascript": {
       "requires": ["Node.js"],
       "limits": "Load and run examples. Use scalar parameter returns for signed integers and u32. Tagged payloads support bool, u8 or u64."
@@ -324,14 +334,15 @@
     "all": ["native exe c", "web module javascript", "wasm module c"],
     "all --emit exe": ["native exe c"],
     "all --emit module": ["web module javascript", "wasm module c"],
-    "all --emit object": ["native object direct"]
+    "all --emit object": ["native object direct"],
+    "all --emit staticlib": ["native staticlib direct"]
   },
   "unsupported": {
     "unsupported-command": ["help", "explain", "exhaustive", "bench", "lint", "doc", "induction", "contract-alternatives", "contract-compare", "contract-quality", "chunk", "merge", "bench-workflow", "native-check", "validate-translation", "store", "audit", "history", "--cli-version 2 prove", "--cli-version 2 exhaustive", "--cli-version 2 test", "--cli-version 2 build", "--cli-version 2 verify"],
     "unsupported-option": ["fmt --diff", "build --view", "test --examples", "samples --json", "baseline --json", "runtime --json", "obligation --out", "verify --changed-since", "verify --reviewed-comments"],
     "unsupported-target": ["both", "linux-x86_64", "linux-arm64", "macos-arm64", "macos-x86_64", "windows-arm64", "windows-x86_64"],
-    "unsupported-backend": ["llvm", "web with explicit backend", "wasm with explicit backend", "native object c"],
-    "unsupported-emit": ["native module", "web exe", "wasm exe", "web object", "wasm object", "sharedlib", "staticlib", "runtime module", "prove --emit"],
+    "unsupported-backend": ["llvm", "web with explicit backend", "wasm with explicit backend", "native object c", "native staticlib c"],
+    "unsupported-emit": ["native module", "web exe", "wasm exe", "web object", "wasm object", "sharedlib", "web staticlib", "wasm staticlib", "runtime module with --verify or --backend", "prove --emit"],
     "unsupported-proof": ["preview --prove", "verify --modular", "verify.proof other than required", "unsupported runtime verification", "runtime verification without obligations", "baseline --modular", "baseline --pin-dependencies", "obligation --generate", "obligation --check", "build --modular", "translation outside native exe direct", "Boolean translation input", "replay outside the Boolean fragment", "string content reasoning"],
     "unsupported-limit": ["multi-file replay", "arithmetic budget exhausted"]
   },

@@ -282,7 +282,7 @@ class TrialCapabilities(unittest.TestCase):
             ("unsupported-proof", "Boolean translation input"),
             ("unsupported-backend", "native object c"),
             ("unsupported-target", "both"),
-            ("unsupported-emit", "runtime module"),
+            ("unsupported-emit", "runtime module with --verify or --backend"),
             ("unsupported-limit", "multi-file replay"),
         ):
             with self.subTest(request=request):

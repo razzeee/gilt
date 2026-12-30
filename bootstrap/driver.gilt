@@ -72,6 +72,7 @@ program {
                 }
                 if tool == 2 {
                     print("native object direct available x86_64-linux-sysv-gilt-v1");
+                    print("native staticlib direct available x86_64-linux-sysv-gilt-v1");
                     print("native exe direct available x86_64-linux");
                     print("native module unsupported");
                     write("web module javascript ");
@@ -163,6 +164,7 @@ program {
     let revision = 0;
     let direct = 0;
     let object = 0;
+    let archive = 0;
     let native = 0;
     let all = 0;
     let web = 0;
@@ -254,6 +256,7 @@ program {
                             if arg_is(option,"exe") { seen = 1; }
                             if arg_is(option,"module") { seen = 1; module = 1; }
                             if arg_is(option,"object") { seen = 1; object = 1; }
+                            if arg_is(option,"staticlib") { seen = 1; object = 1; archive = 1; }
                         }
                         if (index == target_arg || index == backend_arg || index == emit_arg) && byte(0) == 45 { problem = 1; }
                     }
@@ -298,7 +301,7 @@ program {
             } else { if positional == 0 || reviewed == 0 || revision { problem = 1; } }
             if problem == 10 {
                 if web || wasm || module { unsupported = 8+(backend_arg != 0); }
-                else { unsupported = 10; }
+                else { unsupported = 10; if archive { unsupported = 12; } }
             }
             if problem == 11 { unsupported = 11; }
         }
@@ -888,7 +891,13 @@ program {
         }
         if parse { print("run refusal 10 0 baseline $3 refusal $4"); }
     }
-    if build && dispatch && arg(14) == 1 && problem == 0 && (inspect_text || decode || fields || parse) == 0 {
+    let runtime_modules = imperative && begin == 0 && arg_is(1,"launch") == 0;
+    if runtime_modules {
+        web = 1;
+        wasm = 1;
+        if arg_is(42,"--out") { destination = 4; } else { destination = 6; }
+    }
+    if ((build && arg(14) == 1) || runtime_modules) && dispatch && problem == 0 && (inspect_text || decode || fields || parse) == 0 {
         let refusal = arg_is(1,"refusal") || arg_is(1,"decodedTV") || arg_is(1,"fieldsTV") || arg_is(1,"textTV");
         let outside = arg_is(1,"refusal") && ok;
         if refusal { ok = 0; }
@@ -902,9 +911,16 @@ program {
         let linked = arg_is(1,"wasmLinked");
         let header = arg_is(1,"interface");
         if object && ok {
-            if arg_is(1,"native") { write("run interface 3 0 pure $2 $1 object 0 "); print(budgets[0]); }
+            if arg_is(1,"native") {
+                write("run interface 3 0 pure $2 $1 ");
+                if archive { write("library"); } else { write("object"); }
+                write(" 0 "); print(budgets[0]);
+            }
             if header { print("run declaration 10 0 elf 0 $3 header"); }
-            if arg_is(1,"declaration") { print("run compiled 18 0 elf 0 $3 object"); }
+            if arg_is(1,"declaration") {
+                if archive { print("run compiled 18 0 elf 0 $3 staticlib"); }
+                else { print("run compiled 18 0 elf 0 $3 object"); }
+            }
         }
         if direct && object == 0 && ok {
             if arg_is(1,"native") { write("run lowered 3 0 pure $2 $1 direct 0 "); print(budgets[0]); }
@@ -929,7 +945,11 @@ program {
         let native_done = (arg_is(1,"native") && native == 0) || startup;
         if web && ok {
             if native_done { print("resource script 19 scalar.mjs"); }
-            if arg_is(1,"script") { write("run exports 4 0 pure $2 $1 module 0 "); print(budgets[0]); }
+            if arg_is(1,"script") {
+                write("run exports 4 0 pure $2 $1 ");
+                if runtime_modules { write("runtime-"); }
+                write("module 0 "); print(budgets[0]);
+            }
             if exports { print("extend loadModule 19 4"); }
             if arg_is(1,"loadModule") { print("external webStartup 19 9 10 - node --input-type=module"); }
         }
@@ -963,7 +983,9 @@ program {
         }
         if ok && ((object && arg_is(1,"compiled")) || (web_done && wasm == 0 && validate == 0) ||
                   wasm_ok || arg_is(1,"inspected")) {
-            print("run components 12 10 @sha256sum gilt-driver driver compiler scan pure elf lower scalar.h scalar.mjs scalar.smt2 baseline native_io.c runtime.c project samples response report projects");
+            write("run components 12 10 @sha256sum gilt-driver driver compiler scan pure elf lower scalar.h scalar.mjs scalar.smt2 baseline native_io.c runtime.c project samples response report projects");
+            if runtime_modules { write(" imperative"); }
+            emit(10);
         }
         if ok && arg_is(1,"components") {
             write("digests artifacts 11 0 8");
@@ -1051,8 +1073,18 @@ program {
         let report = (hashed && validate == 0) || (checked && ok) || (problem && mode);
         if report {
             if problem { print("report 2"); } else { print("store publish 4"); }
-            write("{"); emit(34); write("source_proof"); emit(34); write(":{"); emit(34); write("status"); emit(34);
-            write(":"); emit(34); write("passed"); emit(34); write("},");
+            write("{"); emit(34); write("source_proof"); emit(34);
+            if runtime_modules {
+                write(":null,"); emit(34); write("baseline_sha256"); emit(34); write(":null,");
+                emit(34); write("compiler"); emit(34); emit(58); emit(34); write("gilt standalone"); emit(34); write(",");
+                emit(34); write("evidence_kind"); emit(34); emit(58); emit(34); write("runtime-checks-only"); emit(34); write(",");
+                emit(34); write("target"); emit(34); emit(58); emit(34); write("web,wasm"); emit(34); write(",");
+                emit(34); write("targets"); emit(34); write(":["); emit(34); write("web"); emit(34); write(",");
+                emit(34); write("wasm"); emit(34); write("],");
+            } else {
+                write(":{"); emit(34); write("status"); emit(34);
+                write(":"); emit(34); write("passed"); emit(34); write("},");
+            }
             emit(34); write("executables_validated"); emit(34);
             if validated { write(":true,"); } else { write(":false,"); }
             if required {
@@ -1065,6 +1097,7 @@ program {
             }
         }
         if report && ok {
+            if archive { emit(34); write("targets"); emit(34); write(":["); emit(34); write("native"); emit(34); write("],"); }
             emit(34); write("compiler_sha256"); emit(34); write(":"); emit(34);
             let h = count*64;
             while h < (count+1)*64 { emit(digests[h]); h = h+1; }
@@ -1087,14 +1120,18 @@ program {
             let k = 0;
             while k <= count*ok {
                 let top = k == count*ok;
-                if top == 0 {
+                if top == 0 && (runtime_modules == 0 || k != 1) {
                     if k == 0 { emit(34); write("source_"); }
                     if k == 1 { emit(34); write("baseline_"); }
                     if k >= 2 {
                         if k == 2 { emit(34); write("artifacts"); emit(34); write(":["); }
                         write("{");
-                        emit(34); write("path"); emit(34); emit(58); emit(34); write("program");
-                        if object { if k == 2 { write(".o"); } else { write(".h"); } }
+                        emit(34); write("path"); emit(34); emit(58); emit(34);
+                        if archive && k == 2 { write("libprogram.a"); }
+                        else {
+                            write("program");
+                            if object { if k == 2 { write(".o"); } else { write(".h"); } }
+                        }
                         let js = web && k == 2+native;
                         let is_wasm = wasm && k == count-1;
                         if js { write(".mjs"); }
@@ -1106,6 +1143,9 @@ program {
                         emit(34); write("backend"); emit(34); emit(58); emit(34);
                         if js || is_wasm {
                             if js { write("javascript"); } else { write("c"); }
+                            if runtime_modules {
+                                emit(34); emit(44); emit(34); write("runtime_checks"); emit(34); emit(58); emit(34); write("enabled");
+                            }
                             emit(34); emit(44);
                             emit(34); write("abi"); emit(34); emit(58); emit(34);
                             if js { write("gilt-js-v2"); } else { write("gilt-wasm-v1"); }
@@ -1117,7 +1157,10 @@ program {
                             if object { write("-sysv-gilt-v1"); }
                         } else { write("c"); } }
                         emit(34); emit(44);
-                        if object { emit(34); write("emit"); emit(34); write(":"); emit(34); write("object"); }
+                        if object {
+                            emit(34); write("emit"); emit(34); write(":"); emit(34);
+                            if archive { write("staticlib"); } else { write("object"); }
+                        }
                         else {
                             emit(34); write("startup"); emit(34); emit(58); emit(34);
                             if is_wasm { write("not-run"); } else { write("passed"); }
@@ -1165,8 +1208,11 @@ program {
         }
         if arg_is(1,"publish") {
             write("publish published "); write(destination);
-            if native { write(" 18 program"); }
-            if object { write(".o 10 program.h"); }
+            if archive { write(" 18 libprogram.a 10 program.h"); }
+            else {
+                if native { write(" 18 program"); }
+                if object { write(".o 10 program.h"); }
+            }
             if web { write(" 19 program.mjs"); }
             if wasm { write(" 20 program.wasm"); }
             if native && direct == 0 { write(" 3 program.c"); }
@@ -1174,7 +1220,7 @@ program {
         }
         if arg_is(1,"published") && ok {
             print("report 0");
-            if mode {
+            if mode || runtime_modules {
                 lines(7) {
                     let i = 0;
                     while i < length { emit(byte(i)); i = i+1; }
@@ -1342,6 +1388,7 @@ program {
                 emit(34); write("error"); emit(34); write(":"); emit(34);
             } else {
                 print("exit 2"); write("gilt: ");
+                if runtime_modules { write("runtime module: "); }
                 if absent { write("incomplete [missing-dependency]: "); }
                 if timed { write("incomplete [proof-incomplete]: "); }
                 if outside { write("invalid [unsupported-proof]: "); }
@@ -1401,7 +1448,8 @@ program {
             } else { if in_web {
                 write("web build failed");
                 if exports {
-                    write(": unsupported web interface or body. Use bool, u8, u16 or u64 for general expressions. Option and Result payloads must be bool, u8 or u64");
+                    if runtime_modules { write(": expected pure functions without contracts, generics or recursion"); }
+                    else { write(": unsupported web interface or body. Use bool, u8, u16 or u64 for general expressions. Option and Result payloads must be bool, u8 or u64"); }
                 }
             } else { if startup { write("native startup failed"); }
             else { if direct {
@@ -1939,7 +1987,7 @@ program {
             emit(10);
         }
     }
-    if imperative && dispatch {
+    if imperative && dispatch && runtime_modules == 0 {
         if arg_is(1,"launch") { print("dispatch imperative start"); }
         else { print("store launch 10"); print(budgets[0]); }
     }
@@ -1982,6 +2030,7 @@ program {
         if unsupported == 9 { print("moduleBackend"); }
         if unsupported == 10 { print("objectBackend"); }
         if unsupported == 11 { print("validationScope"); }
+        if unsupported == 12 { print("staticBackend"); }
     }
     if arg_is(1,"copied") && (obligation == 0 || ok) {
         if ok { print("run scanned 1 0 scan $0 0 0"); } else { error = 1; }

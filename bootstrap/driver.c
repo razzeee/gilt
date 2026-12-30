@@ -1,4 +1,5 @@
 #define _GNU_SOURCE
+#include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -679,6 +680,180 @@ static int source_size(int fd, char *bytes, size_t capacity) {
     return 0;
 }
 
+static int editor_path(const char *uri, char *path) {
+    if (strncasecmp(uri, "file://", 7)) return 0;
+    uri += 7;
+    if (!strncasecmp(uri, "localhost/", 10)) uri += 9;
+    if (*uri != '/') return 0;
+    size_t n = 0;
+    while (*uri) {
+        unsigned char c = *uri++;
+        if (c == '%') {
+            unsigned x;
+            if (!isxdigit((unsigned char)uri[0]) || !isxdigit((unsigned char)uri[1]) ||
+                sscanf(uri, "%2x", &x) != 1) return 0;
+            c = x;
+            uri += 2;
+        } else if (c == '?' || c == '#') return 0;
+        if (c < 32 || n >= PATH_MAX-1) return 0;
+        path[n++] = c;
+    }
+    path[n] = 0;
+    return 1;
+}
+
+static int editor_input(const char *path, int documents, int output, int metadata, int selected,
+                        int editable) {
+    char *line = NULL, *uri = NULL, *text = NULL;
+    size_t capacity = 0;
+    long long version = 0;
+    int result = 2;
+    FILE *open_files = fdopen(dup(documents), "r");
+    if (!open_files) fail("cannot read open documents");
+    rewind(open_files);
+    while (getline(&line, &capacity, open_files) >= 0) {
+        char *fields = line, file[PATH_MAX];
+        char *address = strsep(&fields, "\t");
+        if (!fields || !editor_path(address, file) || strcmp(file, path)) continue;
+        if (uri) goto done;
+        version = strtoll(strsep(&fields, "\t"), NULL, 10);
+        uri = strdup(address);
+        text = strdup(fields);
+        if (!uri || !text) fail("cannot copy open document");
+    }
+    if (ferror(open_files)) goto done;
+    struct stat st;
+    int missing = 0;
+    if (!lstat(path, &st)) {
+        if (!S_ISREG(st.st_mode)) goto done;
+        if (st.st_nlink != 1 || !(st.st_mode & 0222) || access(path, W_OK)) editable = 0;
+    } else if (errno != ENOENT) goto done;
+    else if (!uri) missing = 1;
+    if (missing && metadata < 0) { result = 3; goto done; }
+    if (output < 0) { result = 0; goto done; }
+    off_t start = lseek(output, 0, SEEK_END);
+    if (start < 0 || start > 8388608) goto done;
+    if (text) {
+        size_t n = strcspn(text, "\n") / 2;
+        for (size_t i = 0; i < n; i++) text[i] = (text[2*i]-65)*16 + text[2*i+1]-65;
+        if (write(output, text, n) != (ssize_t)n) goto done;
+    } else if (!missing) {
+        int fd = open(path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW);
+        if (fd < 0) goto done;
+        int error = fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_size > 1048576 ||
+                    copy_limit(fd, output, 1048577);
+        close(fd);
+        if (error || lseek(output, 0, SEEK_END) - start > 1048576) goto done;
+    }
+    if (metadata >= 0) {
+        if (write(output, "\n", 1) != 1 ||
+            dprintf(metadata, "%lld %d %d %lld ", (long long)start, selected,
+                    missing ? 2 : editable && uri != NULL, version) < 0) goto done;
+        if (uri) {
+            if (dprintf(metadata, "%s", uri) < 0) goto done;
+        } else {
+            if (dprintf(metadata, "file://") < 0) goto done;
+            for (const unsigned char *p = (const unsigned char *)path; *p; p++) {
+                if (isalnum(*p) || strchr("/-._~", *p)) {
+                    if (write(metadata, p, 1) != 1) goto done;
+                } else if (dprintf(metadata, "%%%02X", *p) < 0) goto done;
+            }
+        }
+        if (write(metadata, "\n", 1) != 1) goto done;
+    }
+    result = 0;
+done:
+    free(uri);
+    free(text);
+    free(line);
+    fclose(open_files);
+    return result;
+}
+
+static int editor_root(int request, int *files, char *file, char *root) {
+    char uri[3*PATH_MAX+16], path[PATH_MAX], parent[PATH_MAX], resolved[PATH_MAX];
+    ssize_t n = read(request, uri, sizeof uri-1);
+    if (n <= 0 || ftruncate(files[13], 0) || ftruncate(files[14], 0) ||
+        lseek(files[14], 0, SEEK_SET) < 0) return 2;
+    uri[n] = 0;
+    if (!editor_path(uri, file) || strlen(file) < 6 || strcmp(file+strlen(file)-5, ".gilt")) return 2;
+    strcpy(parent, file);
+    *root = 0;
+    int editable = 1;
+    for (char *slash; (slash = strrchr(parent, '/')); ) {
+        *slash = 0;
+        if (!realpath(*parent ? parent : "/", resolved) || (*parent && strcmp(parent, resolved)))
+            return 2;
+        if (snprintf(path, sizeof path, "%s/modules.json", parent) >= (int)sizeof path) return 2;
+        if (!*root) {
+            int status = editor_input(path, files[11], files[13], -1, 0, 0);
+            if (!status && !*parent) return 2;
+            if (!status) strcpy(root, parent);
+            else if (status != 3) return 2;
+        }
+        strcpy(path + strlen(parent), "/gilt.json");
+        if (editor_input(path, files[11], -1, -1, 0, 0) != 3) { editable = 0; break; }
+        strcpy(path + strlen(parent), "/.git");
+        if (!access(path, F_OK)) break;
+    }
+    if (editable && *root) return 0;
+    if (ftruncate(files[15], 0) || editor_input(file, files[11], files[15], files[14], 1, editable))
+        return 2;
+    return 3;
+}
+
+static int editor_files(const char *file, const char *root, int *files) {
+    FILE *modules = fdopen(dup(files[16]), "r");
+    if (!modules) fail("cannot read module list");
+    rewind(modules);
+    char path[PATH_MAX], name[PATH_MAX], resolved[PATH_MAX], marker[PATH_MAX];
+    char **paths = NULL;
+    size_t count = 0;
+    int found = 0, valid = !ftruncate(files[15], 0);
+    while (valid && fgets(name, sizeof name, modules)) {
+        size_t n = strcspn(name, "\n");
+        if (!name[n] || n < 6 || strcmp(name+n-5, ".gilt\n") || *name == '/') { valid = 0; break; }
+        name[n] = 0;
+        if (!(count % 64)) {
+            paths = reallocarray(paths, count+64, sizeof *paths);
+            if (!paths) fail("cannot allocate module paths");
+        }
+        paths[count] = strdup(name);
+        if (!paths[count++]) fail("cannot store module path");
+        if (snprintf(path, sizeof path, "%s/%s", root, name) >= (int)sizeof path) { valid = 0; break; }
+        char *slash = strrchr(path, '/');
+        *slash = 0;
+        valid = realpath(path, resolved) && !strcmp(path, resolved);
+        while (valid && strcmp(resolved, root)) {
+            if (snprintf(marker, sizeof marker, "%s/modules.json", resolved) >= (int)sizeof marker ||
+                editor_input(marker, files[11], -1, -1, 0, 0) != 3) { valid = 0; break; }
+            strcpy(marker + strlen(resolved), "/gilt.json");
+            if (editor_input(marker, files[11], -1, -1, 0, 0) != 3) { valid = 0; break; }
+            strcpy(marker + strlen(resolved), "/.git");
+            if (!access(marker, F_OK)) { valid = 0; break; }
+            *strrchr(resolved, '/') = 0;
+        }
+        *slash = '/';
+        int selected = !strcmp(file, path);
+        found += selected;
+        if (!valid || editor_input(path, files[11], files[15], files[14], selected, 1)) {
+            valid = 0;
+            break;
+        }
+        int c;
+        while ((c = fgetc(modules)) != EOF && c != '\n') {}
+        if (c == EOF) valid = 0;
+    }
+    valid = valid && !ferror(modules) && found == 1;
+    if (count > 1) qsort(paths, count, sizeof *paths, order);
+    for (size_t i = 1; i < count; i++)
+        if (!strcmp(paths[i-1], paths[i])) valid = 0;
+    for (size_t i = 0; i < count; i++) free(paths[i]);
+    free(paths);
+    fclose(modules);
+    return valid ? 0 : 2;
+}
+
 static int executable(const char *tool) {
     char candidate[PATH_MAX];
     return find_tool(tool, strchr(tool, '/') ? "" : getenv("PATH"), candidate);
@@ -804,6 +979,10 @@ int main(int argc, char **argv) {
         int fields = sscanf(line, "phase %31s %15s %u", state, phase, &timeout);
         if (sscanf(line, "dispatch %31s %31s", program, state) == 2) {
             code = 0;
+        } else if (sscanf(line, "editorRoot %31s", state) == 1) {
+            code = editor_root(request, files, selection, dir);
+        } else if (sscanf(line, "editorFiles %31s", state) == 1) {
+            code = editor_files(selection, dir, files);
         } else if (sscanf(line, "receive %31s %d", state, &index) == 2) {
             if (index < 0 || index >= buffers) fail("invalid frame buffer");
             code = receive_frame(files[index]);

@@ -15,14 +15,12 @@ class Support(unittest.TestCase):
         module = "use --target web or --target wasm with --emit module and no native backend"
         runtime = "expected runtime SOURCE [--verify [--baseline FILE] | --library FILE] [--backend c|direct] [--out OUTPUT]"
         build = ("expected build (SOURCE --baseline FILE | --source ID [--trusted-ref REF]) --out DIR "
-                 "[--target native|web|wasm|all]... [--backend c|direct] [--emit exe|object|module] "
+                 "[--target native|web|wasm|all]... [--backend c|direct] [--emit exe|object|staticlib|module] "
                  "[--require-replay FILE [--replay-timeout-ms N]] "
                  "[--require-translation-validation [--translation-timeout-ms N]] [--json]")
         errors = {
             "--target web --emit exe": ("emit", module),
             "--target all --emit sharedlib": ("emit", build),
-            "--target all --emit staticlib": ("emit", build),
-            "--emit module": ("emit", runtime),
             "--emit sharedlib": ("emit", runtime),
             "--target web --target wasm --backend c": ("backend", module),
             "--target native --require-translation-validation": (
@@ -117,6 +115,7 @@ class Support(unittest.TestCase):
 
     def test_native_library_and_object_require_the_matching_header(self):
         for compiler, route, path in (("production", "native sharedlib llvm", "libprogram.so"),
+                                      ("installed", "native staticlib direct", "libprogram.a"),
                                       ("installed", "native object direct", "program.o")):
             artifact = dict(target="native", backend=route.split()[-1], abi="x86_64-linux-sysv-gilt-v1",
                             path=path, execution="not-run", translation_validation="not-run",
@@ -131,10 +130,26 @@ class Support(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "abi"):
                 check_support.evidence(compiler, route, report)
 
+    def test_static_client_rejects_bad_export_and_wrong_answer(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            (root / "program.h").write_text(
+                "#include <stdint.h>\nint32_t gilt_v1_identity(uint8_t, uint8_t *);\n")
+            for name, result, failure in (("other", "x", "gilt_v1_identity"),
+                                          ("identity", "x == 127 ? 0 : x", "expected 127, got 0")):
+                body = (f"#include <stdint.h>\nint32_t gilt_v1_{name}(uint8_t x, uint8_t *out) "
+                        f"{{ *out = {result}; return 0; }}")
+                subprocess.run(["gcc", "-x", "c", "-", "-c", "-o", "bad.o"],
+                               input=body, cwd=root, text=True, check=True)
+                subprocess.run(["ar", "rcs", "libprogram.a", "bad.o"], cwd=root, check=True)
+                with self.assertRaisesRegex(ValueError, failure):
+                    check_support.execute(root, "native staticlib direct", False, "u8", "installed")
+
     @unittest.skipUnless(os.getenv("GILT_SUPPORT_BUILDS"), "requires publication checks")
     def test_native_consumers_call_the_published_identity(self):
         tool = Path(os.environ["GILT_SUPPORT_BUILDS"]).resolve()
         for route, scalar, path in (("native sharedlib llvm", "Option<u8>", "libprogram.so"),
+                                    ("native staticlib direct", "u8", "libprogram.a"),
                                     ("native object direct", "u8", "program.o")):
             with self.subTest(route=route):
                 row, = check_support.publish("production", tool, route)
@@ -291,6 +306,7 @@ JSON baseline available
 native exe c available gcc
 native exe direct available x86_64-linux
 native object direct available x86_64-linux-sysv-gilt-v1
+native staticlib direct available x86_64-linux-sysv-gilt-v1
 native module unsupported
 web module javascript available node
 web exe unsupported

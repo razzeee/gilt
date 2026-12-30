@@ -87,6 +87,16 @@ The first command runs one example. The second checks the contract for
 all 256 inputs. Change the body to `if n == 255 { 0 } else { n }` and
 repeat both commands. Both should fail at 255.
 
+## Export JavaScript and Wasm
+
+Save `fn narrow(x:u16)->u8 {convert<u8>(x)}` as `narrow.gilt`.
+Run `gilt runtime narrow.gilt --emit module --out modules` with Node.js,
+Clang with Wasm multivalue support and `wasm-ld`. The command writes
+`program.mjs`, `program.wasm` and `build.json` together. Both modules
+return 255 for `narrow(255)` and reject `narrow(256)`. This mode checks
+values at runtime. It accepts pure functions without contracts, generics
+or recursion and provides no source proof.
+
 ## Call a native library
 
 Save `program { extern wgpuGetVersion() u32; let v = wgpuGetVersion(); print(v); }`
@@ -176,3 +186,6 @@ The standalone formatter refuses files with comments.
 - `gilt build --list-targets` checks local tools. Verified builds need
   Z3 and sha256sum. Check generated code separately against independent
   expected results. A source proof covers the source contract only.
+- On Linux x86-64, use `--emit staticlib` for one or more functions
+  that meet the direct object restrictions. Include `program.h` and
+  link `libprogram.a` after the caller objects.

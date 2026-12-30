@@ -1071,10 +1071,31 @@ Send the corrected update on the same connection.
 Add `fn read()->u8{answer()}` on the next line.
 Move `answer` below `read` without saving. Go to definition on `answer()`
 to check that the editor jumps to the new line. Format the document to
-apply the same changes as `second/gilt-driver fmt`. The standalone server supports
-single-file pure functions, document symbols, and hover, definitions and
-references for functions and parameters. Use the Cargo compiler for
-`gilt/verify`.
+apply the same changes as `second/gilt-driver fmt`. The standalone server
+shows document symbols and hover for pure functions and their parameters.
+Use the Cargo compiler for `gilt/verify`.
+
+To try navigation across files, create a directory outside any `gilt.json`
+project and run these commands inside it:
+
+```sh
+echo 'fn size()->u8{1}' > lib.gilt
+echo 'fn read(size:u8)->u8{size()+size}' > use.gilt
+echo '[{"file":"lib.gilt"},{"file":"use.gilt","imports":[0]}]' > modules.json
+```
+
+Open both files. Insert a blank line above `size` without saving. Go to
+definition on `size()` in `use.gilt`. The editor should jump to the second
+line in `lib.gilt`. Rename the function to `width`. The preview should
+change the declaration and the call, leaving the parameter `size` and
+its use after `+` alone.
+
+The server follows direct imports for navigation. Diagnostics still check
+one file at a time. Workspace function rename requires transactional
+text edits and an open buffer for every file that needs an edit. The
+server checks the current and proposed modules before returning edits.
+Finish incomplete declarations before renaming. The standalone server
+declines renames in `gilt.json` projects to protect trusted inputs.
 
 On GNU/Linux x86-64, rebuild without a C compiler:
 
@@ -2255,6 +2276,25 @@ Omit `--emit` with `--target all` to include executables too. A missing
 tool or a failed target leaves the output directory unpublished.
 
 ### Web value ABI
+
+With the installed compiler, export pure functions that both targets accept.
+Install Node.js, Clang with Wasm multivalue support and `wasm-ld`, then run:
+
+```sh
+echo 'fn narrow(x:u16)->u8 {convert<u8>(x)}' > narrow.gilt
+gilt runtime narrow.gilt --emit module --out narrow-modules
+node --input-type=module <<'JS'
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+const {instance} = await WebAssembly.instantiate(readFileSync('narrow-modules/program.wasm'));
+assert.equal(instance.exports.narrow(255), 255);
+assert.throws(() => instance.exports.narrow(256), WebAssembly.RuntimeError);
+JS
+```
+
+The host checks one successful conversion and one trap. For a source proof,
+use `gilt build` with a reviewed baseline and guard the conversion so it
+succeeds on every input.
 
 Use the production compiler to export pure functions with named values:
 
@@ -5016,6 +5056,18 @@ identity without `requires` and payload types `bool`, `u8` or `u64`.
 A scalar function can return its single `bool` or `u8` argument or a
 literal of the same type. A `u8` function can require `x > N` for its
 argument `x` and a byte literal `N` below 255.
+
+For one or more functions with these signatures, build a static library.
+Reuse the reviewed source and caller above:
+
+```sh
+second/gilt-driver build candidate.gilt --baseline reviewed.gilt --emit staticlib --out archive
+cc -Iarchive caller.c archive/libprogram.a -o static-caller
+./static-caller
+```
+
+The linker selects one member per referenced function. Exit status 0
+confirms that the linked function preserved the caller's output on error.
 
 ## Call a Linux ARM64 library
 

@@ -312,7 +312,7 @@ def verification_cases():
 
 
 BUILD_USAGE = ("gilt: expected build (SOURCE --baseline FILE | --source ID [--trusted-ref REF]) --out DIR "
-               "[--target native|web|wasm|all]... [--backend c|direct] [--emit exe|object|module] "
+               "[--target native|web|wasm|all]... [--backend c|direct] [--emit exe|object|staticlib|module] "
                "[--require-replay FILE [--replay-timeout-ms N]] "
                "[--require-translation-validation [--translation-timeout-ms N]] [--json]\n")
 
@@ -415,6 +415,14 @@ def command_cases(producer):
         if text.count(library) != 1:
             return False
         text = text.replace(library, "[--verify [--baseline FILE]]")
+        emits = "[--emit exe|object|staticlib|module]"
+        if text.count(emits) != 1:
+            return False
+        text = text.replace(emits, "[--emit exe|object|module]")
+        modules = "gilt runtime SOURCE --emit module --out DIR\n"
+        if text.count(modules) != 1:
+            return False
+        text = text.replace(modules, "")
         clause = "for a file or single-source project."
         return text.count(clause) == 1 and file_only_usage(text.replace(clause, "for file builds."))
 
@@ -441,6 +449,7 @@ translation validation native exe direct linux-x86-64-u8-v1
 JSON baseline available
 native exe c missing missing-cc
 native object direct available x86_64-linux-sysv-gilt-v1
+native staticlib direct available x86_64-linux-sysv-gilt-v1
 native exe direct available x86_64-linux
 native module unsupported
 web module javascript missing node

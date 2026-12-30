@@ -14,8 +14,9 @@ from installed_workflows import BUILD_USAGE, unsupported
 
 
 TARGETS = (*PINNED_TARGETS, "native sharedlib llvm")
-INSTALLED = {"native exe c", "native exe direct", "native object direct",
+INSTALLED = {"native exe c", "native exe direct", "native object direct", "native staticlib direct",
              "web module javascript", "wasm module c"}
+LINKED_CLIENTS = {"native sharedlib llvm", "native object direct", "native staticlib direct"}
 UNSUPPORTED = {"native module", "web exe", "wasm exe"}
 EXES = ("native exe c", "linux-arm64 exe direct", "macos-arm64 exe direct",
         "macos-x86_64 exe direct", "windows-x86_64 exe direct", "windows-arm64 exe direct")
@@ -34,6 +35,7 @@ INSTALLED_ALL = {
     "all --emit exe": ("native exe c",),
     "all --emit module": ("web module javascript", "wasm module c"),
     "all --emit object": ("native object direct",),
+    "all --emit staticlib": ("native staticlib direct",),
 }
 RUNTIME_ABI = {
     "web module javascript": ("gilt-js-v2", "program.mjs"),
@@ -124,7 +126,7 @@ def evidence(compiler, route, report, runtime=False, combined=False, scalar="u8"
             raise ValueError("unexpected certificate_replay")
         expected["certificate_replay"] = "not-run"
     paths = [item["path"] for item in report["artifacts"]]
-    if route in ("native sharedlib llvm", "native object direct") and sorted(paths) != sorted([path, "program.h"]):
+    if route in LINKED_CLIENTS and sorted(paths) != sorted([path, "program.h"]):
         raise ValueError(f"expected {path} and program.h, got {paths}")
     if path not in paths:
         raise ValueError(f"missing {path}")
@@ -365,7 +367,7 @@ def execute(out, route, runtime, scalar, compiler):
                 raise ValueError("expected an x86-64 ELF executable")
         result = run(out, "./program", data="" if runtime else f"0 {minimum}\n0 {maximum}\n")
         expected = "73\n" if runtime else f"{minimum}\n{maximum}\n"
-    elif route in ("native sharedlib llvm", "native object direct"):
+    elif route in LINKED_CLIENTS:
         if route == "native sharedlib llvm":
             body = """
     if (gilt_abi_version() != 1) return 1;
@@ -456,7 +458,8 @@ def publish(compiler, tool, route, runtime=False, scalar="u8"):
         outputs = INSTALLED_ALL[route] if compiler == "installed" else ALL[route]
     elif runtime and route in ("module", "sharedlib"):
         command = f"runtime probe.gilt --emit {route} --out release"
-        outputs = MODULES if route == "module" else ("native sharedlib c",)
+        modules = INSTALLED_ALL["all --emit module"] if compiler == "installed" else MODULES
+        outputs = modules if route == "module" else ("native sharedlib c",)
     elif runtime:
         scalar = "u64"
         outputs = (route,)
@@ -537,7 +540,7 @@ def matrix(compiler, tool, producer=None):
     for backend in ("c", "direct"):
         yield from publish(compiler, tool, f"native exe {backend}", runtime=True)
     for emit in ("module", "sharedlib"):
-        if compiler == "production":
+        if compiler == "production" or emit == "module":
             yield from publish(compiler, tool, emit, runtime=True)
         else:
             yield rejected(compiler, tool, f"--emit {emit}",

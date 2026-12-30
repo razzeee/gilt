@@ -355,18 +355,21 @@ gilt build SOURCE --baseline FILE --out DIR [OPTIONS]
 gilt build --source FILE [--trusted-ref REF] --out DIR [OPTIONS]
 gilt runtime SOURCE [--verify [--baseline FILE] | --library FILE] [--backend c|direct] --out OUTPUT
 gilt runtime SOURCE --verify [--baseline FILE]
-Build options: [--target native|web|wasm|all]... [--emit exe|object|module] [--backend c|direct] [--json]
+gilt runtime SOURCE --emit module --out DIR
+Build options: [--target native|web|wasm|all]... [--emit exe|object|staticlib|module] [--backend c|direct] [--json]
 Use --require-replay FILE [--replay-timeout-ms N] for a file or single-source project.
 Use --require-translation-validation [--translation-timeout-ms N] for native direct executables.
 JSONL ends with a summary. For project file checks, use --edition 1 or --jsonl.
 """
         row = {"argv": ["gilt", "--help"], "exit": 0, "stdout": usage, "stderr": ""}
         self.assertTrue(workflows.matches([row], steps))
+        self.assertFalse(workflows.matches([row | {"stdout": usage.replace("--emit module --out DIR", "--out DIR")}], steps))
         clause = "for a file or single-source project."
         for replacement in ("", "for file builds.", clause + " " + clause, "for a file or multi-source project."):
             with self.subTest(replacement=replacement):
                 self.assertFalse(workflows.matches([row | {"stdout": usage.replace(clause, replacement)}], steps))
         self.assertFalse(workflows.matches([row | {"stdout": usage.replace("--jsonl", "--json")}], steps))
+        self.assertFalse(workflows.matches([row | {"stdout": usage.replace("|staticlib", "")}], steps))
 
     def test_shared_builds_require_baseline_and_backend_controls(self):
         workflows = comparison.installed_workflows.reviewed()

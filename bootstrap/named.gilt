@@ -111,6 +111,12 @@ program {
     let called[];
     let edge[];
     let edges = 0;
+    let cursor[];
+    let reachable[];
+    let spelling[];
+    let from[];
+    let until[];
+    let distance[];
     let loaded = 0;
     lines(1) {
         assert(loaded == 0 && length == text[tokens]);
@@ -339,11 +345,6 @@ program {
         }
         offset[functions] = params;
         clause[functions] = clauses;
-        let cursor[];
-        let reachable[];
-        let spelling[];
-        let from[];
-        let until[];
         let canonical[10];
         canonical[1] = 1651470188; canonical[2] = 30008; canonical[3] = 7680310;
         canonical[4] = 7680818; canonical[5] = 7681588; canonical[6] = 26936;
@@ -1054,7 +1055,6 @@ program {
         }
         if contracts { print("}}"); }
         calls[functions] = edges;
-        let distance[];
         depth = 0;
         pending = 1;
         while pending && depth <= 64 {

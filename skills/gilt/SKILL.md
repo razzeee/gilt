@@ -217,6 +217,10 @@ same type. Only `u8` accepts `requires x > N;` with a byte literal below 255.
 An `Option` or `Result` identity can carry `bool`, `u8` or `u64` without
 `requires`. Test the ABI with a separate caller. The build proves the
 source and records both file hashes without running the object.
+For one or more functions with the same restrictions, use
+`second/gilt-driver build FILE --baseline REVIEWED --emit staticlib --out lib`.
+Include `lib/program.h` and link `lib/libprogram.a` after the caller objects.
+The linker selects one archive member per referenced function.
 For one Boolean function, set `GILT_REPLAY_PRODUCER_SHA256` as described
 below and add `--require-replay proof.json` to require fresh replay.
 If set, `GILT_REPLAY_CHECKER` must name an absolute executable path
@@ -803,7 +807,10 @@ payload type. Wasm uses an `i32` tag and an `i64` payload if either case holds a
 unsigned ones. Tag 0 means `None` or `Ok`, tag 1 means `Some` or
 `Err`. Supply zero for the empty payload, `0n` in JavaScript.
 
-Run `gilt runtime examples/transfer_result.gilt --emit module --out modules`
+With the installed compiler, use `gilt runtime input.gilt --emit module --out modules`
+for pure functions that both targets accept. This needs Node.js, Clang with
+Wasm multivalue support and `wasm-ld`. For named records, use the production
+compiler. Run `gilt runtime examples/transfer_result.gilt --emit module --out modules`
 to export `program.mjs` and `program.wasm` together. This mode checks
 inputs and arithmetic at runtime. It rejects contracts, generic functions and recursion
 and provides no source proof or translation validation.
@@ -1096,11 +1103,12 @@ and exit 0.
 
 ## Verify an open document
 
-For single-file pure functions, `second/gilt-driver lsp` supports diagnostics,
-document symbols, hover, definitions and references for functions and
-parameters. Send the full text with an increasing version on each edit.
-Formatting uses the same subset as `second/gilt-driver fmt`. Use the Cargo
-compiler for the other editor commands below.
+For pure functions, `second/gilt-driver lsp` checks one document at a time
+and supports document symbols and hover. Definitions, references and rename
+follow parameters, match bindings and direct imports in `modules.json`.
+Send the full text with an increasing version on each edit. Formatting uses
+the same subset as `second/gilt-driver fmt`. Use the Cargo compiler for
+rename in `gilt.json` projects, runtime locals and `gilt/verify`.
 
 Start `gilt lsp` over stdio for `.gilt`. Send full documents
 on change. Use the negotiated UTF-8, UTF-16 or UTF-32 positions. The default
