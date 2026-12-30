@@ -1,6 +1,6 @@
 # Reusable native UI for gilt
 
-Status: Draft
+Status: Done
 
 Build a small UI package that gilt programs can share. Like Blood, gilt
 would own its widgets and talk to the Linux window system without GTK.
