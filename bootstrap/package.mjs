@@ -34,8 +34,7 @@ function projectFiles(root) {
     }
 }
 
-function readModule(root, file, module) {
-    const source = readFileSync(join(root, file));
+export function withPure(source, inspect) {
     const tmp = mkdtempSync(join(tmpdir(), "gilt-api-"));
     const run = (tool, ...args) => execFileSync(join(stage, tool), args,
         {stdio: ["ignore", "pipe", "pipe"], maxBuffer: 16777216});
@@ -49,9 +48,19 @@ function readModule(root, file, module) {
         const events = save("events", run("scan", input, "0", "0"));
         const tokens = save("tokens", run("project", "tokens", input, events));
         const pure = mode => run("pure", tokens, events, mode, "0", process.env.GILT_TOKEN_BYTES || "0").toString();
-        const {functions} = JSON.parse(pure("contracts"));
+        return inspect(pure);
+    } finally {
+        rmSync(tmp, {recursive: true, force: true});
+    }
+}
+
+function readModule(root, file, module) {
+    const source = readFileSync(join(root, file));
+    try {
+        const [contracts, api] = withPure(source, pure => [pure("contracts"), pure("api")]);
+        const {functions} = JSON.parse(contracts);
         const names = Object.keys(functions);
-        const rows = pure("api").trim().split("\n");
+        const rows = api.trim().split("\n");
         const entries = new Map();
         for (const [index, name] of names.entries()) {
             const [header, bodyCalls] = rows[index].split(" :");
@@ -64,8 +73,6 @@ function readModule(root, file, module) {
         return {entries, source};
     } catch (cause) {
         throw Error(`${file}: cannot resolve package contracts: ${cause.stderr || cause.message}`, {cause});
-    } finally {
-        rmSync(tmp, {recursive: true, force: true});
     }
 }
 

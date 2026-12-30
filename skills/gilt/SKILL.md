@@ -295,6 +295,12 @@ search both packages offline. Repeat `--include` for more packages.
 Copy the whole `.gilt/docs` directory. `--json` covers one package and
 returns the original guide text under `guides`, keyed by project path.
 
+Map public symbols to exact test IDs in `package.examples`, for example
+`{"prices.discount":["src/prices.gilt::boundary"]}`. Use a same-file test
+such as `test boundary { discount(50) == 50 }` with numeric or Boolean
+literals. Inspect `exports[id].examples` separately from the proof. A failed
+example leaves its expectation intact and the preview exits with status 1.
+
 Use `gilt package baseline --store DIR --json` with Node.js and Z3 to read
 the latest release and verify the whole candidate against its own contract
 map. Keep the trusted store outside the project. The command checks for a
