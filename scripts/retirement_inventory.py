@@ -156,6 +156,8 @@ def classify(root, paths):
             group = PATHS.get(name)
         else:
             continue
+        if name.startswith("evidence/"):
+            group = "research"
         if group not in DEPENDENCIES:
             raise ValueError(f"unclassified Rust dependency: {name}")
         dependencies[name] = group

@@ -97,7 +97,7 @@ class Policy:
                 or review.decision != "approved"
                 or review.inventory_sha256 != candidate.inventory_sha256):
             raise ValueError("Missing or invalid redistribution review")
-        self._require_checks(candidate, checks, ("inventory", "matching_source"))
+        self._require_checks(candidate, checks, ("inventory", "matching_source", "privacy"))
 
     def require_qualification(self, candidate, review, checks):
         self.require_distribution(candidate, review, checks)

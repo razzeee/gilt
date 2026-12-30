@@ -185,7 +185,10 @@ scripts/dev python3 scripts/check_trial_capabilities.py --write-guide
 scripts/dev python3 scripts/check_trial_capabilities.py
 ```
 
-The first check prints the compiler version if the files agree. The other
+The first check prints the compiler version without running Cargo. Standalone
+sources need only `VERSION` for this check. If either Cargo file is present,
+both must match `VERSION`. Run `scripts/dev python3 scripts/compiler_version.py --reference`
+to require both files even when neither is present. The other
 commands embed the version and [standalone skill](../skills/gilt-standalone/SKILL.md)
 in the driver and check them against the trial inventory. `--write-guide`
 also copies the counter, checklist and catalog projects into the installed
