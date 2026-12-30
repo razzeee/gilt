@@ -18,6 +18,7 @@ const css = `:root {
     background: light-dark(#fff, #150e29);
     color: light-dark(#150e29, #fff9e1);
     font: 1.125rem/1.5 system-ui, sans-serif;
+    scroll-padding-block: .5em;
 }
 body {
     margin: 0;
@@ -72,6 +73,8 @@ button:enabled:active {
 .emphasis { font-size: 1.25em; font-weight: 700; color: light-dark(#462571, #ffda4b); }
 button.emphasis { font-size: inherit; color: light-dark(#fff9e1, #150e29); }
 .toggle {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
     min-block-size: 2.4em;
     cursor: pointer;
@@ -133,13 +136,18 @@ section output {
     font-weight: 600;
 }
 ul {
-    max-block-size: 48svh;
+    max-block-size: max(48svh, 8em);
     overflow: auto;
     padding-inline-start: 1.5em;
+    padding-inline-end: .5em;
+    scroll-padding-block: .5em;
     margin-block: .5em 0;
 }
 li {
     padding-block: .5em;
+}
+li a {
+    display: block;
 }
 a {
     color: light-dark(#61379e, #c99aff);
