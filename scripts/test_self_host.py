@@ -1902,6 +1902,64 @@ process.on('beforeExit', () => {
         self.assertIn("result", failed["diagnostic"]["expression"])
         self.assertIn(int(failed["diagnostic"]["counterexample"]["x"]), range(1, 51))
 
+    def test_docs_guides(self):
+        self.docs_project()
+        guide = self.work / "guides/start.md"
+        guide.parent.mkdir()
+        text = "# Save & spend\n\nUse [the offer](#prices.discount).\n\n</script><img src=x>\n"
+        guide.write_text(text)
+        args = (self.tool, "docs", self.work)
+        docs = json.loads(run(*args, "--json", check=True).stdout)
+        self.assertEqual(docs["guides"]["guides/start.md"], text)
+        run(*args, check=True)
+        site = self.work / ".gilt/docs"
+        self.assertIn('href="shop-1.2.3-guide-1.html">Save &amp; spend</a>', (site / "index.html").read_text())
+        page = (site / "shop-1.2.3-guide-1.html").read_text()
+        self.assertIn('href="index.html#prices.discount">the offer</a>', page)
+        self.assertIn("&lt;/script&gt;&lt;img src=x&gt;", page)
+        self.assertNotIn("<img", page)
+        guide.unlink()
+        guide.symlink_to(self.work / "gilt.json")
+        bad = run(*args, "--json")
+        self.assertEqual(bad.returncode, 2)
+        self.assertIn("guides/start.md", bad.stdout)
+
+    def test_docs_search(self):
+        source = self.docs_project()
+        other = self.work / "market"
+        other.mkdir()
+        shutil.copytree(source.parent, other / "src")
+        (other / "src/prices.gilt").write_text(source.read_text().replace("Accept up to 50", "Wholesale rebate"))
+        manifest = (self.work / "gilt.json").read_text()
+        (other / "gilt.json").write_text(manifest.replace("shop", "market").replace("1.2.3", "2.0.0"))
+        (other / "guides").mkdir()
+        (other / "guides/start.md").write_text("# Orders\n\nUse a voucher.")
+        args = (self.tool, "docs", self.work, "--include", other)
+        run(*args, check=True)
+        self.assertFalse((other / ".gilt/docs").exists())
+        site = shutil.copytree(self.work / ".gilt/docs", self.work / "offline")
+        index = (site / "index.html").read_text()
+        market = (site / "market-2.0.0.html").read_text()
+        self.assertIn('href="market-2.0.0.html">market 2.0.0</a>', index)
+        self.assertIn('href="index.html">shop 1.2.3</a>', market)
+        for page in [index, market, (site / "market-2.0.0-guide-1.html").read_text()]:
+            self.assertIn('type="search"', page)
+            self.assertIn('src="search.js"', page)
+        queries = ["DISCOUNT", "rebate", "Café", "voucher", "secret", "Private sentinel", "</script>", ""]
+        results = json.loads(run("node", "-e",
+            "const code = require('fs').readFileSync('search.js', 'utf8');"
+            "const search = require('vm').runInNewContext(code + '\\nsearchDocs');"
+            "console.log(JSON.stringify(process.argv.slice(1).map(search)))",
+            *queries, cwd=site, check=True).stdout)
+        shop_hit = {"label": "shop 1.2.3: prices.discount", "href": "index.html#prices.discount"}
+        market_hit = {"label": "market 2.0.0: prices.discount", "href": "market-2.0.0.html#prices.discount"}
+        self.assertEqual(results[0], [shop_hit, market_hit])
+        self.assertEqual(results[1], [market_hit])
+        self.assertEqual([hit["label"] for hit in results[2]], ["shop 1.2.3: prices", "market 2.0.0: prices"])
+        self.assertEqual(results[3], [{"label": "market 2.0.0: Orders", "href": "market-2.0.0-guide-1.html"}])
+        self.assertEqual(results[4:], [[], [], [shop_hit, market_hit], []])
+        self.assertEqual(run(*args, "--include", other).returncode, 2)
+
     def test_docs_offline_preview(self):
         source = self.docs_project()
         opener = self.work / "xdg-open"
@@ -1919,7 +1977,8 @@ process.on('beforeExit', () => {
                          "src/prices.gilt", "Proof verified", "Declared parameter types and requires clauses",
                          "Keep &quot;&lt;script&gt;&quot; &amp; &lt;/script&gt;.", "Accept up to 50."):
             self.assertIn(expected, html)
-        for unexpected in ("<script>", "</script>", "Private sentinel", "secret"):
+        self.assertEqual(html.count("</script>"), 1)
+        for unexpected in ("<script>", "Private sentinel", "secret"):
             self.assertNotIn(unexpected, html)
         run(*args, env=dict(env, GILT_Z3="missing-z3"), check=True)
         self.assertIn("Proof incomplete", page.read_text())

@@ -14,6 +14,8 @@ Read public functions from `exports` and contract helpers from `definitions`.
 Inspection checks types without proving the contracts.
 Run `gilt docs` to write `.gilt/docs/index.html` or `gilt docs --open` to
 open it with xdg-open. Use `gilt docs --json` for the public API and prose.
+Add guides in `guides/*.md`. Repeat `--include PROJECT` for a shared HTML
+preview. Copy the whole `.gilt/docs` directory to search offline.
 Check each export's proof status. Missing Z3 leaves proofs incomplete.
 
 Run `gilt package baseline --store DIR --json` with Node.js and Z3 to verify

@@ -6,7 +6,8 @@ program {
         print("gilt skills");
         print("gilt init DIR --app counter|checklist|catalog");
         print("gilt replay PROJECT [BUTTON ...]");
-        print("gilt docs [PROJECT] [--open | --json]");
+        print("gilt docs [PROJECT] [--include PROJECT ...] [--open]");
+        print("gilt docs [PROJECT] [--json]");
         print("gilt package api [PROJECT] [--json]");
         print("gilt package baseline [PROJECT] --store DIR [--json]");
         print("gilt build PROJECT --target native [--target web] --out DIR [--json]");
@@ -55,6 +56,8 @@ program {
             print("Inspection checks types without proving the contracts.");
             print("Run `gilt docs` to write `.gilt/docs/index.html` or `gilt docs --open` to");
             print("open it with xdg-open. Use `gilt docs --json` for the public API and prose.");
+            print("Add guides in `guides/*.md`. Repeat `--include PROJECT` for a shared HTML");
+            print("preview. Copy the whole `.gilt/docs` directory to search offline.");
             print("Check each export's proof status. Missing Z3 leaves proofs incomplete.");
             print("");
             print("Run `gilt package baseline --store DIR --json` with Node.js and Z3 to verify");

@@ -1231,8 +1231,9 @@ gilt docs --open
 gilt docs --json
 ```
 
-The first command writes `.gilt/docs/index.html`. Copy the file to read
-it offline. `--open` also launches `xdg-open`. `--json` prints schema
+The first command writes `.gilt/docs/index.html`. Copy the whole `.gilt/docs`
+directory to read and search offline. `--open` also launches `xdg-open`.
+`--json` prints schema
 version 1 without writing the page. Both formats show `prices.discount`,
 its `u8` range of 0 through 255 and its `valid(x)` precondition.
 Source offsets count bytes, with the end excluded.
@@ -1247,6 +1248,30 @@ for every input of the declared types that satisfies the preconditions.
 `failed` reports a violation. `incomplete` means the preview could not
 establish the claim, for example because Z3 was unavailable. The preview
 does not compare the contract with a reviewed baseline.
+
+#### Search guides and public APIs offline
+
+Add a guide to the package above:
+
+```sh
+mkdir -p guides
+printf '# Redeem a voucher\n\nCheck [discount](#prices.discount).\n' > guides/start.md
+gilt docs --open
+```
+
+Search for `voucher` and open the guide. Follow `discount` to the public
+function. The Guides link returns to the guide. The preview reads UTF-8
+files in `guides/*.md`. It supports a leading `#` title, `##` sections,
+blank lines between paragraphs, inline code and links to API fragments.
+It displays raw HTML as text. `gilt docs --json` includes the original
+text in `guides["guides/start.md"]`.
+
+If another package lives in `../market`, run
+`gilt docs --include ../market --open`. Repeat `--include` for more
+packages. The command writes the preview only in the first project.
+Search matches public names, descriptions, module overviews, types and
+guide text without regard to case. Results show the package name and
+version. Use `--json` on each project separately.
 
 ### Check a package release candidate
 
