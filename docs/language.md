@@ -603,9 +603,9 @@ after the precondition. Run `gilt prove` again to check the increment and the un
 SKU for every admitted item. Exhaustive checks multiply field counts and
 add case counts before filtering inputs. This example exceeds the 65,536
 input limit because the SKU is a `u64`. The standalone compiler supports
-`fmt`, `samples`, project `check` and project `test` for records with integer,
-Boolean and nested record fields. Standalone proofs and ABI v1 do not
-support records. The [native runtime ABI](#native-runtime-abi) accepts
+`fmt`, `samples`, project `check`, project `test` and inline proofs for
+records with integer, Boolean and nested record fields. ABI v1 excludes
+records. The [native runtime ABI](#native-runtime-abi) accepts
 records. Browser records use their own syntax.
 
 ### Direct tail calls
@@ -676,7 +676,11 @@ Run `stage/gilt-driver samples examples/inventory-error.gilt` with the
 standalone compiler. The two examples distinguish cases with equal payloads
 and check that division in an unselected arm never runs. This command
 does not enumerate inputs. Use the production compiler for exhaustive
-checks and proofs over named enums.
+checks over named enums. For a standalone inline proof with Z3, run
+`stage/gilt-driver prove examples/inventory-adjust.gilt --baseline
+examples/inventory-adjust.contracts.json --json`. The six solver checks
+cover admission and safety for each of the three functions. A failed
+proof over named values reports the expression without replaying a model.
 
 ### Nested values
 
@@ -913,7 +917,7 @@ ordered parameter names/types, result type, and ordered pre/postconditions.
 By default, the snapshot excludes implementation bodies, comments, whitespace
 and test bodies.
 
-The Rust compiler follows named types in each signature through nested
+Both compilers follow named types in each signature through nested
 fields, case payloads and concrete type arguments. It records field order
 and assigns each case its declaration index as a tag. For example:
 

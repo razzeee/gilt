@@ -101,6 +101,14 @@ The [native runtime library](#return-records-to-c) and
 stage, run `stage/gilt-driver samples inventory.gilt` to check both
 examples and `stage/gilt-driver fmt inventory.gilt` to format the file.
 
+With Z3 installed, run `stage/gilt-driver baseline inventory.gilt --out
+review.json`. Review the signatures and nested layouts. Keep that file
+unchanged and run `stage/gilt-driver prove inventory.gilt --baseline
+review.json` after editing a function body. Swapping `Underflow` and
+`Overflow` in the declaration fails the layout check. The JSON snapshot
+excludes tests. Use a separate reviewed source file as the baseline to
+protect their expected results.
+
 To try a generic lookup, save this as `lookup.gilt`:
 
 ```gilt
@@ -749,6 +757,12 @@ Opening or editing a file checks syntax and types. Only
 an explicit `gilt/verify` request starts a proof. If your client only
 supports standard LSP requests, save the file and run `gilt verify` in
 the project or `gilt prove FILE` for a standalone source.
+
+With the standalone server, place the cursor on `n` in
+`program { let n = 1; print(n); }` and run `:lua vim.lsp.buf.rename("count")`.
+The edit changes both occurrences in the current revision. In a `gilt.json`
+project, the server refuses edits to contracts and trusted examples listed
+in the saved manifest or an unsaved revision. Review those files separately.
 
 With Neovim 0.11, put `gilt` and `z3` on your `PATH`. Save this as
 `repair.lua` beside the directory you will create. It adds `:GiltVerify`

@@ -157,7 +157,12 @@ with Z3 before creating the file. Review the contracts independently
 before trusting them. Keep that file fixed while editing the candidate.
 Use `second/gilt-driver prove examples/transfer.gilt --baseline
 examples/transfer.contracts.json --json` for an inline proof with Z3.
-The driver replays each counterexample before reporting it. A failed
+For records and enums, use `second/gilt-driver prove
+examples/inventory-adjust.gilt --baseline
+examples/inventory-adjust.contracts.json --json`. The snapshot pins
+reachable field and case order as well as payload types. Inline proofs
+over named values report failures without a replayed input. The driver
+replays scalar counterexamples before reporting them. A failed
 proof exits 1, including solver errors and `unknown` answers. Treat
 `inconclusive` functions as unproved. An `incomplete` result exits 2.
 Z3 and hashing require `pidfd_open` for timeouts.
@@ -1112,9 +1117,13 @@ and exit 0.
 For pure functions, `second/gilt-driver lsp` checks one document at a time
 and supports document symbols and hover. Definitions, references and rename
 follow parameters, match bindings and direct imports in `modules.json`.
+In a `gilt.json` project, rename edits the open source revision and protects
+contracts and examples listed in either the saved or open manifest.
+For runtime programs, navigation and rename support `let` locals, `bytes`
+buffers and scoped slices. Rename rejects edits that change a binding.
 Send the full text with an increasing version on each edit. Formatting uses
 the same subset as `second/gilt-driver fmt`. Use the Cargo compiler for
-rename in `gilt.json` projects, runtime locals and `gilt/verify`.
+`gilt/verify` and runtime programs outside this subset.
 
 Start `gilt lsp` over stdio for `.gilt`. Send full documents
 on change. Use the negotiated UTF-8, UTF-16 or UTF-32 positions. The default

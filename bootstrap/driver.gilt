@@ -128,6 +128,15 @@ program {
     let wasm = 0;
     let module = 0;
     let prove = proving || build || snapshot;
+    let named_proof = 0;
+    if proving || snapshot {
+        lines(32) {
+            let i = 0;
+            let head = 0;
+            while i < 6 && i < length { head = head*256+byte(i); i = i+1; }
+            named_proof = head == 125779785511524 || head/65536 == 1701737837;
+        }
+    }
     let destination = 0;
     let required = 0;
     let replay_ms = 10000;
@@ -282,9 +291,9 @@ program {
                 if ok { print("run scanned 1 0 scan $0 0 0"); }
                 else { if arg_is(2,"2") { error = 1; } else { problem = 2; } }
             }
-            if arg_is(1,"tokens") && ok {
-                write("run expected 12 0 pure $2 $1 expected 0 "); print(budgets[0]);
-            }
+            let stage = 0;
+            if arg_is(1,"tokens") && ok { print("assign typed 26 2"); }
+            if arg_is(1,"typed") && ok { write("run expected 12 0 "); stage = 1; }
             if arg_is(1,"expected") {
                 if ok == 0 {
                     write("run traceProof 3 0 pure $2 $1 diagnose-proof 0 "); print(budgets[0]);
@@ -300,7 +309,7 @@ program {
                 if ok { print("run reviewTokens 9 0 project tokens $8 $4"); } else { problem = 2; }
             }
             if arg_is(1,"reviewTokens") {
-                if ok { write("run trusted 10 0 pure $9 $4 baseline 0 "); print(budgets[0]); }
+                if ok { write("run trusted 10 0 "); stage = 2; }
                 else { problem = 2; }
             }
             if arg_is(1,"decodedReview") {
@@ -308,9 +317,8 @@ program {
             }
             if arg_is(1,"trusted") {
                 if ok {
-                    if json { write("run contracts 3 0 pure $2 $1 contracts 0 "); }
-                    else { write("run candidate 11 0 pure $2 $1 baseline 0 "); }
-                    print(budgets[0]);
+                    if json { write("run contracts 3 0 "); stage = 3; }
+                    else { write("run candidate 11 0 "); stage = 4; }
                 } else {
                     problem = 2;
                     if json {
@@ -331,7 +339,7 @@ program {
             }
             if arg_is(1,"reviewedMatch") {
                 if ok { print("resource scalar 13 scalar.smt2"); }
-                else { write("run spans 4 0 pure $2 $1 review 0 "); print(budgets[0]); }
+                else { write("run spans 4 0 "); stage = 5; }
             }
             if arg_is(1,"spans") {
                 if ok {
@@ -348,7 +356,7 @@ program {
                         let i = 0;
                         while i < size { emit(path[i]); i = i+1; }
                         emit(10);
-                    } else { write("run query 3 0 pure $2 $1 smt 0 "); print(budgets[0]); }
+                    } else { write("run query 3 0 "); stage = 6; }
                 }
                 else { problem = 3; }
             }
@@ -393,7 +401,7 @@ program {
                 else { problem = 5; }
             }
             if arg_is(1,"cleared") { print("store ready 9"); }
-            if arg_is(1,"ready") { write("run locations 15 0 pure $2 $1 locations 0 "); print(budgets[0]); }
+            if arg_is(1,"ready") { write("run locations 15 0 "); stage = 7; }
             let row = 0;
             let target = 0;
             let lo = 0;
@@ -504,8 +512,8 @@ program {
                 if record {
                     print("store progress 18");
                     write(row); write(" ");
-                    if unresolved || (kind == 115 && arg_is(1,"record")) { write(2); }
-                    else { write(arg_is(1,"recordWitness")); }
+                    if unresolved || (kind == 115 && named_proof == 0 && arg_is(1,"record")) { write(2); }
+                    else { if kind == 115 && named_proof { write(3); } else { write(arg_is(1,"recordWitness")); } }
                     write(" ");
                     print(kind == 115 && unresolved == 0 && used != 0);
                 }
@@ -515,7 +523,7 @@ program {
                         write("4 0 response failures $9 "); write(mode); write(" "); print(incomplete);
                     }
                     else {
-                        if kind == 115 && unresolved == 0 {
+                        if kind == 115 && unresolved == 0 && named_proof == 0 {
                             print("store params 16");
                             let i = 0;
                             while i < used { emit(params[i]); i = i+1; }
@@ -622,6 +630,7 @@ program {
                     if unresolved == 3 { write("solver timeout: "); }
                     if unresolved == 0 && kind == 97 { write("failed admission: "); }
                     if unresolved == 0 && kind == 116 { write("failed test: "); }
+                    if unresolved == 0 && kind == 115 && named_proof { write("failed safety: "); }
                     if bounds { write("slice out of bounds: "); }
                     else { if diagnose == 2 { write("counterexample: "); } }
                     while i < width { emit(fn[i]); i = i+1; }
@@ -678,7 +687,7 @@ program {
             let completed = arg_is(1,"proofPassed") || arg_is(1,"proofFailed") || arg_is(1,"proofIncomplete");
             if snapshot && arg_is(1,"proofPassed") {
                 completed = 0;
-                if ok { write("run translated 3 0 pure $2 $1 contracts 0 "); print(budgets[0]); }
+                if ok { write("run translated 3 0 "); stage = 3; }
                 else { problem = 3; }
             }
             if build && arg_is(1,"proofPassed") {
@@ -702,7 +711,7 @@ program {
                 }
                 if completed {
                     if ok {
-                        if solved { write("run summary 15 0 pure $2 $1 proof-summary 0 "); print(budgets[0]); }
+                        if solved { write("run summary 15 0 "); stage = 8; }
                         else {
                             write("digests digests 11 0");
                             if reviewed { write(" 8"); }
@@ -733,6 +742,18 @@ program {
                         write("report "); print(failed);
                     } else { problem = 3; }
                 }
+            }
+            if stage {
+                if named_proof && modular == 0 { write("named "); } else { write("pure "); }
+                if stage == 2 { write("$9 $4 "); } else { write("$2 $1 "); }
+                if stage == 1 { write("expected"); }
+                if stage == 2 || stage == 4 { write("baseline"); }
+                if stage == 3 { write("contracts"); }
+                if stage == 5 { write("review"); }
+                if stage == 6 { write("smt"); }
+                if stage == 7 { write("locations"); }
+                if stage == 8 { write("proof-summary"); }
+                write(" 0 "); print(budgets[0]);
             }
             let refused = arg_is(1,"proofInvalid") || arg_is(1,"noSolver");
             if mode && refused {
@@ -2233,28 +2254,8 @@ program {
         }
         print("failed; 0 tests passed");
     }
-    if error == 4 { print("dispatch response translationError"); error = 0; }
     if error {
-        let failed = error == 5 && arg_is(2,"2") && count > 5 &&
-            message[0] == 116 && message[1] == 101 && message[2] == 115 &&
-            message[3] == 116 && message[4] == 32;
-        if failed { print("exit 1"); } else { print("exit 2"); }
-        write("gilt: ");
-        if error == 1 { write("cannot copy source: "); }
-        let i = 0;
-        while i < size { emit(path[i]); i = i+1; }
-        if error > 1 { write(": "); }
-        if error == 2 { write("scan failed"); }
-        if error == 3 { write("cannot extract tokens"); }
-        if error == 6 { write("cannot compare formatted source"); }
-        if error == 7 { write("source changed during formatting"); }
-        if error == 8 { write("cannot write formatted source"); }
-        if error == 5 {
-            if count && arg_is(2,"2") {
-                i = 0;
-                while i < count { emit(message[i]); i = i+1; }
-            } else { write("example execution failed or timed out"); }
-        }
-        emit(10);
+        if error == 5 && (count == 0 || arg_is(2,"2") == 0) { error = 9; }
+        write("dispatch response fileError"); print(error);
     }
 }
