@@ -8,6 +8,13 @@
       "test": "scripts/test_self_host.py:test_record_layouts",
       "before": "28cb40e0d83ee81bb0152aa2d489e2dd8f2af9a1978af8ce9730436f8efbd009",
       "after": "b7899aa8d52f259c5f128bbefe5d55a72117ce986d92e07044f26ec1f48e5561"
+    },
+    {
+      "kind": "compatibility",
+      "need": "Run trusted project examples against record declarations without changing their source spans. Reject an incorrect update even when the candidate changes its own expected count.",
+      "test": "scripts/test_self_host.py:test_record_project",
+      "before": "b7899aa8d52f259c5f128bbefe5d55a72117ce986d92e07044f26ec1f48e5561",
+      "after": "afde9c5b313f5488ae1f835ce964107724752ad598eb41eaea21b4548603ef56"
     }
   ]
 }

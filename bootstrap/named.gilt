@@ -1,8 +1,9 @@
 program {
-    let samples = arg_is(3,"samples") || arg_is(3,"tests");
+    let trusted = arg_is(3,"trusted-tests") || arg_is(3,"trusted-ids");
+    let samples = arg_is(3,"samples") || arg_is(3,"tests") || arg_is(3,"trusted-tests");
     let diagnose = arg_is(3,"diagnose") || arg_is(3,"diagnose-file");
     let format = arg_is(3,"fmt");
-    let identities = arg_is(3,"test-ids");
+    let identities = arg_is(3,"test-ids") || arg_is(3,"trusted-ids");
     let contracts = arg_is(3,"contracts");
     assert(samples || diagnose || format || identities || contracts || arg_is(3,"check"));
     let budget = arg(5);
@@ -158,6 +159,14 @@ program {
         if diagnose && opening { write(first[opening-1]); write(" "); write(last[opening-1]); print(" unclosed delimiter"); }
         assert(opening == 0);
         p = 0;
+        if trusted {
+            while word[p] == test_kw {
+                assert(word[p+2] == 123);
+                p = close[p+2]+1;
+            }
+            assert(p && word[p] == record_kw);
+        }
+        let declarations_start = p;
         while word[p] == record_kw {
             let id = name[p+1];
             if diagnose { write(first[p+1]); write(" "); write(last[p+1]); print(" invalid or duplicate type"); }
@@ -213,6 +222,8 @@ program {
             depth = depth+1;
         }
         assert(pending == 0);
+        let declarations_end = p;
+        if trusted { p = 0; }
         while p < tokens {
             let f = functions;
             let test = word[p] == test_kw;
@@ -258,6 +269,7 @@ program {
             hi[clauses] = close[p];
             clauses = clauses+1;
             p = close[p]+1;
+            if p == declarations_start { p = declarations_end; }
             functions = functions+1;
         }
         offset[functions] = params;

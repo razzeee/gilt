@@ -131,6 +131,9 @@ fn make(item: Item, order: Order) -> Item """
     def test_record_project(self):
         run(self.tool, "init", cwd=self.work, check=True)
         source = (ROOT / "examples/inventory_item.gilt").read_text()
+        trusted = self.work / "expected.gilt"
+        trusted.write_text("test zero { restock(Item { sku: 500, count: 0 }).count == 1 }\n")
+        original = trusted.read_bytes()
         for text, success in ((source, True), (source.replace("item.count", "item.missing"), False)):
             (self.work / "src/main.gilt").write_text(text)
             for command in ("check", "test"):
@@ -140,6 +143,13 @@ fn make(item: Item, order: Order) -> Item """
                 self.assertEqual(rows[-1]["exit"], result.returncode)
                 if success and command == "test":
                     self.assertIn("src/main.gilt::inventory", result.stdout)
+                    self.assertIn("src/main.gilt::zero", result.stdout)
+        faulty = source.replace("item.count + 1", "item.count + 2").replace("== 6", "== 7")
+        (self.work / "src/main.gilt").write_text(faulty)
+        result = run(self.tool, "test", "--jsonl", cwd=self.work)
+        self.assertEqual(result.returncode, 1, result)
+        self.assertIn("src/main.gilt::zero", result.stdout)
+        self.assertEqual(trusted.read_bytes(), original)
 
     def test_record_boundaries(self):
         declarations = """record Reading { delta: i8, count: u8 }
