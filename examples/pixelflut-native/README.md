@@ -84,35 +84,36 @@ starting case each round. Rates use decimal GB.
 
 | Image | Sender | Cold ms | Replay GB/s | CPU ms | Peak RSS MiB |
 | --- | --- | ---: | ---: | ---: | ---: |
-| Opaque | Python | 528.9 | 4.920 | 591.7 | 54.2 |
-| Opaque | `memfd` with `sendfile` | 282.8 | 4.094 | 340.5 | 10.8 |
-| Opaque | `store.create` | 275.9 | 4.094 | 431.8 | 47.4 |
-| Opaque | Buffered fallback | 284.4 | 2.590 | 524.0 | 10.8 |
-| Sparse | Python | 128.7 | 4.421 | 140.8 | 54.3 |
-| Sparse | `memfd` with `sendfile` | 161.1 | 4.425 | 164.9 | 10.8 |
-| Sparse | `store.create` | 159.8 | 4.202 | 170.7 | 13.2 |
-| Sparse | Buffered fallback | 160.8 | 2.608 | 177.2 | 10.8 |
+| Opaque | Python with gilt encoder | 527.8 | 4.888 | 589.9 | 54.2 |
+| Opaque | `memfd` with `sendfile` | 283.5 | 4.482 | 340.2 | 10.8 |
+| Opaque | `store.create` | 277.1 | 4.072 | 431.9 | 47.5 |
+| Opaque | Buffered fallback | 281.7 | 2.626 | 523.3 | 10.8 |
+| Sparse | Python with gilt encoder | 127.7 | 4.982 | 139.9 | 54.3 |
+| Sparse | `memfd` with `sendfile` | 161.9 | 4.125 | 166.1 | 10.8 |
+| Sparse | `store.create` | 163.1 | 4.149 | 174.2 | 13.2 |
+| Sparse | Buffered fallback | 160.2 | 2.623 | 177.0 | 10.8 |
 
-`sendfile` matched or exceeded both native alternatives on replay and
-used less CPU. Python prepared the sparse image 32 ms faster. On the
-opaque image both native stores replayed 17% slower than Python.
+`sendfile` used the least CPU of the native variants on both images.
+It replayed the opaque frame 10% faster than `store.create`. Their sparse
+rates differed by less than 1%. Compared with the Python client, native
+`sendfile` replay was 8% slower for opaque frames and 17% slower for
+sparse frames.
 
-To isolate the cost of extra passes, repeat with `PASSES = 1` and
+To estimate the cost of extra passes, repeat with `PASSES = 1` and
 `ROUNDS = 5`. Subtracting the one-pass CPU medians from the table gives
-roughly 47 ms for Python, 49 ms for native `sendfile`, 145 ms for
-`store.create` and 222 ms for buffered replay of 19 more opaque frames.
+roughly 48 ms for Python, 49 ms for native `sendfile`, 143 ms for
+`store.create` and 223 ms for buffered replay of 19 more opaque frames.
 `store.create` sends the bytes from user memory. The fallback also
 reads the file into that memory at least 589 times per opaque pass
 and 41 times per sparse pass. Both `sendfile` clients avoid that copy.
 
-The opaque `sendfile` gap was 15% on a repeat. Swapping CPU assignments
-reduced it to 9% but increased the sparse gap to 14%. Python polls for
-writability before each transfer. The native runtime waits when the
-socket would block. A separate nine-round test that waited before every
-native `sendfile` call left gaps of 9% opaque and 4% sparse on the
-original cores. These runs do not isolate a single cause or establish
-a consistent benefit from extra polling. Loopback measures local TCP
-delivery. Network capacity, server load and rendering remain untested.
+Two five-round repeats used 20 passes. With the CPU assignments swapped,
+native `sendfile` trailed Python by 17% on opaque frames and 9% on sparse
+frames. Back on the original cores, native `sendfile` led by 19% on
+opaque frames and the sparse rates differed by less than 1%. The gap
+varies even on the same cores. These runs do not isolate a single cause.
+Loopback measures local TCP delivery. Network capacity, server load and
+rendering remain untested.
 
 ### Repeat the loopback test
 
@@ -144,8 +145,11 @@ It forces buffered replay with `-DGILT_DISABLE_SENDFILE`.
 Each trial launches a fresh sender. Cold time runs through TCP accept,
 including startup, decoding, encoding and connection setup. The file
 cache stays warm. Replay measures 20 cached passes on one connection
-from accept through the last byte received. Timed runs check length and
-EOF. CPU is user plus system time for the whole run via `wait4`, including
-`taskset`, GNU time and the Python encoder subprocess where applicable. GNU time
-reports the largest individual sender process RSS. This excludes the
-receiver and does not count unmapped memory file pages.
+from accept through the last byte received. The sender can queue bytes
+before accept returns, so this boundary can overstate replay rates.
+Timed runs check length and EOF. CPU is user plus system time for the
+whole run via `wait4`, including `taskset`, GNU time and the Python
+client's gilt encoder subprocess where applicable. GNU time reports the
+largest individual sender process RSS. This excludes the receiver and
+unmapped memory file pages. It cannot establish total memory use across
+processes.
