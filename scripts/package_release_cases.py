@@ -137,6 +137,31 @@ class PackageRelease:
         self.assertEqual(self.inspect_release()["status"], "published")
         self.assertEqual(source.read_bytes(), (self.history.parent / "docs/shop-1.1.0-source-main.gilt").read_bytes())
 
+    def test_package_partial_restore(self):
+        self.release_project()
+        self.discount("1.0.0", 50)
+        guide = self.manifest.parent / "guides/start.md"
+        guide.parent.mkdir()
+        guide.write_text("[Discount](#main.discount)")
+        self.approve()
+        self.inspect_release()
+        self.discount("1.1.0", 100)
+        self.command = (*self.command[:2], "baseline", *self.command[3:])
+        history = json.loads(self.history.read_text())
+        docs = self.history.parent / "docs"
+        for file in ("shop-1.0.0.json", "shop-1.0.0.html", "shop-1.0.0-source-main.gilt", "shop-1.0.0-guide-1.html"):
+            path = docs / file
+            data = path.read_bytes()
+            path.unlink()
+            partial = {key: value for key, value in history["docs"].items() if key != file}
+            self.history.write_text(json.dumps(history | {"docs": partial}))
+            self.assertIn("documentation", self.inspect_release(2)["diagnostics"][0]["message"])
+            path.write_bytes(data)
+        shutil.rmtree(docs)
+        del history["docs"]
+        self.history.write_text(json.dumps(history))
+        self.assertIn("documentation", self.inspect_release(2)["diagnostics"][0]["message"])
+
     def test_package_publish_checks(self):
         source = self.release_project()
         self.discount("1.0.0", 50)
@@ -247,15 +272,57 @@ class PackageRelease:
         manifest["package"]["version"] = version
         self.manifest.write_text(json.dumps(manifest))
 
-    def save_baseline(self):
-        candidate = self.inspect_release()["candidate"]
+    def write_record(self, candidate):
         version = candidate["api"]["version"]
         record = json.dumps(candidate).encode()
         (self.history.parent / f"{version}.json").write_bytes(record)
         history = json.loads(self.history.read_text())
+        if history["releases"] and history["releases"][-1]["version"] == version:
+            history["releases"].pop()
         history["releases"].append({"version": version, "sha256": hashlib.sha256(record).hexdigest()})
         self.history.write_text(json.dumps(history))
+        return record
+
+    def save_baseline(self):
+        self.store_candidate()
         self.command = (self.tool, "package", "diff", *self.command[3:])
+
+    def store_candidate(self):
+        candidate = self.inspect_release()["candidate"]
+        subprocess.run([self.tool, "docs", self.manifest.parent], check=True, capture_output=True)
+        site = self.manifest.parent / ".gilt/docs"
+        docs = self.history.parent / "docs"
+        docs.mkdir(exist_ok=True)
+        for path in site.iterdir():
+            if not path.name.startswith("."):
+                shutil.copyfile(path, docs / path.name)
+        shutil.rmtree(site)
+        history = json.loads(self.history.read_text())
+        history["docs"] = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in docs.iterdir()}
+        self.history.write_text(json.dumps(history))
+        return self.write_record(candidate)
+
+    def test_package_inconsistent_record(self):
+        self.release_project()
+        self.discount("1.0.0", 50)
+        self.approve()
+        self.inspect_release()
+        original = (self.history.parent / "1.0.0.json").read_bytes()
+        self.discount("2.0.0", 30)
+        self.command = (*self.command[:2], "diff", *self.command[3:])
+        for field in ("api", "proof", "definitions"):
+            record = json.loads(original)
+            if field == "api":
+                record["api"]["exports"]["main.discount"]["requires"] = ["(x <= 30)"]
+            elif field == "definitions":
+                record["api"]["definitions"]["main.valid"] = {"body": "true"}
+            else:
+                record["proof"]["results"] = [row for row in record["proof"]["results"]
+                                              if row["phase"] != "trusted-example"]
+            self.write_record(record)
+            self.assertIn("evidence", self.inspect_release(2)["diagnostics"][0]["message"])
+        self.write_record(json.loads(original))
+        self.assertEqual(self.inspect_release()["minimum_version"], "2.0.0")
 
     def test_docs_contract_history(self):
         source = self.release_project()
@@ -334,6 +401,20 @@ class PackageRelease:
 
     def release_bytes(self):
         return {p: p.read_bytes() for p in self.work.rglob("*") if p.is_file()}
+
+    def test_package_external_store(self):
+        self.release_project()
+        self.set_release_version("2.0.0")
+        project = self.manifest.parent
+        inside = shutil.copytree(self.history.parents[1], project / "releases")
+        alias = self.work / "alias"
+        alias.symlink_to(inside)
+        original = self.manifest.read_bytes()
+        for store in (inside, alias, project):
+            for operation in (("package", "bump"), ("package", "baseline"), ("docs",)):
+                self.command = (self.tool, *operation, project, "--store", store)
+                self.assertIn("outside", self.inspect_release(2)["diagnostics"][0]["message"])
+                self.assertEqual(self.manifest.read_bytes(), original)
 
     def test_package_bump_initial(self):
         source = self.release_project()
@@ -519,6 +600,11 @@ class PackageRelease:
         guide.write_text("Keep the original value.\n")
         report = self.inspect_release()
         self.assertEqual((report["bump"], report["minimum_version"]), ("patch", "1.0.1"))
+        self.assertEqual(report["changes"], [])
+        source.write_text("/// Return the input.\n" + installed_builds.IDENTITY)
+        change, = self.inspect_release()["changes"]
+        self.assertEqual((change["id"], change["bump"]), ("main.identity", "patch"))
+        self.assertIn("documentation", change["reason"])
 
     def export_symbols(self, *symbols):
         manifest = json.loads(self.manifest.read_text())
@@ -664,18 +750,18 @@ class PackageRelease:
 
         ranges("u8", "u16")
         self.save_baseline()
-        ranges("u16", "u16")
-        report = self.inspect_release()
-        self.assertEqual(report["minimum_version"], "1.1.0")
-        self.assertIn(int(report["changes"][0]["witness"]["inputs"]["x"]), range(256, 65536))
-        ranges("u8", "u8")
-        report = self.inspect_release()
-        self.assertEqual(report["minimum_version"], "1.1.0")
-        self.assertIn(int(report["changes"][0]["witness"]["result"]), range(256, 65536))
-        ranges("u8", "i16")
-        report = self.inspect_release()
-        self.assertEqual(report["minimum_version"], "2.0.0")
-        self.assertIn(int(report["changes"][0]["witness"]["result"]), range(-32768, 0))
+        caller = self.work / "typed.gilt"
+        for parameter, result in [("u8", "u16"), ("u16", "u16"), ("u8", "u8"), ("u8", "i16")]:
+            ranges(parameter, result)
+            caller.write_text(source.read_text() + "\nfn run(x: u8) -> u16 {\n    identity(x)\n}\n")
+            check = subprocess.run([self.tool, "check", caller], capture_output=True)
+            if (parameter, result) == ("u8", "u16"):
+                self.assertEqual(check.returncode, 0, check)
+                continue
+            self.assertNotEqual(check.returncode, 0, check)
+            report = self.inspect_release()
+            self.assertEqual(report["minimum_version"], "2.0.0")
+            self.assertIn("signature", report["changes"][0]["reason"])
 
     def test_package_diff_boolean(self):
         source = self.release_project()
@@ -775,17 +861,13 @@ class PackageRelease:
         guide = self.manifest.parent / "guides/start.md"
         guide.parent.mkdir()
         guide.write_text("Use identity to keep the value.\n")
-        history = json.loads(self.history.read_text())
         self.set_release_version("1.2.0")
         self.assertIn("1.0.0", self.inspect_release(2)["diagnostics"][0]["message"])
         for version in ("1.0.0", "1.2.0", "1.10.0"):
             self.set_release_version(version)
-            candidate = self.inspect_release()["candidate"]
             path = self.history.parent / f"{version}.json"
-            record = json.dumps(candidate).encode()
-            path.write_bytes(record)
-            history["releases"].append({"version": version, "sha256": hashlib.sha256(record).hexdigest()})
-            self.history.write_text(json.dumps(history))
+            record = self.store_candidate()
+        history = json.loads(self.history.read_text())
         guide.write_text("New prose\n")
         self.assertIn("newer", self.inspect_release(2)["diagnostics"][0]["message"])
         self.assertEqual(path.read_bytes(), record)
@@ -860,7 +942,9 @@ class PackageRelease:
         script = """
             const [module, project, store, stage] = process.argv.slice(1);
             const {verifyCandidate, stageRelease} = await import(module);
-            stageRelease(store, stage, verifyCandidate(project), null);
+            const {releaseDocs, renderSite} = await import(new URL("docs.mjs", module));
+            const candidate = verifyCandidate(project);
+            stageRelease(store, stage, candidate, null, renderSite(releaseDocs([candidate])));
         """
         prepare = ["node", "--input-type=module", "-e", script, self.tool.with_name("release.mjs").as_uri(),
                    self.manifest.parent, self.work / "store", stage]

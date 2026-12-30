@@ -5,7 +5,7 @@ import {dirname, join, resolve} from "node:path";
 import {fileURLToPath} from "node:url";
 import {checkReleaseVersion, compareReleases, guidePaths, readHistory, readInputs} from "./release.mjs";
 import {tmpdir} from "node:os";
-import {resolvePackage, withPure} from "./package.mjs";
+import {description, resolvePackage, withPure} from "./package.mjs";
 
 function overview(source) {
     const lines = [];
@@ -15,18 +15,6 @@ function overview(source) {
         if (text.startsWith("//!") && text.slice(3).trim()) lines.push(text.slice(3).trim());
     }
     return lines.join("\n");
-}
-
-function description(source, start) {
-    const lines = source.subarray(0, start).toString().split(/\r?\n/);
-    if (lines.pop().trim()) return "";
-    const prose = [];
-    while (lines.length) {
-        const line = lines.pop().trim();
-        if (!line.startsWith("///") || line.startsWith("////") || !line.slice(3).trim()) break;
-        prose.push(line.slice(3).trim());
-    }
-    return prose.reverse().join("\n");
 }
 
 const runner = fileURLToPath(import.meta.url);
@@ -519,7 +507,7 @@ function projectDocs({root, api, inputs, manifest}, store) {
     const proof = Object.fromEntries(Object.entries(inputs).map(([file, source]) =>
         [file, prove(root, file, source)]));
     const record = {api, inputs: {...inputs, ...readInputs(root, ["gilt.json", ...guidePaths(root)])}, proof, manifest};
-    return store ? releaseDocs([...readHistory(store, api.name), record]) : [documentation(record)];
+    return store ? releaseDocs([...readHistory(store, api.name, root), record]) : [documentation(record)];
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === runner) {

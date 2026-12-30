@@ -1380,7 +1380,11 @@ Only create an empty history when you know the package has never shipped.
 Keep the store outside the candidate checkout and restrict writes to the
 publisher. The trusted `history.json` lists releases in increasing order.
 Each entry pins a `version` and the `sha256` of its `VERSION.json` record.
-Restore missing or damaged history from a trusted copy.
+Restore the entire package directory from a trusted copy, including the
+`docs` directory and its hashes in `history.json`. gilt checks every
+version's pages, guides, JSON and source downloads. It also resolves the
+stored inputs and repeats project verification to check the recorded API
+and proof results.
 
 The command returns `baseline: null` for the first release at 1.0.0.
 Later candidates must have a higher version than the last `baseline`.
@@ -1411,8 +1415,11 @@ the project and store untouched.
 
 The schema version 1 report lists each changed export in `changes`, with
 its old and new promises, file and byte offsets. A removal, rename or
-incompatible layout requires a major bump. A new export requires a minor
-bump. Private edits and guide changes qualify for a patch. If only the
+incompatible layout requires a major bump. Changing an integer parameter
+or result type also requires a major bump because typed callers require
+an exact match. A new export requires a minor
+bump. Public description edits appear as patches on the affected exports.
+Private edits and guide changes qualify for a package patch. If only the
 version changed, `bump` is `unchanged` and `minimum_version` is null.
 
 For integer and boolean signatures, gilt compares both promises with each

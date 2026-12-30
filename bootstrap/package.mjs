@@ -3,7 +3,6 @@ import {existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, w
 import {tmpdir} from "node:os";
 import {basename, dirname, join, relative, resolve} from "node:path";
 import {fileURLToPath} from "node:url";
-import {baseline, comparePackage, consumer, publish} from "./release.mjs";
 
 const runner = fileURLToPath(import.meta.url);
 const stage = dirname(runner);
@@ -17,6 +16,18 @@ function projectRoot(path) {
         root = dirname(root);
     }
     return root;
+}
+
+export function description(source, start) {
+    const lines = source.subarray(0, start).toString().split(/\r?\n/);
+    if (lines.pop().trim()) return "";
+    const prose = [];
+    while (lines.length) {
+        const line = lines.pop().trim();
+        if (!line.startsWith("///") || line.startsWith("////") || !line.slice(3).trim()) break;
+        prose.push(line.slice(3).trim());
+    }
+    return prose.reverse().join("\n");
 }
 
 function projectFiles(root) {
@@ -184,18 +195,19 @@ function show(api) {
     }
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === runner) {
+async function main() {
     const args = process.argv.slice(3);
     const json = args.includes("--json");
     if (json) args.splice(args.indexOf("--json"), 1);
     try {
         const command = args.shift();
+        const {baseline, comparePackage, consumer, publish} = await import("./release.mjs");
         if (command === "consumer") {
             consumer(args, json);
         } else if (command === "baseline") {
             baseline(args, json);
         } else if (command === "publish") {
-            publish(args, json);
+            await publish(args, json);
         } else if (command === "diff" || command === "bump") {
             comparePackage(command, args, json);
         } else if (command !== "api" || args.length > 1 || args[0]?.startsWith("-")) {
@@ -217,3 +229,5 @@ if (process.argv[1] && resolve(process.argv[1]) === runner) {
         process.exitCode = exit;
     }
 }
+
+if (process.argv[1] && resolve(process.argv[1]) === runner) main();

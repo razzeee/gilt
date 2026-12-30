@@ -6,8 +6,7 @@ import {tmpdir} from "node:os";
 import {basename, dirname, isAbsolute, join, normalize} from "node:path";
 import {fileURLToPath} from "node:url";
 import {isDeepStrictEqual} from "node:util";
-import {readModule, resolvePackage, showPromise, withPure} from "./package.mjs";
-import {releaseDocs, renderSite, validateDocumentation} from "./docs.mjs";
+import {description, readModule, resolvePackage, showPromise, withPure} from "./package.mjs";
 
 const driver = fileURLToPath(new URL("gilt-driver", import.meta.url));
 const digest = bytes => createHash("sha256").update(bytes).digest("hex");
@@ -82,30 +81,37 @@ function verify(root) {
     return report;
 }
 
-export function verifyCandidate(path) {
-    const project = resolvePackage(path);
-    const inputs = capture(project);
+function verifySnapshot(inputs, files) {
+    const manifest = JSON.parse(inputs["gilt.json"]);
+    for (const file of [manifest.verify.contracts, ...Object.values(manifest.verify.examples ?? {})]) local(file);
     const root = mkdtempSync(join(tmpdir(), "gilt-release-"));
     try {
-        for (const dir of project.manifest.sources) {
-            if (!project.files.includes(dir)) mkdirSync(join(root, dir), {recursive: true});
+        for (const dir of manifest.sources) {
+            if (!files.includes(dir)) mkdirSync(join(root, local(dir)), {recursive: true});
         }
         for (const [file, text] of Object.entries(inputs)) {
-            const target = join(root, file);
+            const target = join(root, local(file));
             mkdirSync(dirname(target), {recursive: true});
-            writeFileSync(target, text);
+            writeFileSync(target, text, {flag: "wx"});
         }
-        const {api, files} = resolvePackage(root);
-        if (!isDeepStrictEqual(project.files, files)) throw Error("project changed during capture");
-        const proof = verify(root);
-        const compiler = execFileSync(driver, ["--version"], {encoding: "utf8"}).trim();
-        const record = {schema_version: 1, api, inputs, files, compiler, proof};
-        checkEvidence(record, api.name, api.version);
-        verified.set(record, {root: project.root, digest: digest(JSON.stringify(record))});
-        return record;
+        const project = resolvePackage(root);
+        if (!isDeepStrictEqual(project.files, files) || !isDeepStrictEqual(capture(project), inputs))
+            throw Error("project inputs differ from captured evidence");
+        return {api: project.api, proof: verify(root)};
     } finally {
         rmSync(root, {recursive: true, force: true});
     }
+}
+
+export function verifyCandidate(path) {
+    const project = resolvePackage(path);
+    const inputs = capture(project);
+    const {api, proof} = verifySnapshot(inputs, project.files);
+    const compiler = execFileSync(driver, ["--version"], {encoding: "utf8"}).trim();
+    const record = {schema_version: 1, api, inputs, files: project.files, compiler, proof};
+    checkEvidence(record, api.name, api.version);
+    verified.set(record, {root: project.root, digest: digest(JSON.stringify(record))});
+    return record;
 }
 
 export function checkReleaseVersion(previous, version) {
@@ -123,8 +129,31 @@ export function checkReleaseVersion(previous, version) {
     throw Error(`release ${version} must be newer than ${previous}`);
 }
 
-function loadHistory(store, name) {
-    const directory = join(realpathSync(store), local(name));
+function checkInventory(name, releases, docs) {
+    const required = new Set(["index.html", "search.js"]);
+    for (const {record: {api, inputs}} of releases) {
+        const prefix = `${name}-${api.version}`;
+        required.add(`${prefix}.html`);
+        required.add(`${prefix}.json`);
+        for (const {module, file} of Object.values(api.exports)) {
+            const path = `${prefix}-source-${module.replaceAll("/", ".")}.gilt`;
+            required.add(path);
+            if (docs.has(path) && docs.get(path).toString() !== inputs[file])
+                throw Error(`${path}: source differs from release evidence`);
+        }
+        let guide = 0;
+        for (const path of Object.keys(inputs))
+            if (/^guides\/[^/]*\.md$/.test(path)) required.add(`${prefix}-guide-${++guide}.html`);
+    }
+    if (required.size !== docs.size || [...required].some(file => !docs.has(file)))
+        throw Error(`incomplete documentation for ${name}`);
+}
+
+function loadHistory(store, name, root) {
+    const base = realpathSync(store);
+    const directory = join(base, local(name));
+    if (base === root || directory === root || directory.startsWith(join(root, "/")))
+        throw Error("keep the trusted release store outside the project");
     const read = file => {
         const path = join(directory, file);
         if (realpathSync(path) !== path) throw Error(`linked release evidence: ${path}`);
@@ -145,15 +174,17 @@ function loadHistory(store, name) {
         if (digest(bytes) !== sha256) throw Error(`${file}: release digest mismatch`);
         const record = JSON.parse(bytes);
         checkEvidence(record, name, version);
+        const {api, proof} = verifySnapshot(record.inputs, record.files);
+        if (!isDeepStrictEqual(api, record.api) || !isDeepStrictEqual(proof, record.proof))
+            throw Error(`${file}: release evidence disagrees with captured inputs`);
         previous = version;
         entries.delete(file);
         return {record, file, bytes};
     });
     const docs = new Map();
-    if (history.docs) {
+    if (history.docs && releases.length) {
         const files = readdirSync(join(directory, "docs"));
-        if (files.length !== Object.keys(history.docs).length || !files.includes("index.html") ||
-            !files.includes("search.js")) throw Error(`incomplete documentation for ${name}`);
+        if (files.length !== Object.keys(history.docs).length) throw Error(`incomplete documentation for ${name}`);
         for (const file of files) {
             const bytes = read(join("docs", file));
             if (digest(bytes) !== history.docs[file]) throw Error(`${file}: documentation digest mismatch`);
@@ -162,19 +193,21 @@ function loadHistory(store, name) {
         entries.delete("docs");
     }
     if (entries.size) throw Error(`stale history for ${name}: unlisted ${[...entries].join(", ")}`);
+    if (releases.length) checkInventory(name, releases, docs);
+    else if (history.docs) throw Error(`invalid release history for ${name}`);
     if (!read("history.json").equals(index)) throw Error(`stale history for ${name}`);
     return {releases, docs, head: digest(index)};
 }
 
-export function readHistory(store, name) {
-    return loadHistory(store, name).releases.map(release => release.record);
+export function readHistory(store, name, root) {
+    return loadHistory(store, name, root).releases.map(release => release.record);
 }
 
 export function stageRelease(store, stage, candidate, expectedPrevious, files) {
     const bytes = Buffer.from(JSON.stringify(candidate));
     if (verified.get(candidate)?.digest !== digest(bytes)) throw Error("missing or stale candidate verification");
     const {name, version} = candidate.api;
-    const {releases: history, docs: published} = loadHistory(store, name);
+    const {releases: history, docs: published} = loadHistory(store, name, verified.get(candidate).root);
     const previous = history.at(-1)?.record ?? null;
     if (!isDeepStrictEqual(previous, expectedPrevious)) throw Error(`stale baseline for ${name}`);
     checkReleaseVersion(previous?.api.version, version);
@@ -186,7 +219,8 @@ export function stageRelease(store, stage, candidate, expectedPrevious, files) {
         writeFileSync(join(directory, file), bytes, {flag: "wx"});
         return {version: record.api.version, sha256: digest(bytes)};
     });
-    const docs = files && stageDocs(directory, files, published);
+    checkInventory(name, history, files);
+    const docs = stageDocs(directory, files, published);
     writeFileSync(join(directory, "history.json"), JSON.stringify({schema_version: 1, name, releases, docs}), {flag: "wx"});
 }
 
@@ -209,7 +243,7 @@ export function releaseInputs(args, command) {
         throw Error(`usage: gilt package ${command} [PROJECT] --store DIR [--json]`);
     const [, store] = args.splice(index, 2);
     const candidate = verifyCandidate(args[0]);
-    const {releases, head} = loadHistory(store, candidate.api.name);
+    const {releases, head} = loadHistory(store, candidate.api.name, verified.get(candidate).root);
     const latest = releases.at(-1)?.record ?? null;
     return {candidate, latest, releases, head, store, project: args[0] ?? "."};
 }
@@ -248,7 +282,8 @@ function completeComparison(previous, candidate) {
     return report;
 }
 
-export function publish(args, json) {
+export async function publish(args, json) {
+    const {releaseDocs, renderSite, validateDocumentation} = await import("./docs.mjs");
     const {candidate, latest, releases, head, store} = releaseInputs(args, "publish");
     const {name, version} = candidate.api;
     checkReleaseVersion(latest?.api.version, version);
@@ -278,7 +313,7 @@ export function publish(args, json) {
             stageRelease(directory, stage, candidate, latest, renderSite(records));
             const project = resolvePackage(verified.get(candidate).root);
             if (!isDeepStrictEqual(candidate.inputs, capture(project))) throw Error("package inputs changed during publication");
-            if (loadHistory(directory, name).head !== head) throw Error(`stale history for ${name}`);
+            if (loadHistory(directory, name, project.root).head !== head) throw Error(`stale history for ${name}`);
             authorize(directory, candidate, head);
             execFileSync("mv", ["--exchange", "--no-copy", "-T", join(stage, name), join(directory, name)], {stdio});
         } finally {
@@ -435,7 +470,7 @@ function compareExport(previous, candidate, id) {
         if (left.kind === "union" || right.kind === "union") {
             if (type !== next[i] || !isDeepStrictEqual(left, right))
                 return {bump: "major", reason: `public layout changed: ${type} to ${next[i]}`};
-        } else if (left.kind !== right.kind) {
+        } else if (type !== next[i] || left.kind !== right.kind) {
             return {bump: "major", reason: `signature changed: ${type} to ${next[i]}`};
         } else if (!isDeepStrictEqual(left, right)) {
             rangeChanged = true;
@@ -457,6 +492,9 @@ function compareExport(previous, candidate, id) {
     }
     if (!declaration(previous, old).equals(declaration(candidate, current)))
         return {bump: "patch", reason: "declaration changed with the same promise"};
+    if (description(Buffer.from(previous.inputs[old.file]), old.start) !==
+        description(Buffer.from(candidate.inputs[current.file]), current.start))
+        return {bump: "patch", reason: "public documentation changed"};
 }
 
 export function compareReleases(previous, candidate) {
@@ -613,7 +651,7 @@ export function consumer(args, json) {
     const store = option("--store");
     if (args.length > 1 || args[0]?.startsWith("-")) throw Error("expected one proposed package");
     const candidate = verifyCandidate(args[0]);
-    const history = readHistory(store, candidate.api.name);
+    const history = readHistory(store, candidate.api.name, verified.get(candidate).root);
     const locked = history.find(row => row.api.version === version);
     if (!locked) throw Error(`missing locked release ${version}`);
     checkReleaseVersion(version, candidate.api.version);
