@@ -367,6 +367,7 @@ JSONL ends with a summary. For project file checks, use --edition 1 or --jsonl.
             with self.subTest(replacement=replacement):
                 self.assertFalse(workflows.matches([row | {"stdout": usage.replace(clause, replacement)}], steps))
         self.assertFalse(workflows.matches([row | {"stdout": usage.replace("--jsonl", "--json")}], steps))
+        self.assertFalse(workflows.matches([row | {"stdout": usage.replace("|staticlib", "")}], steps))
 
     def test_shared_builds_require_baseline_and_backend_controls(self):
         workflows = comparison.installed_workflows.reviewed()
