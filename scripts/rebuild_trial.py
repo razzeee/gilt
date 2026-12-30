@@ -99,6 +99,7 @@ def rebuild(work, entries):
                   "passed: 16 solver checks", "incomplete scanner proof")
     check_stage(seed, entries, "c")
     print("gilt sha256:", entries["gilt"]["sha256"])
+    relocated = []
     for route in ("c", "direct"):
         if route == "direct":
             for name in ("gcc", "as", "ld"):
@@ -114,13 +115,13 @@ def rebuild(work, entries):
             previous = stage
         if hashes[0] != hashes[1]:
             raise ValueError(f"{route}: stage mismatch")
-        shutil.rmtree(work / "first")
-        stage.rename(work / route)
+        for generation in ("first", "second"):
+            relocated.append((work / generation).rename(work / f"{route}-{generation}"))
         print(f"{route}: identical stages", hashes[0])
     shutil.rmtree(seed)
-    for route in ("c", "direct"):
-        check_transfer(work / route, work, env)
-        print(f"{route}: transfer passed and faulty debit rejected")
+    for stage in relocated:
+        check_transfer(stage, work, env)
+        print(f"{stage.name}: transfer passed and faulty debit rejected")
 
 
 def main():
