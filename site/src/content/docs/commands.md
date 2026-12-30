@@ -1321,6 +1321,27 @@ result to `49` and run `gilt docs`. The preview shows the failed example
 with `49` intact. The command reports the test's byte range and exits with
 status 1. A missing test points to its entry in `gilt.json`.
 
+#### Check documentation before release
+
+Run these commands in the package directory:
+
+```sh
+gilt docs --check
+gilt docs --check --json
+```
+
+Both commands leave the project and any existing preview unchanged.
+Each exported module needs a leading `//!` overview. Attach a `///`
+description to each public function. The check runs the selected examples
+and checks internal links against the pages it would generate. Use
+`--store DIR` to include earlier releases when checking versioned links.
+
+For example, change `[discount](#prices.discount)` in the guide to
+`[discount](#prices.missing)`. The check exits with status 1 and reports
+the target's byte range in `guides/start.md`. Read `diagnostics` in the
+JSON output for source ranges and manifest fields. A successful check
+does not establish that the package satisfies its contracts.
+
 ### Check a package release candidate
 
 Use the installed compiler with Node.js and Z3. In a fresh directory, create

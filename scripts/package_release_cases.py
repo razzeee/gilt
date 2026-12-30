@@ -88,6 +88,20 @@ class PackageRelease:
                      "ensures (result == x)", "ensures (result &gt;= x)", "major"):
             self.assertIn(text, html)
 
+    def test_docs_check_versioned_links(self):
+        source = self.release_project()
+        source.write_text("//! Numbers.\n/// Return the input.\n" + installed_builds.IDENTITY)
+        self.save_baseline()
+        self.set_release_version("1.1.0")
+        guide = self.manifest.parent / "guides/start.md"
+        guide.parent.mkdir()
+        args = (*self.command[3:], "--json")
+        guide.write_text("[Earlier API](shop-1.0.0.html#main.identity)")
+        self.check_docs(0, *args)
+        guide.write_text("[Earlier API](shop-1.0.0.html#main.copy)")
+        issue, = json.loads(self.check_docs(1, *args).stdout)["diagnostics"]
+        self.assertIn("shop-1.0.0.html#main.copy", issue["message"])
+
     def test_docs_versioned_pages(self):
         source = self.release_project()
         original = source.read_bytes()

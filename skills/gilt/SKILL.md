@@ -305,6 +305,11 @@ such as `test boundary { discount(50) == 50 }` with numeric or Boolean
 literals. Inspect `exports[id].examples` separately from the proof. A failed
 example leaves its expectation intact and the preview exits with status 1.
 
+Run `gilt docs --check` before release. It checks each exported module's
+`//!` overview, each public function's `///` description, selected examples
+and internal links without writing a preview. Add `--json` for diagnostics
+with source byte ranges or manifest fields.
+
 Use `gilt package baseline --store DIR --json` with Node.js and Z3 to read
 the latest release and verify the whole candidate against its own contract
 map. Keep the trusted store outside the project. The command checks for a

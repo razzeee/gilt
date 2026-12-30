@@ -153,7 +153,7 @@ def check_guidance(data, response):
         "init counter --app counter",
         "replay counter increment increment",
         "package api --json",
-        "docs", "docs --json", "docs --open",
+        "docs", "docs --json", "docs --open", "docs --store DIR", "docs --check",
         "package baseline --store DIR --json",
         "package diff --store DIR --json",
         "package bump --store DIR --json",

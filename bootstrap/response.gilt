@@ -66,6 +66,8 @@ program {
             print("Use `package.examples` to map exports to exact same-file test IDs.");
             print("Write `test boundary { discount(50) == 50 }` with literal arguments and");
             print("result. Check `exports[id].examples` separately from the proof.");
+            print("Run `gilt docs --check` to check public prose, selected examples and");
+            print("internal links without writing a preview. Add `--json` for diagnostics.");
             print("");
             print("Run `gilt package baseline --store DIR --json` with Node.js and Z3 to verify");
             print("the candidate against its own contract map and read the last release.");
