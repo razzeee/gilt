@@ -49,6 +49,8 @@ class TrialInstall(unittest.TestCase):
                         TMPDIR=str(self.home), PYTHONPATH=str(self.home), TEST_GLIBC="2.44")
         self.source = self.home / "source.tar.gz"
         self.source.write_bytes(b"fixture")
+        self.trust = self.home / "trusted_root.jsonl"
+        self.trust.write_bytes((HERE.parent / "tests/fixtures/release/root.jsonl").read_bytes())
 
     def package(self, version, *, minimum="2.44", required="2.38", extra=None, size=None, passed=7):
         root = self.home / f"gilt-{version}-{HOST}"
@@ -95,7 +97,8 @@ esac
             signature=dict(certificate=dict(sourceRepositoryOwnerURI="https://github.com/test")),
             statement=dict(subject=subjects)))]))
         return [sys.executable, HERE / "verify_release.py", archive, self.source,
-                "--bundle", bundle, "--root", self.source, "--root-sha256", sha(self.source),
+                "--bundle", bundle, "--root", self.trust, "--root-sha256",
+                "8d795cfa1a3acd025a21b52312c5eb0ead53d4396034ccd8c77e8f61620414b6",
                 "--publisher", "test", "--repository", "test/gilt",
                 "--workflow", ".github/workflows/test.yml", "--revision", "a" * 40,
                 "--version", version, "--target", HOST, "--prefix", self.prefix]
@@ -116,6 +119,12 @@ esac
         self.assertEqual(list(self.prefix.iterdir()), [])
         self.env["TEST_GLIBC"] = "2.45"
         self.invoke(command)
+
+    def test_trial_requires_private_prefix_even_when_others_cannot_write(self):
+        command = self.package(FIRST)
+        self.prefix.chmod(0o755)
+        self.invoke(command, error="private prefix")
+        self.assertEqual(list(self.prefix.iterdir()), [])
 
     def test_extract_without_selecting(self):
         command = self.package(FIRST)
@@ -166,6 +175,29 @@ esac
         self.assertFalse(installed.parent.exists())
         self.assertEqual(self.invoke([self.active], "--version"), f"gilt {FIRST}")
         self.assertEqual(list(map(sha, protected)), before)
+
+    def test_missing_attestation_keeps_selection_project_and_trust(self):
+        first, second = self.package(FIRST), self.package(SECOND)
+        self.invoke(first)
+        self.invoke(first, "--activate")
+        project = self.prefix / "project.gilt"
+        project.write_bytes((HERE.parent / "examples/transfer.gilt").read_bytes())
+        before = (self.active.readlink(), sha(project), sha(self.trust))
+        bundle = self.home / SECOND
+        data = bundle.read_bytes()
+        bundle.unlink()
+        self.invoke(second, error="missing attestation bundle")
+        self.assertFalse((self.prefix / f"gilt-{SECOND}-{HOST}").exists())
+        bundle.touch()
+        self.invoke(second, error="empty attestation bundle")
+        bundle.write_bytes(data)
+        installed = Path(self.invoke(second))
+        bundle.unlink()
+        for action in ("--activate", "--remove"):
+            self.invoke(second, action, error="missing attestation bundle")
+            self.assertTrue(installed.exists())
+            self.assertEqual((self.active.readlink(), sha(project), sha(self.trust)), before)
+            self.assertEqual(self.invoke([self.active], "--version"), f"gilt {FIRST}")
 
     def test_hard_linked_trial_launcher_blocks_activation(self):
         command = self.package(FIRST)

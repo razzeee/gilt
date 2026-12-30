@@ -35,8 +35,26 @@ program {
         print("file:/");
         print("localhost");
     }
-    if arg_is(1,"ready") { print("receive message 10"); }
+    if arg_is(1,"ready") { print("receive frame 10"); }
     if arg_is(1,"closing") { print("receive stopped 10"); }
+    if arg_is(1,"frame") {
+        if arg_is(2,"1") { print("exit 0"); } else { print("run utf8 1 0 project utf8 $10"); }
+    }
+    let utf8 = arg_is(1,"utf8");
+    let decoded_frame = arg_is(1,"decoded");
+    let message = arg_is(1,"message") && arg_is(2,"0");
+    if utf8 || decoded_frame || arg_is(1,"message") {
+        if arg_is(2,"0") {
+            if utf8 { print("run decoded 1 0 baseline $10 decode map"); }
+            if decoded_frame { print("run message 2 0 baseline $1 map"); }
+        } else {
+            print("send ready");
+            write("{"); emit(34); write("jsonrpc"); emit(34); write(":"); emit(34); write("2.0"); emit(34);
+            write(","); emit(34); write("id"); emit(34); write(":null,"); emit(34); write("error"); emit(34);
+            write(":{"); emit(34); write("code"); emit(34); write(":-32700,"); emit(34); write("message"); emit(34);
+            write(":"); emit(34); write("Parse error"); emit(34); write("}}");
+        }
+    }
     let stopped = arg_is(1,"stopped");
     let updated = arg_is(1,"updated");
     let publish = arg_is(1,"publish");
@@ -67,7 +85,7 @@ program {
         write("run publish 4 0 pure $2 $1 diagnose-file "); write(arg(10)); print(" 0");
     }
     let negotiated = arg_is(1,"negotiated");
-    if arg_is(1,"message") || stopped || updated || publish || negotiated || formatted || indexed {
+    if message || stopped || updated || publish || negotiated || formatted || indexed {
         if arg_is(2,"1") && publish == 0 && formatted == 0 { print("exit 0"); } else {
             let words[];
             let ends[];
@@ -433,7 +451,7 @@ program {
                                 kept[n] = 10; n = n+1;
                             } }
                         }
-                        if update && stale { print("receive message 10"); }
+                        if update && stale { print("receive frame 10"); }
                         if update && stale == 0 {
                             print("store updated 11");
                             let i = 0;
@@ -785,7 +803,7 @@ program {
                         }
                     } } }
                 } else {
-                    if stopped { print("receive stopped 10"); } else { print("receive message 10"); }
+                    if stopped { print("receive stopped 10"); } else { print("receive frame 10"); }
                 }
             } } }
         }
