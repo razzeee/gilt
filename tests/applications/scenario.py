@@ -1,0 +1,180 @@
+import json
+import select
+import subprocess
+import sys
+import threading
+from functools import partial
+from http.server import BaseHTTPRequestHandler, SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from queue import Queue
+from urllib.parse import parse_qs, urlsplit
+
+HERE = Path(__file__).resolve().parent
+REQUESTS = Queue()
+SWITCHES = ["Tests passed", "Docs updated", "Changes reviewed", "Build signed"]
+TERM = "東京 & e\u0301"
+TITLE = "東京 <Tokyo> & its gardens"
+
+
+class Service(BaseHTTPRequestHandler):
+    def log_message(self, fmt, *args):
+        pass
+
+    def do_GET(self):
+        url = urlsplit(self.path)
+        assert url.path == "/search"
+        query = parse_qs(url.query)["query"][0]
+        reply = Queue()
+        closed = threading.Event()
+        REQUESTS.put((query, reply, closed))
+        code, body = reply.get(timeout=15)
+        if select.select([self.connection], [], [], 2 if code is None else 0)[0]:
+            if not self.connection.recv(1):
+                closed.set()
+        try:
+            self.send_response(code or 200)
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(body)
+        except ConnectionError:
+            pass
+
+
+def serve(port, handler):
+    server = ThreadingHTTPServer(("127.0.0.1", port), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server.server_port
+
+
+def scenario(act):
+    def step(action, *args):
+        print(action, *args, flush=True)
+        act(action, *args)
+
+    step("open", "checklist")
+    step("check", SWITCHES, 0, False)
+    for count, name in enumerate(SWITCHES, 1):
+        step("space", name)
+        step("check", SWITCHES, count, False)
+    step("shot", "complete")
+    step("space", "Publish")
+    step("check", SWITCHES, 4, True)
+    step("shot", "published")
+    step("click", "Build signed")
+    step("check", SWITCHES, 3, False)
+    step("close")
+    step("open", "catalog")
+    step("compact", False)
+    step("submit", "東京")
+    step("status", "Books matching 東京", [TITLE])
+    step("shot", "local")
+    step("submit", "missing")
+    step("status", "No books match missing.", [])
+    step("click", "Compact view")
+    step("compact", True)
+    step("close")
+    step("open", "catalog")
+    step("compact", True)
+    step("corrupt")
+    step("close")
+    step("open", "catalog")
+    step("compact", False)
+    step("deny")
+    step("click", "Compact view")
+    step("writeError")
+    step("submit", "Paris")
+    step("status", "Books matching Paris", ["Café de Flore, Paris"])
+    step("close")
+
+    calls = []
+    accepted = "Books matching " + TERM
+    row = json.dumps({"rows": [{"id": "18446744073709551615", "title": TITLE,
+                                "href": "https://example.org/"}]}).encode()
+    empty = b'{"rows":[]}'
+
+    def start(term, previous=accepted, retry=False):
+        if retry:
+            step("click", "Retry")
+        else:
+            step("submit", term)
+        query, reply, closed = REQUESTS.get(timeout=4)
+        assert query == term, (query, term)
+        calls.append(query)
+        suffix = " " + previous if previous else ""
+        step("status", f"Searching for {term}." + suffix,
+             [TITLE] if previous == accepted else [])
+        return reply, closed
+
+    def release(request, body):
+        reply, closed = request
+        reply.put((None, body))
+        assert closed.wait(3), "Canceled HTTP connection still open"
+
+    step("open", "live")
+    for index, body in enumerate((empty, b"{")):
+        previous = accepted if index else ""
+        old = start(f"old{index}", previous)
+        current, _ = start(TERM, previous)
+        current.put((200, row))
+        step("status", accepted, [TITLE])
+        release(old, body)
+        step("unchanged", accepted, [TITLE])
+    pending = start("slow")
+    step("shot", "loading")
+    step("click", "Cancel")
+    release(pending, empty)
+    step("status", accepted, [TITLE])
+    error = "Could not load books for bad. Try again. " + accepted
+    failures = ((503, empty), (200, b'{"rows":[{}]}'), (200, empty.ljust(513)), None)
+    for index, response in enumerate(failures):
+        request = start("bad", retry=index > 0)
+        if response:
+            request[0].put(response)
+        step("status", error, [TITLE])
+        if response is None:
+            release(request, empty)
+        if index == 0:
+            step("shot", "error")
+            step("edit", "draft")
+    retry, _ = start("bad", retry=True)
+    retry.put((200, empty))
+    step("status", "No books match bad.", [])
+    step("draft", "draft")
+    pending = start("close", "No books match bad.")
+    step("close")
+    release(pending, row)
+    step("open", "live")
+    last, _ = start("again", "")
+    last.put((200, empty))
+    step("status", "No books match again.", [])
+    step("close")
+    assert REQUESTS.empty(), "Unexpected extra request"
+    assert len(calls) == 12
+    print(len(calls), "requests", calls)
+
+
+def web():
+    port = serve(0, partial(SimpleHTTPRequestHandler, directory="../build"))
+    with subprocess.Popen(["node", HERE / "web.cjs", str(port)], text=True,
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE) as browser:
+        def act(action, *args):
+            print(json.dumps([action, *args]), file=browser.stdin, flush=True)
+            assert browser.stdout.readline().strip() == "ok", action
+
+        scenario(act)
+        browser.stdin.close()
+        assert browser.wait(timeout=10) == 0
+    subprocess.run(["node", HERE.parent / "catalog-server.mjs", "../build/catalog/server"], check=True)
+    print("Script-free HTTP checks passed")
+
+
+if __name__ == "__main__":
+    if not __debug__:
+        sys.exit("Run the checks with Python assertions enabled")
+    serve(18882, Service)
+    if sys.argv[1:] == ["native"]:
+        from desktop import act
+        scenario(act)
+    else:
+        web()

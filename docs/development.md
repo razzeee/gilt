@@ -699,6 +699,66 @@ node tests/form-events.cjs app/program.mjs
 The browser test checks keyboard submission, focus, default actions and
 handler lifetime across failed mounts, remounts and disposal.
 
+## Check the installed checklist and catalog
+
+Run both starters on Linux x86-64 and in Chromium. Use an installed
+standalone compiler built from the same revision as the examples. The
+commands below use the stage built above.
+
+Install Z3, GCC, pkg-config and development files for GTK 4.14 or later,
+libcurl 7.68 or later and JSON-GLib 1.10 or later. The desktop check needs
+GNOME Shell 51, Bubblewrap with user namespaces, D-Bus, `gsettings` and
+system Python 3 with PyGObject and AT-SPI 2. It starts a private Wayland
+session with its own home, clipboard and network. The browser check needs
+Node.js 22 or later, `playwright-core` on the Node module path and a
+compatible Chromium executable. Leave loopback port 18882 free.
+
+```sh
+export CHROMIUM="$(command -v chromium)"
+driver="$PWD/stage/gilt-driver"
+python3 tests/applications/verify.py "$driver"
+```
+
+Look for `Both hosts passed the shared scenarios.` The runner exits with
+an error if either host fails or lacks a prerequisite. A single host
+cannot establish parity. The first line names a private directory under
+`TMPDIR`. Keep the JSON reports, `native/check.log`, `web/check.log` and
+the PNGs in each host directory together. Inspect `complete.png` and
+`published.png` for keyboard focus and the publication notice. Check
+`local.png`, `loading.png` and `error.png` for wrapping, literal title
+text and the previous query. The windows are 320 logical pixels wide
+with enlarged text and reduced motion. Chromium captures a 940 px viewport.
+The checks observe AT-SPI announcements and Chromium's live regions.
+They do not record speech.
+
+The runner compares the installed starters with the checked-in sources
+and contracts before building them unchanged. A third build adds only
+the documented `service` setting to a copy of the catalog. Both hosts
+run the same [actions and expectations](../tests/applications/scenario.py).
+Each should send 12 requests. Two pairs test replacement, one request
+tests Cancel, five cover failure and retry, and two cover closing during
+a search and reopening. The loopback server checks for a disconnect
+before it attempts a late reply. The timeout uses the real five-second
+deadline. The browser also submits a GET form with scripts disabled.
+Direct HTTP checks cover escaping and isolation between visitors.
+
+Read `source_proof` separately from the interaction logs. The live
+build's `search_proof` covers the source decisions to issue work and
+accept completions under the reviewed search contract. The runner asks
+the installed compiler to reject a transition that accepts a canceled
+ticket and a separate change that weakens its contract. It also runs
+the search histories for duplicate replies and the maximum epoch.
+These executions sample compiler output, rendering, storage, transport
+and scheduling. The source proofs do not cover those systems.
+
+For browser startup, history, stale assets and a controlled clock, run
+these additional checks with the same compiler:
+
+```sh
+node tests/application-resume.cjs "$driver"
+node tests/application-retry.cjs "$driver"
+```
+
 ## Local tickets
 
 The project tracker is `.scratch/<feature>/`. Save the specification as

@@ -1,0 +1,11 @@
+set -eu
+testdir=$(dirname "$(realpath "$0")")
+exec timeout -k 3 100 env -i PATH=/usr/bin LANG=C.UTF-8 HOME=/home/test USER=test \
+    XDG_RUNTIME_DIR=/run/test XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=GNOME \
+    GSETTINGS_BACKEND=keyfile LIBGL_ALWAYS_SOFTWARE=1 GSK_RENDERER=cairo \
+    bwrap --unshare-all --die-with-parent --new-session --ro-bind /usr /usr --ro-bind /etc /etc \
+    --symlink usr/bin /bin --symlink usr/lib /lib --symlink usr/lib64 /lib64 \
+    --proc /proc --dev /dev --tmpfs /tmp --tmpfs /var/tmp --dir /home/test \
+    --dir /run/dbus --perms 0700 --dir /run/test --ro-bind "$testdir" /test \
+    --ro-bind "$(realpath ../build)" /build --bind "$PWD" /result --chdir /result \
+    dbus-run-session -- bash /test/session 2>session.log

@@ -1,0 +1,17 @@
+set -eu
+dbus-daemon --session --address=unix:path=/run/dbus/system_bus_socket --fork
+gsettings set org.gnome.desktop.interface enable-animations false
+gsettings set org.gnome.desktop.interface toolkit-accessibility true
+gsettings set org.gnome.desktop.interface text-scaling-factor 1.5
+ext=$HOME/.local/share/gnome-shell/extensions/probe@local
+mkdir -p "$ext"
+cp /test/extension.js "$ext"
+echo '{"uuid":"probe@local","name":"Probe","description":"Private GTK test","shell-version":["51"]}' >"$ext/metadata.json"
+gsettings set org.gnome.shell enabled-extensions "['probe@local']"
+gsettings set org.gnome.shell welcome-dialog-last-shown-version '51.2'
+gnome-shell --headless --wayland --no-x11 --virtual-monitor 1024x768 --wayland-display test-0 >shell.log 2>&1 &
+shell=$!
+trap 'kill "$shell" 2>/dev/null || true' EXIT
+gdbus wait --session --timeout 12 org.gnome.Shell
+export WAYLAND_DISPLAY=test-0 GDK_BACKEND=wayland GTK_A11Y=atspi
+python3 -u /test/scenario.py native 2>&1
