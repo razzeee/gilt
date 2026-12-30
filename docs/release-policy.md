@@ -21,6 +21,24 @@ dependency packages. `flattened` files lose their directory prefix in the
 binary archive. The build appends `native_io_suffix` and the contents of
 `native_strings.h` and `native_strings.c` to `native_io.c`.
 
+Run this private check before requesting review. Set `trial` and `source`
+to the binary and source archive paths. Keep the manifest beside the binary.
+
+```sh
+PYTHONPATH=scripts python3 -c '
+from pathlib import Path
+import sys
+from trial_review import check_inventory
+check_inventory(Path(sys.argv[1]), Path(sys.argv[2]))
+' "$trial" "$source"
+```
+
+Success means the files match the inventory. It grants no permission to
+upload them. A measured glibc requirement of 2.38 meets the supported
+minimum of 2.44 but falls outside an inventory that records 2.44 as the
+measured requirement. Keep that build private until a human reviews the
+changed scope.
+
 Before any public transfer, including an expiring upload:
 
 1. Have the designated reviewer check the grant, notices, build inputs,
@@ -28,7 +46,8 @@ Before any public transfer, including an expiring upload:
    The approval is a detached OpenSSH signature over the exact inventory
    bytes in namespace `gilt-redistribution-approved-v1`. Administrators
    must supply an independent allowed signers file with an exact principal
-   and public key for each authorized human. Remove revoked keys.
+   and public key for each authorized human. Use one principal per line.
+   The gate ignores wildcards and lists of principals. Remove revoked keys.
 2. Verify the [offline rebuild](rebuild-trial.md) against the intended
    revision. Check the diff for embedded third-party code, static libraries,
    new notices and changes to terms. ELF dependency names cannot establish
