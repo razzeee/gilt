@@ -96,6 +96,11 @@ class TrialPackage(unittest.TestCase):
             run("samples", trial / "examples/transfer.gilt")
             run("check", trial / "examples/transfer.gilt", "--edition", "1", "--json")
             run("lint", status=2)
+            node = subprocess.check_output(["node", "-p", "process.execPath"], text=True).strip()
+            (work / "node").symlink_to(node)
+            run("init", "counter", "--app", "counter")
+            frames = run("replay", "counter", "increment", "increment").splitlines()
+            self.assertEqual([json.loads(frame)["state"] for frame in frames], [0, 1, 2])
             subprocess.run([*PACKAGE, "check", output], cwd=work, check=True)
             for key in ("runtime", "capabilities", "entries", "version", "revision"):
                 with self.subTest(key=key):

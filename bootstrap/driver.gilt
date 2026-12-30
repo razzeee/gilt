@@ -82,6 +82,7 @@ program {
         print("gilt --version");
         print("gilt -V");
         print("gilt skills");
+        print("gilt init DIR --app counter|checklist|catalog");
         print("gilt replay PROJECT [BUTTON ...]");
         print("gilt build PROJECT --target native [--target web] --out DIR [--json]");
         print("gilt build PROJECT --target web --out DIR [--json]");

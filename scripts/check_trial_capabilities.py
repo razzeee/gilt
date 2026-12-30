@@ -149,12 +149,15 @@ def check_guidance(data, response):
         "--version", "--help", "samples keep.gilt", "check keep.gilt --json", "check FILE",
         "test FILE", "check FILE --edition 1", "test PATH", "verify",
         "prove FILE --baseline TRUSTED.json", "build --list-targets",
-        "replay examples/counter increment increment",
-        "replay examples/checklist checks__tests_passed",
-        "replay examples/catalog query=Tokyo query=missing query=",
-        "build examples/counter --target native --out desktop",
-        "build examples/counter --target web --out site-out",
-        "build examples/counter --target native --target web --out pair",
+        "init counter --app counter",
+        "replay counter increment increment",
+        "init checklist --app checklist",
+        "init catalog --app catalog",
+        "replay checklist checks__tests_passed",
+        "replay catalog query=Tokyo query=missing query=",
+        "build counter --target native --out desktop",
+        "build counter --target web --out site-out",
+        "build counter --target native --target web --out pair",
     }
     for request in re.findall(r"(?:^[ \t]*|`)gilt ([^`\n]+)", SKILL.read_text(), re.M):
         if request.split()[0] not in commands or request not in reviewed:
@@ -194,6 +197,7 @@ def check_operations(data):
         "-V": "none",
         "skills": "none",
         "init [PATH]": "none",
+        "init DIR --app counter|checklist|catalog": "none",
         "test [PATH]": "examples only",
         "verify [PATH]": "format, types, lint, examples and inline proof against the contract map",
         "samples SOURCE": "examples only",
@@ -239,6 +243,8 @@ def check_limits(data):
         "-V": "Same as --version.",
         "skills": "Print the standalone guide and offline example.",
         "init [PATH]": "Create an edition 1 project with sample contracts and trusted examples.",
+        "init DIR --app counter|checklist|catalog":
+            "Create a new directory with the selected application and reviewed contracts.",
         "check FILE": "Put the file first. Skip named examples.",
         "test FILE": "Put the file first. Passing examples cannot complete an inconclusive check.",
         "check [PATH]": "Select an edition 1 project or part of it. For one file use --edition 1, --jsonl or check --json FILE.",
@@ -335,6 +341,7 @@ def check_requirements(data):
     build = ["Z3", "sha256sum", "selected build tools"]
     requirements = {
         "verify [PATH]": ["Z3", git],
+        "init DIR --app counter|checklist|catalog": ["Node.js"],
         "replay PROJECT [BUTTON ...]": ["Node.js"],
         "build PROJECT --target native --out DIR": ["Node.js", "Z3", "GCC", "pkg-config", "GTK 4 development files"],
         "build PROJECT --target web --out DIR": ["Node.js", "Z3"],
@@ -593,6 +600,17 @@ def check_guide(data, guide):
         raise ValueError("stale trial guide: review the inventory and run with --write-guide")
 
 
+def render_starters():
+    starters = {}
+    for name in ("counter", "checklist", "catalog"):
+        root = ROOT / "examples" / name
+        files = ["gilt.json", "contracts.json", "src/main.gilt"]
+        if name == "catalog":
+            files.append("results.json")
+        starters[name] = {file: (root / file).read_text() for file in files}
+    return json.dumps(starters, ensure_ascii=False, indent=2) + "\n"
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--write-guide", action="store_true")
@@ -604,11 +622,15 @@ def main():
             response = render_guidance(response)
         check(data, response)
         guide = GUIDE.read_text()
+        starters = ROOT / "bootstrap/application-starters.json"
         if args.write_guide:
             RESPONSE.write_text(response)
             GUIDE.write_text(render_guide(data))
+            starters.write_text(render_starters())
         else:
             check_guide(data, guide)
+            if starters.read_text() != render_starters():
+                raise ValueError("stale application starters: review the examples and run with --write-guide")
     except (OSError, KeyError, TypeError, ValueError) as error:
         raise SystemExit(f"trial capabilities: {error}") from error
 

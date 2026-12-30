@@ -696,7 +696,8 @@ int main(int argc, char **argv) {
     struct stat project;
     int application = argc > 3 && !strcmp(argv[1], "build") && argv[2][0] != '-' &&
         !stat(argv[2], &project) && S_ISDIR(project.st_mode);
-    if (application || (argc > 1 && !strcmp(argv[1], "replay"))) {
+    int starter = argc > 3 && !strcmp(argv[1], "init") && !strcmp(argv[3], "--app");
+    if (application || starter || (argc > 1 && !strcmp(argv[1], "replay"))) {
         char runner[PATH_MAX];
         if (snprintf(runner, sizeof runner, "%s/application.mjs", root) >= (int)sizeof runner)
             fail("cannot locate application runner");

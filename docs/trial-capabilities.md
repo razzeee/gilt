@@ -111,6 +111,7 @@ Exhaustive checks cover bool, u8, i8, u16, i16 with at most 65,536 combinations 
 | `-V` | human | none | none | Same as --version. |
 | `skills` | human | none | none | Print the standalone guide and offline example. |
 | `init [PATH]` | human, json, jsonl | none | none | Create an edition 1 project with sample contracts and trusted examples. |
+| `init DIR --app counter|checklist|catalog` | human | Node.js | none | Create a new directory with the selected application and reviewed contracts. |
 | `check FILE` | human, json | none | exhaustive | Put the file first. Skip named examples. |
 | `test FILE` | human, json | none | exhaustive and examples | Put the file first. Passing examples cannot complete an inconclusive check. |
 | `check [PATH]` | human, json, jsonl | none | types only | Select an edition 1 project or part of it. For one file use --edition 1, --jsonl or check --json FILE. |

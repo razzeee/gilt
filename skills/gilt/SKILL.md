@@ -35,6 +35,13 @@ compiler path. Leave `PATH`, project files and the active launcher alone.
 
 ### Replay an application
 
+With the installed standalone compiler and Node.js 22 or later, run
+`gilt init counter --app counter` in an empty directory. Use `counter`
+in place of `examples/counter` below. The other starters are `checklist`
+and `catalog`. The reference compiler does not build application projects.
+Use `gilt lsp` for source errors and `gilt build counter --target web
+--out site-out --json` for handler and service diagnostics.
+
 With Node.js, run `second/gilt-driver replay examples/counter increment increment`
 in the repository. The driver prints one JSON line per committed state and
 view. Expect 0, 1 and 2. Use `second/gilt-driver verify examples/counter`

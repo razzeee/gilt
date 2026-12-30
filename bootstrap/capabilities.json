@@ -85,6 +85,12 @@
       "proof": "none",
       "limits": "Create an edition 1 project with sample contracts and trusted examples."
     },
+    "init DIR --app counter|checklist|catalog": {
+      "formats": ["human"],
+      "requires": ["Node.js"],
+      "proof": "none",
+      "limits": "Create a new directory with the selected application and reviewed contracts."
+    },
     "check FILE": {
       "formats": ["human", "json"],
       "requires": [],

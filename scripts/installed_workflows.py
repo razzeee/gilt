@@ -325,7 +325,8 @@ def command_cases():
     file_only_usage = digest("35f61636d0aa302180ad31c37b251e4db25a816532df421cdcada8bbba0d9494")
 
     def usage(text):
-        prefix = "gilt --version\ngilt -V\ngilt skills\ngilt replay PROJECT [BUTTON ...]\n"
+        prefix = "gilt --version\ngilt -V\ngilt skills\ngilt init DIR --app counter|checklist|catalog\n"
+        prefix += "gilt replay PROJECT [BUTTON ...]\n"
         prefix += "gilt build PROJECT --target native [--target web] --out DIR [--json]\n"
         prefix += "gilt build PROJECT --target web --out DIR [--json]\n"
         if not text.startswith(prefix):

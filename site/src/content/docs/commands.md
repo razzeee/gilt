@@ -1362,14 +1362,46 @@ exits successfully, the two stages contain identical files. `diff` does
 not compare permissions. Both stages could share a compiler bug. Omit
 `--backend direct` for the independent GCC rebuild.
 
-## Open an application on Linux
+## Create an application with the installed compiler
 
-On Linux x86-64, install Node.js, Z3, GCC, pkg-config and the GTK 4 development
-files. Use the standalone compiler in the gilt repository. Choose a new output
-directory.
+Use the standalone Linux x86-64 compiler. If you rebuilt it, use the path
+to `gilt-driver` wherever these examples say `gilt`. Install Node.js 22 or
+later for project creation and replay. Builds also need Z3 and `sha256sum`.
+Start in an empty directory. You need neither a checkout nor Rust.
 
 ```sh
-gilt build examples/counter --target native --out desktop
+gilt --help
+gilt skills
+gilt init counter --app counter
+gilt replay counter increment increment
+```
+
+Expect three JSON lines with counts of 0, 1 and 2. Replay runs the selected
+actions without proving the source. Keep `counter/contracts.json` unchanged
+when editing `counter/src/main.gilt`. Choose a new directory for each build.
+
+| Output | Standalone compiler | Rust reference compiler |
+| --- | --- | --- |
+| Application window or site | `--target native`, `--target web` or both | Rejects the `application` manifest field in CLI version 2 |
+| Native executable or library without a UI | Executable or object file | Executable, object file, static or shared library |
+| JavaScript or Wasm module | `--target web` or `--target wasm` for a source file | `--target web` or `--target wasm` for a source file |
+
+`--target wasm` and `--target all` do not select application hosts.
+`gilt build --list-targets` describes ordinary builds. Check for the
+`init DIR --app` line in `gilt --help` to identify application support.
+
+To check the editor, start `gilt lsp` as your language server. In the
+body of `text_count`, replace `count` with `missing`. Expect an unknown
+variable diagnostic. Undo the edit and check that the diagnostic clears.
+Use `build` with `--json` for handler and service errors. Each source
+diagnostic includes the file and byte offsets `start` and `end`.
+
+## Open an application on Linux
+
+Install GCC, pkg-config and the GTK 4 development files.
+
+```sh
+gilt build counter --target native --out desktop
 ./desktop/program
 ```
 
@@ -1380,11 +1412,10 @@ The count should change to 2. These steps check the desktop controls.
 
 ## Open an application in a browser
 
-With the standalone compiler, Node.js and Z3, run these commands in the gilt
-repository. Choose a new output directory.
+Use Python 3 to serve the generated files over HTTP.
 
 ```sh
-gilt build examples/counter --target web --out site-out
+gilt build counter --target web --out site-out
 python3 -m http.server --bind 127.0.0.1 --directory site-out
 ```
 
@@ -1398,7 +1429,7 @@ before it writes the site.
 With the Linux dependencies above, choose a new output directory:
 
 ```sh
-gilt build examples/counter --target native --target web --out pair --json
+gilt build counter --target native --target web --out pair --json
 ./pair/native/program
 python3 -m http.server --bind 127.0.0.1 --directory pair/web
 ```
@@ -1411,7 +1442,8 @@ host separately. `--json` prints the receipt on success or diagnostics on failur
 
 ## Try the release checklist
 
-Use `examples/checklist` in either build command above. Choose a fresh
+Run `gilt init checklist --app checklist` and replace `counter` with
+`checklist` in either build command above. Choose a fresh
 output directory. Tab between switches and press Space to toggle each
 one. At 4 of 4, activate Publish. Turn off any switch. Progress should
 return to 3 of 4, Publish should become unavailable and the Published
@@ -1420,7 +1452,7 @@ message should disappear.
 To check the first switch without opening a window, run:
 
 ```sh
-gilt replay examples/checklist checks__tests_passed
+gilt replay checklist checks__tests_passed
 ```
 
 In the second view, the switch has `checked: true` and the progress
@@ -1428,7 +1460,8 @@ value is 1. Replay checks the state and view for the actions you supply.
 
 ## Search the local catalog
 
-Use `examples/catalog` in either counter build command above. Choose a
+Run `gilt init catalog --app catalog` and replace `counter` with `catalog`
+in either build command above. Choose a
 fresh output directory. Enter `東京` and press Enter. The link should read
 `東京 <Tokyo> & its gardens`. Search for `missing` to see an empty list.
 Clear the field and click Search to see all books. Matching is case-sensitive.
@@ -1436,7 +1469,7 @@ Clear the field and click Search to see all books. Matching is case-sensitive.
 To check the same submissions without opening a window, run:
 
 ```sh
-gilt replay examples/catalog query=東京 query=missing query=
+gilt replay catalog query=東京 query=missing query=
 ```
 
 The four JSON lines show the initial view and each submitted result.

@@ -127,7 +127,9 @@ scripts/dev python3 scripts/check_trial_capabilities.py
 
 The first check prints the compiler version if the files agree. The other
 commands embed the version and [standalone skill](../skills/gilt-standalone/SKILL.md)
-in the driver and check them against the trial inventory. The reference
+in the driver and check them against the trial inventory. `--write-guide`
+also copies the counter, checklist and catalog projects into the installed
+starter bundle. Review changes to their contract files separately. The reference
 build rejects a mismatch with `Cargo.toml`. Rebuilds use the committed
 version regardless of the build date. A release leaves the language
 edition, CLI compatibility version and artifact ABI unchanged.

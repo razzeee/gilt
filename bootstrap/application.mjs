@@ -249,6 +249,22 @@ export function mount(model, api, commit) {
     };
 }
 
+function init(project, args) {
+    const starters = JSON.parse(readFileSync(join(stage, "application-starters.json"), "utf8"));
+    const name = args[1];
+    if (project.startsWith("-") || args.length !== 2 || !Object.hasOwn(starters, name))
+        throw Error("usage: gilt init DIR --app counter|checklist|catalog");
+    mkdirSync(project);
+    try {
+        mkdirSync(join(project, "src"));
+        for (const [file, contents] of Object.entries(starters[name]))
+            writeFileSync(join(project, file), contents, {flag: "wx"});
+    } catch (error) {
+        rmSync(project, {recursive: true, force: true});
+        throw error;
+    }
+}
+
 function build(project, args) {
     const targets = [];
     let output;
@@ -323,7 +339,8 @@ async function replay(project, buttons) {
 if (process.argv[1] === runner) {
     const [, , command, project, ...args] = process.argv;
     try {
-        if (command === "build") build(project, args);
+        if (command === "init") init(project, args);
+        else if (command === "build") build(project, args);
         else await replay(project, args);
     } catch (error) {
         if (command === "build" && args.includes("--json")) {

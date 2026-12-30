@@ -1485,7 +1485,7 @@ fn check(x:u64)->u64
             with self.subTest(args=args):
                 help_text = run(driver, *args, cwd=self.work, env=env, check=True)
                 self.assertEqual(help_text.stderr, "")
-                for request in ("--version", "-V", "skills"):
+                for request in ("--version", "-V", "skills", "init DIR --app counter|checklist|catalog"):
                     self.assertIn(f"gilt {request}", help_text.stdout.splitlines())
                 for command in ("bootstrap", "rebuild", "init", "check", "test", "verify", "workspace", "build"):
                     self.assertIn(f"gilt {command} ", help_text.stdout)
@@ -1781,6 +1781,44 @@ process.on('beforeExit', () => {
         self.trusted = self.work / "reviewed.gilt"
         self.out = self.work / "app"
 
+    def test_installed_application_starters(self):
+        for name in ("counter", "checklist", "catalog"):
+            project = self.work / name
+            command = (self.tool, "init", name, "--app", name)
+            run(*command, cwd=self.work, check=True)
+            example = ROOT / "examples" / name
+            for path in ("gilt.json", "contracts.json", "src/main.gilt"):
+                self.assertEqual((project / path).read_bytes(), (example / path).read_bytes())
+            run(self.tool, "replay", name, cwd=self.work, check=True)
+            source = project / "src/main.gilt"
+            source.write_text("keep my changes")
+            self.assertEqual(run(*command, cwd=self.work).returncode, 2)
+            self.assertEqual(source.read_text(), "keep my changes")
+        bad = run(self.tool, "init", "bad", "--app", "unknown", cwd=self.work)
+        self.assertEqual(bad.returncode, 2)
+        self.assertIn("counter", bad.stderr)
+        self.assertFalse((self.work / "bad").exists())
+
+    def test_application_target_refusals(self):
+        project = self.work / "counter"
+        run(self.tool, "init", project, "--app", "counter", check=True)
+        for target in ("wasm", "all"):
+            result = run(self.tool, "build", project, "--target", target, "--out", self.out, "--json")
+            self.assertEqual(result.returncode, 2)
+            issue, = json.loads(result.stdout)["diagnostics"]
+            self.assertEqual(issue["message"], f"unsupported application target: {target}")
+            self.assertFalse(self.out.exists())
+
+    def test_reference_refuses_application_projects(self):
+        reference = self.reference()
+        for target in ("native", "web"):
+            result = run(reference, "--cli-version", "2", "build", ROOT / "examples/counter",
+                         "--target", target, "--out", self.out, "--json")
+            self.assertEqual(result.returncode, 2)
+            issue, = json.loads(result.stdout)["results"]
+            self.assertIn("unknown field `application`", issue["detail"])
+            self.assertFalse(self.out.exists())
+
     def test_application_replay(self):
         project = ROOT / "examples/counter"
         result = run(self.tool, "replay", project, "increment", "increment", check=True)
@@ -1814,7 +1852,8 @@ process.on('beforeExit', () => {
                          run("pkg-config", "--exists", "gtk4").returncode == 0,
                          "requires GTK 4 development files")
     def test_application_build_pair(self):
-        project = shutil.copytree(ROOT / "examples/counter", self.work / "counter")
+        project = self.work / "counter"
+        run(self.tool, "init", project, "--app", "counter", check=True)
         result = run(self.tool, "build", project, *NATIVE_WEB, "--out", self.out, "--json", check=True)
         report = json.loads(result.stdout)
         self.assertEqual(report, json.loads((self.out / "build.json").read_text()))
@@ -2333,6 +2372,20 @@ fn button_play(state: u8) -> u8 { if (state == 3) { 9 } else { 7 } }
                     })
                     if broken:
                         self.check_editor_requests(send, receive, caps, uri, encoding or "utf-16")
+                    if encoding is None:
+                        source = ROOT / "examples/counter/src/main.gilt"
+                        text = source.read_text()
+                        bad = text.replace("\n    count\n", "\n    missing\n")
+                        document.update(uri=source.as_uri(), version=1, text=bad)
+                        send("textDocument/didOpen", {"textDocument": document})
+                        error, = receive()["params"]["diagnostics"]
+                        self.assertEqual(error["data"]["message"], "unknown variable `missing`")
+                        self.assertEqual(error["data"]["start"], bad.index("missing"))
+                        send("textDocument/didChange", {
+                            "textDocument": {"uri": source.as_uri(), "version": 2},
+                            "contentChanges": [{"text": text}],
+                        })
+                        self.assertEqual(receive()["params"], dict(uri=source.as_uri(), version=2, diagnostics=[]))
                     send("shutdown", request=0)
                     self.assertEqual(receive(), {"jsonrpc": "2.0", "id": 0, "result": None})
                     send("textDocument/didClose", {"textDocument": {"uri": uri}})

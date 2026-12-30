@@ -36,33 +36,38 @@ repeat both commands. Both should fail at 255.
 
 ## Replay an application
 
-With Node.js and the repository examples, run
-`gilt replay examples/counter increment increment`. Each JSON line contains
+With Node.js 22 or later, run `gilt init counter --app counter` in an
+empty directory. Substitute `checklist` or `catalog` for the starter name
+to try another application. Only the standalone compiler supports these
+projects. Use `native` and `web` for applications. Wasm builds modules.
+
+Run `gilt replay counter increment increment`. Each JSON line contains
 the committed state and view. Expect counts of 0, 1 and 2. Replay checks
 the selected actions. It does not prove a contract or open a window.
 
-For a form, pass the field ID and its value together. Try
-`gilt replay examples/catalog query=Tokyo query=missing query=`.
+For a form, pass the field ID and its value together. Run
+`gilt init catalog --app catalog` and
+`gilt replay catalog query=Tokyo query=missing query=`.
 Expect one book, no books and all books after the initial view.
 
 On Linux x86-64, install Node.js, Z3, GCC, pkg-config and the GTK 4
-development files. Run `gilt build examples/counter --target native --out desktop`
-in the repository. Run `./desktop/program` with the GTK 4 runtime in a
+development files. Run `gilt build counter --target native --out desktop`.
+Run `./desktop/program` with the GTK 4 runtime in a
 Wayland or X11 session. Tab to Increment and press Space. The count becomes 1.
 
-With Node.js and Z3, run `gilt build examples/counter --target web --out site-out` with a new
+With Node.js and Z3, run `gilt build counter --target web --out site-out` with a new
 output directory. Serve it with `python3 -m http.server --bind 127.0.0.1
 --directory site-out`. Open `http://127.0.0.1:8000/`. Tab to Increment and
 press Enter. Count should change from 0 to 1.
 
-Run `gilt build examples/counter --target native --target web --out pair`
+Run `gilt build counter --target native --target web --out pair`
 to publish both after project verification. Run `./pair/native/program` and
 serve `pair/web`. Read `pair/build.json` for the source proof and each
 target's services and limits. Use a new directory. Add `--json` for the
 receipt or diagnostics on stdout.
 
-Use `examples/checklist` in either build command to try switches and
-progress. Run `gilt replay examples/checklist checks__tests_passed`.
+Run `gilt init checklist --app checklist` and use `checklist` in either
+build command. Run `gilt replay checklist checks__tests_passed`.
 Expect one completed check and a disabled Publish button. In the window
 or browser, turn on all four switches, activate Publish and turn one
 switch off. The Published message should disappear.
