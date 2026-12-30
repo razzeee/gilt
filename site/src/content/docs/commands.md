@@ -1187,9 +1187,19 @@ With the installed self-hosted compiler and Node.js, try this in a fresh directo
 mkdir src
 cat > src/prices.gilt <<'EOF'
 //! Prices and discounts.
-fn valid(x: u8) -> bool { x <= 50 }
+
+fn valid(x: u8) -> bool
+{
+    (x <= 50)
+}
+
 /// Return the discount percentage unchanged.
-fn discount(x: u8) -> u8 requires valid(x); ensures result == x; { x }
+fn discount(x: u8) -> u8
+    requires valid(x);
+    ensures (result == x);
+{
+    x
+}
 EOF
 cat > gilt.json <<'EOF'
 {
@@ -1238,9 +1248,10 @@ version 1 without writing the page. Both formats show `prices.discount`,
 its `u8` range of 0 through 255 and its `valid(x)` precondition.
 Source offsets count bytes, with the end excluded.
 
-Write the module overview on leading `//!` lines and put `///` lines
-directly above each public function. These lines describe the API in the
-author's words. Only the declared contract determines the proof obligation.
+Write the module overview on leading `//!` lines followed by one blank
+line. Put `///` lines directly above each public function. These lines
+describe the API in the author's words. Only the declared contract
+determines the proof obligation.
 
 Check `exports["prices.discount"].proof.status` even when the command
 succeeds. `verified` means the inline proof covered the current contract
@@ -1298,10 +1309,12 @@ both fields.
 
 #### Show a test beside a function
 
-Append a test to `src/prices.gilt`:
+Leave one blank line after the last function in `src/prices.gilt` and append:
 
 ```gilt
-test boundary { discount(50) == 50 }
+test boundary {
+    (discount(50) == 50)
+}
 ```
 
 Add this field inside `package` in `gilt.json`:
