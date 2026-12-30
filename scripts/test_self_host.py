@@ -43,6 +43,177 @@ def check_stage(stage):
 
 
 class SelfHost(PackageRelease, unittest.TestCase):
+    @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
+                         "requires Linux x86-64")
+    def test_native_sharedlib(self):
+        reviewed = ("fn echo(x:u8)->u8 requires x>0; ensures result==x; {x}\n"
+                    "fn flag(x:bool)->bool ensures result; {true}\n"
+                    "fn maybe(x:Option<u8>)->Option<u8> {x}\n")
+        self.trusted.write_text(reviewed)
+        self.source.write_text(reviewed)
+        args = (self.tool, "build", self.source, "--baseline", self.trusted,
+                "--emit", "sharedlib", "--out", self.out, "--json")
+        report = json.loads(run(*args, check=True).stdout)
+        self.assertEqual(report["source_proof"]["status"], "passed")
+        self.assertEqual(report, json.loads((self.out / "build.json").read_bytes()))
+        self.assertEqual([a["path"] for a in report["artifacts"]], ["libprogram.so", "program.h"])
+        for artifact in report["artifacts"]:
+            self.assertEqual(artifact["abi"], "x86_64-linux-sysv-gilt-v1")
+            self.assertEqual(artifact["execution"], "not-run")
+            self.assertEqual(artifact["translation_validation"], "not-run")
+            data = (self.out / artifact["path"]).read_bytes()
+            self.assertEqual(artifact["sha256"], hashlib.sha256(data).hexdigest())
+        library = self.out / "libprogram.so"
+        symbols = run("nm", "-D", "--defined-only", library, check=True).stdout
+        self.assertEqual(sorted(line.split()[-1] for line in symbols.splitlines()),
+                         ["gilt_abi_version", "gilt_v1_echo", "gilt_v1_flag", "gilt_v1_maybe"])
+        self.assertNotIn("TEXTREL", run("readelf", "-d", library, check=True).stdout)
+        client = """#include "program.h"
+#include <dlfcn.h>
+#include <stddef.h>
+#include <string.h>
+typedef int32_t (*call)(uint8_t, uint8_t *);
+typedef uint32_t (*version)(void);
+_Static_assert(_Generic(&gilt_abi_version, version: 1), "version signature");
+_Static_assert(sizeof(gilt_tagged_v1) == 16 && _Alignof(gilt_tagged_v1) == 8, "layout");
+_Static_assert(offsetof(gilt_tagged_v1, payload) == 8, "payload");
+int main(void) {
+    void *lib = dlopen("./libprogram.so", RTLD_NOW | RTLD_LOCAL);
+    if (!lib) return 1;
+    version abi = dlsym(lib, "gilt_abi_version");
+    if (!abi || abi() != 1) return 2;
+    call echo = dlsym(lib, "gilt_v1_echo"), flag = dlsym(lib, "gilt_v1_flag");
+    int32_t (*maybe)(gilt_tagged_v1, gilt_tagged_v1 *) = dlsym(lib, "gilt_v1_maybe");
+    if (!echo || !flag || !maybe) return 3;
+    uint8_t out = 17;
+    if (echo(1,NULL) != 1 || echo(0,&out) != 2 || out != 17) return 4;
+    for (int i = 2; i <= 255; ++i)
+        if (flag(i,&out) != 1 || out != 17) return 5;
+    for (int i = 0; i <= 1; ++i)
+        if (flag(i,&out) || out != 1) return 6;
+    for (int i = 255; i > 0; --i)
+        if (echo(i,&out) || out != i) return 7;
+    gilt_tagged_v1 value = {1,{0},17}, before = value;
+    gilt_tagged_v1 bad[] = {{2,{0},0},{1,{1},1},{0,{0},1},{1,{0},256}};
+    for (int i = 0; i < 4; ++i)
+        if (maybe(bad[i],&value) != 1 || memcmp(&before,&value,16)) return 8;
+    gilt_tagged_v1 good = {1,{0},255};
+    if (maybe(good,&value) || memcmp(&good,&value,16)) return 9;
+    return dlclose(lib);
+}
+"""
+        run("gcc", "-std=c11", "-Werror", "-x", "c", "-", "-ldl", "-o", "host",
+            cwd=self.out, input=client, check=True)
+        run("./host", cwd=self.out, check=True)
+        self.source.write_text(reviewed.replace(" {x}", " {42}", 1))
+        refused = run(*args[:-2], self.work / "failed", "--json")
+        self.assertEqual(refused.returncode, 1, refused)
+        self.assertFalse((self.work / "failed").exists())
+        other = self.work / "faulty"
+        other.mkdir()
+        for symbol, value, status in (("other", "x", 3), ("echo", "42", 7)):
+            fault = f"""#include "program.h"
+uint32_t gilt_abi_version(void) {{ return 1; }}
+int32_t gilt_v1_{symbol}(uint8_t x,uint8_t *out) {{
+    if (!out) return 1;
+    if (!x) return 2;
+    *out = {value};
+    return 0;
+}}
+int32_t gilt_v1_flag(uint8_t x,uint8_t *out) {{
+    if (x > 1) return 1;
+    *out = 1;
+    return 0;
+}}
+int32_t gilt_v1_maybe(gilt_tagged_v1 x,gilt_tagged_v1 *out) {{ return 1; }}
+"""
+            run("gcc", "-I", self.out, "-shared", "-fPIC", "-x", "c", "-", "-o",
+                other / library.name, input=fault, check=True)
+            self.assertEqual(run(self.out / "host", cwd=other).returncode, status)
+        run("./host", cwd=self.out, check=True)
+
+    @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
+                         "requires Linux x86-64")
+    def test_runtime_shared_transfer(self):
+        source = ROOT / "examples/transfer_result.gilt"
+        run(self.tool, "runtime", source, "--emit", "sharedlib", "--out", self.out, check=True)
+        library = self.out / "libprogram.so"
+        checked = run(sys.executable, ROOT / "scripts/check_transfer_native.py", library, check=True)
+        self.assertEqual(json.loads(checked.stdout)["cases_checked"], 9)
+        report = json.loads((self.out / "build.json").read_bytes())
+        self.assertIsNone(report["source_proof"])
+        self.assertEqual(report["evidence_kind"], "runtime-checks-only")
+        self.assertEqual(report["source_sha256"], hashlib.sha256(source.read_bytes()).hexdigest())
+        self.assertEqual(report["artifacts"][0]["execution"], "not-run")
+        self.assertEqual(report["artifacts"][0]["translation_validation"], "not-run")
+
+    def test_runtime_shared_layout(self):
+        self.source.write_text("""record Item { sku: u64, count: u8 }
+enum Failure { Missing, Full(Item), Locked(bool) }
+record Reply { outcome: Option<Result<Item, Failure>> }
+fn wrap(x: Result<Item, Failure>) -> Reply { Reply { outcome: Some(x) } }
+fn count(r: Reply) -> u8 {
+    match r.outcome {
+        None => 0,
+        Some(x) => match x {
+            Ok(item) => item.count,
+            Err(e) => match e { Locked(flag) => 1, Full(old) => old.count, Missing => 0 }
+        }
+    }
+}
+fn restock(item: Item) -> Item { Item { count: item.count + 1, ..item } }
+""")
+        run(self.tool, "runtime", self.source, "--emit", "sharedlib", "--backend", "c",
+            "--out", self.out, check=True)
+        client = """#include "program.h"
+#include <assert.h>
+#include <string.h>
+_Static_assert(GILT_V2_INPUT_WORDS_wrap == 4 && GILT_V2_OUTPUT_WORDS_wrap == 5, "words");
+int main(void) {
+    uint64_t item[] = {UINT64_MAX,255};
+    assert(gilt_v2_restock(item,2,item,2) == 2 && item[0] == UINT64_MAX && item[1] == 255);
+    item[1] = 254;
+    assert(!gilt_v2_restock(item,2,item,2) && item[0] == UINT64_MAX && item[1] == 255);
+    uint64_t out[5], count, full[] = {1,1,UINT64_MAX,7}, expected[] = {1,1,1,UINT64_MAX,7};
+    assert(!gilt_v2_wrap(full,4,out,5) && !memcmp(out,expected,sizeof out));
+    assert(!gilt_v2_count(out,5,&count,1) && count == 7);
+    uint64_t invalid[][4] = {{2,0,0,0},{1,3,0,0},{1,2,2,0},{0,0,256,0},
+                             {1,1,0,256},{1,0,1,0},{0,0,1,1}};
+    for (size_t i = 0; i < sizeof invalid / sizeof *invalid; ++i) {
+        assert(gilt_v2_wrap(invalid[i],4,out,5) == 1 && !memcmp(out,expected,sizeof out));
+    }
+    assert(gilt_v2_wrap(NULL,4,out,5) == 1 && gilt_v2_wrap(full,4,NULL,5) == 1);
+    assert(gilt_v2_wrap(full,3,out,5) == 1 && gilt_v2_wrap(full,4,out,6) == 1);
+    assert(!memcmp(out,expected,sizeof out));
+    uint64_t ok[] = {0,UINT64_MAX,255,0}, success[] = {1,0,UINT64_MAX,255,0};
+    assert(!gilt_v2_wrap(ok,4,out,5) && !memcmp(out,success,sizeof out));
+    assert(!gilt_v2_count(out,5,&count,1) && count == 255);
+}
+"""
+        run("gcc", "-std=c11", "-Werror", "-x", "c", "-", "-x", "none", "./libprogram.so",
+            "-o", "host", cwd=self.out, input=client, check=True)
+        run("./host", cwd=self.out, check=True)
+
+    def test_runtime_shared_rejections(self):
+        identity = "fn identity(x:u8)->u8 {x}"
+        for source, flags, expected in (
+            (identity, ["--verify"], "without --verify"),
+            (identity, ["--backend", "direct"], "C backend"),
+            ("record Empty {} fn f(x:Empty)->Empty {x}", [], "1 to 1024"),
+            ("fn f(x:u8)->u8 ensures result==0; {x}", [], "contracts"),
+            ("fn f(x:u8)->u8 {f(x)}", [], "recursion"),
+            ("fn f(x:i8)->i8 {x}", [], "u8"),
+            ("fn f(x:u16)->u16 {x}", [], "u8"),
+            ("fn f(x:u32)->u32 {x}", [], "u8"),
+            ((ROOT / "examples/inventory-lookup.gilt").read_text(), [], "generic"),
+        ):
+            result = self.work / "lib"
+            self.source.write_text(source)
+            failed = run(self.tool, "runtime", self.source, "--emit", "sharedlib", "--out", result, *flags)
+            self.assertEqual(failed.returncode, 2, failed)
+            self.assertIn(expected, failed.stderr)
+            self.assertFalse(result.exists())
+
     def test_enum_round_trip(self):
         source = (ROOT / "examples/inventory-error.gilt").read_text()
         self.source.write_text(" ".join(source.split()))
@@ -9102,7 +9273,7 @@ test uint64 {boolean(byte(2)<3)}"""
                   "--generate", self.out), "unsupported-proof", "--replay"),
                 ((*build, "--target", "both"), "unsupported-target", "--target native"),
                 ((*build, "--backend", "llvm"), "unsupported-backend", "--backend c"),
-                ((*build, "--emit", "sharedlib"), "unsupported-emit", "--emit exe"),
+                ((*build, "--emit", "sharedlib", "--backend", "c"), "unsupported-backend", "--backend direct"),
                 ((*build, "--target", "web", "--backend", "direct"), "unsupported-backend", "no native backend"),
                 ((*build, "--target", "native", "--emit", "module"), "unsupported-emit", "--emit module"),
                 ((*build, "--require-translation-validation"), "unsupported-proof", "native direct"),

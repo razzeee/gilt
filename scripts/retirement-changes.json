@@ -89,6 +89,14 @@
       "tool": "editor",
       "need": "Replace Rust language server navigation across direct imports. Read saved files and open revisions, resolve scoped bindings and validate each affected module before returning a rename.",
       "test": "scripts/test_self_host.py:test_installed_editor"
+    },
+    {
+      "before": "3bd4602eec0c5509090f4873dee10e6069b42d7e068a277a0c9d5a1c107a142e",
+      "after": "3662643530af9f3a00f933b53437c32fc1d31e10e12f3ae26988cf848599701a",
+      "kind": "feature",
+      "tool": "linux-x86_64",
+      "need": "Replace the Rust shared library builders for verified System V v1 callers and runtime v2 word buffers. Move target listing and translation errors to the response stage to keep the driver within the seed compiler limit. Check exports and calls with a C loader and the existing ctypes transfer client.",
+      "test": "scripts/test_self_host.py:test_native_sharedlib"
     }
   ]
 }

@@ -43,42 +43,7 @@ program {
     let help = (arg(3) == 2 && (arg_is(4,"-h") || arg_is(4,"--help"))) ||
         (arg(3) == 3 && arg_is(41,"--help") && (project || build || arg_is(4,"workspace")));
     let listing = build && arg(3) == 3 && arg_is(41,"--list-targets");
-    if invalid == 0 && listing {
-        if begin {
-            print("tools listed 9");
-            print("GILT_Z3 z3");
-            print("CC gcc");
-            print("- node");
-            print("- clang");
-            print("- wasm-ld");
-            print("- node");
-        } else {
-            print("exit 0");
-            let tool = 0;
-            lines(12) {
-                if tool == 0 { write("verification "); }
-                if tool == 1 {
-                    print("translation validation native exe direct linux-x86-64-u8-v1");
-                    print("JSON baseline available");
-                    write("native exe c ");
-                }
-                if tool == 2 {
-                    print("native object direct available x86_64-linux-sysv-gilt-v1");
-                    print("native staticlib direct available x86_64-linux-sysv-gilt-v1");
-                    print("native exe direct available x86_64-linux");
-                    print("native module unsupported");
-                    write("web module javascript ");
-                }
-                if tool == 3 { print("web exe unsupported"); write("wasm module c "); }
-                if byte(0) == 49 { write("available "); } else { write("missing "); }
-                let i = 1;
-                while i < length { emit(byte(i)); i = i+1; }
-                if tool == 3 || tool == 4 { write(", "); } else { emit(10); }
-                tool = tool+1;
-            }
-            print("wasm exe unsupported");
-        }
-    }
+    if invalid == 0 && listing { print("dispatch response listing"); }
     let guidance = arg(3) == 2 && (arg_is(4,"--version") || arg_is(4,"-V") || arg_is(4,"skills"));
     if invalid == 0 && guidance { print("dispatch response guidance"); }
     if invalid == 0 && help { print("dispatch response help"); }
@@ -249,6 +214,7 @@ program {
                             if arg_is(option,"module") { seen = 1; module = 1; }
                             if arg_is(option,"object") { seen = 1; object = 1; }
                             if arg_is(option,"staticlib") { seen = 1; object = 1; archive = 1; }
+                            if arg_is(option,"sharedlib") { seen = 1; object = 1; archive = 2; }
                         }
                         if (index == target_arg || index == backend_arg || index == emit_arg) && byte(0) == 45 { problem = 1; }
                     }
@@ -293,7 +259,7 @@ program {
             } else { if positional == 0 || reviewed == 0 || revision { problem = 1; } }
             if problem == 10 {
                 if web || wasm || module { unsupported = 8+(backend_arg != 0); }
-                else { unsupported = 10; if archive { unsupported = 12; } }
+                else { unsupported = 10; if archive { unsupported = 11+archive; } }
             }
             if problem == 11 { unsupported = 11; }
         }
@@ -908,11 +874,16 @@ program {
                 if archive { write("library"); } else { write("object"); }
                 write(" 0 "); print(budgets[0]);
             }
-            if header { print("run declaration 10 0 elf 0 $3 header"); }
-            if arg_is(1,"declaration") {
-                if archive { print("run compiled 18 0 elf 0 $3 staticlib"); }
-                else { print("run compiled 18 0 elf 0 $3 object"); }
+            if header {
+                write("run declaration 10 0 elf 0 $3 ");
+                if archive == 2 { print("sharedHeader"); } else { print("header"); }
             }
+            if arg_is(1,"declaration") {
+                if archive == 2 { print("run objects 4 0 elf 0 $3 sharedlib"); }
+                else { if archive { print("run compiled 18 0 elf 0 $3 staticlib"); }
+                else { print("run compiled 18 0 elf 0 $3 object"); } }
+            }
+            if arg_is(1,"objects") { print("execute compiled 4 9 30 18 - ld -shared --whole-archive @input -o @artifact"); }
         }
         if direct && object == 0 && ok {
             if arg_is(1,"native") { write("run lowered 3 0 pure $2 $1 direct 0 "); print(budgets[0]); }
@@ -1119,7 +1090,7 @@ program {
                         if k == 2 { emit(34); write("artifacts"); emit(34); write(":["); }
                         write("{");
                         emit(34); write("path"); emit(34); emit(58); emit(34);
-                        if archive && k == 2 { write("libprogram.a"); }
+                        if archive && k == 2 { if archive == 2 { write("libprogram.so"); } else { write("libprogram.a"); } }
                         else {
                             write("program");
                             if object { if k == 2 { write(".o"); } else { write(".h"); } }
@@ -1151,7 +1122,8 @@ program {
                         emit(34); emit(44);
                         if object {
                             emit(34); write("emit"); emit(34); write(":"); emit(34);
-                            if archive { write("staticlib"); } else { write("object"); }
+                            if archive == 2 { write("sharedlib"); }
+                            else { if archive { write("staticlib"); } else { write("object"); } }
                         }
                         else {
                             emit(34); write("startup"); emit(34); emit(58); emit(34);
@@ -1200,7 +1172,10 @@ program {
         }
         if arg_is(1,"publish") {
             write("publish published "); write(destination);
-            if archive { write(" 18 libprogram.a 10 program.h"); }
+            if archive {
+                if archive == 2 { write(" 18 libprogram.so 10 program.h"); }
+                else { write(" 18 libprogram.a 10 program.h"); }
+            }
             else {
                 if native { write(" 18 program"); }
                 if object { write(".o 10 program.h"); }
@@ -1446,6 +1421,7 @@ program {
             } else { if startup { write("native startup failed"); }
             else { if direct {
                 write("direct build failed");
+                if archive == 2 && arg_is(1,"compiled") { write(": check ld on PATH"); }
                 if header {
                     write(": unsupported object interface or body. Expected one u8 or bool identity or literal, or an Option or Result identity without requires");
                 }
@@ -2023,6 +1999,7 @@ program {
         if unsupported == 10 { print("objectBackend"); }
         if unsupported == 11 { print("validationScope"); }
         if unsupported == 12 { print("staticBackend"); }
+        if unsupported == 13 { print("sharedBackend"); }
     }
     if arg_is(1,"copied") && (obligation == 0 || ok) {
         if ok { print("run scanned 1 0 scan $0 0 0"); } else { error = 1; }
@@ -2256,6 +2233,7 @@ program {
         }
         print("failed; 0 tests passed");
     }
+    if error == 4 { print("dispatch response translationError"); error = 0; }
     if error {
         let failed = error == 5 && arg_is(2,"2") && count > 5 &&
             message[0] == 116 && message[1] == 101 && message[2] == 115 &&
@@ -2271,30 +2249,6 @@ program {
         if error == 6 { write("cannot compare formatted source"); }
         if error == 7 { write("source changed during formatting"); }
         if error == 8 { write("cannot write formatted source"); }
-        if error == 4 {
-            let lo = 0;
-            let hi = 0;
-            i = 0;
-            while i < count && message[i] != 32 { lo = lo*10+(message[i]-48); i = i+1; }
-            i = i+1;
-            while i < count && message[i] != 32 { hi = hi*10+(message[i]-48); i = i+1; }
-            i = i+1;
-            if i < count {
-                while i < count { emit(message[i]); i = i+1; }
-                write(" at bytes "); write(lo); write(".."); write(hi); write(": ");
-                let pos = 0;
-                lines(6) {
-                    i = 0;
-                    while i <= length && pos+i < hi {
-                        if pos+i >= lo {
-                            if i < length { emit(byte(i)); } else { emit(10); }
-                        }
-                        i = i+1;
-                    }
-                    pos = pos+length+1;
-                }
-            } else { write("translation failed"); }
-        }
         if error == 5 {
             if count && arg_is(2,"2") {
                 i = 0;
