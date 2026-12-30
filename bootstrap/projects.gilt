@@ -596,6 +596,14 @@ program {
                     named = head == 125779785511524;
                 }
             }
+            if verify == 0 && (arg_is(1,"caseTokens") || arg_is(1,"caseId")) {
+                lines(23) {
+                    let i = 0;
+                    let head = 0;
+                    while i < 6 && i < length { head = head*256+byte(i); i = i+1; }
+                    named = head == 125779785511524;
+                }
+            }
             if exhaustive == 0 && (arg_is(1,"scanned") || arg_is(1,"tokens")) {
                 if ok == 0 { problem = 8; } else {
                     if arg_is(1,"scanned") {
@@ -925,7 +933,11 @@ program {
                 if ok { print("run caseTokens 2 0 project tokens $3 $1"); } else { problem = 12; }
             }
             if arg_is(1,"caseTokens") {
-                if ok { write("run caseTests 11 0 pure $2 $1 tests 0 "); print(budgets[0]); }
+                if ok {
+                    write("run caseTests 11 0 ");
+                    if named { write("named $2 $1 trusted-tests 0 "); } else { write("pure $2 $1 tests 0 "); }
+                    print(budgets[0]);
+                }
                 else { problem = 12; }
             }
             if arg_is(1,"caseTests") {
@@ -947,7 +959,9 @@ program {
                 else { problem = 8; }
             }
             if arg_is(1,"caseId") {
-                write("run trustedIds 12 0 pure $2 $1 test-ids $18 "); print(budgets[0]);
+                write("run trustedIds 12 0 ");
+                if named { write("named $2 $1 trusted-ids $18 "); } else { write("pure $2 $1 test-ids $18 "); }
+                print(budgets[0]);
             }
             if arg_is(1,"restore") { print("assign restored 0 29"); }
             if arg_is(1,"restored") { print("run rescan 1 0 scan $0 0 0"); }
