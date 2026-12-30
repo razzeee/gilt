@@ -7931,6 +7931,14 @@ fn agreed(x:i8,y:int8)->i8 requires x==y; ensures result==x; ensures y==result; 
             rows = json.loads(result.stdout)["results"]
             self.assertEqual([r["id"] for r in rows[1:3]], [scope, "protected"])
             self.assertIn({"phase": "baseline", "status": "passed", "id": "src/main.gilt"}, rows)
+        refused = run(self.tool, *args, "--trusted-ref", "HEAD", "--out", "products", "--json", cwd=self.work)
+        self.assertEqual(refused.returncode, 2, refused)
+        self.assertIn("protected builds require", refused.stdout)
+        self.assertFalse((self.work / "products").exists())
+        (self.work / "src/main.gilt").write_text((self.work / "src/main.gilt").read_text().split("test seven")[0])
+        missing_example = run(self.tool, *args, "--trusted-ref", "HEAD", "--json", cwd=self.work)
+        self.assertEqual(missing_example.returncode, 1, missing_example)
+        self.assertIn("missing-source-examples", missing_example.stdout)
         (self.work / "expected.gilt").write_text("test changed {true}")
         result = run(self.tool, *args, "--trusted-ref", "HEAD", "--jsonl", cwd=self.work)
         self.assertEqual(result.returncode, 2, result)
@@ -7938,7 +7946,8 @@ fn agreed(x:i8,y:int8)->i8 requires x==y; ensures result==x; ensures y==result; 
 
     def test_versioned_symbolic_scope(self):
         self.source.write_text("fn keep(x:u8)->u8 ensures result==x; {x} test wrong {false}")
-        (self.work / "gilt.json").write_text('{"edition":1,"sources":["input.gilt"]}')
+        (self.work / "gilt.json").write_text(json.dumps({
+            "edition": 1, "sources": ["input.gilt"], "verify": {"proof": "required", "contracts": "absent.json"}}))
         for args, scope in ((("--cli-version", "2", "prove", "input.gilt"), "file"),
                             (("prove", "--cli-version", "2"), "project")):
             result = run(self.tool, *args, "--json", cwd=self.work)
@@ -7963,7 +7972,8 @@ fn agreed(x:i8,y:int8)->i8 requires x==y; ensures result==x; ensures y==result; 
         self.assertTrue(next(e["result"] for e in events if e["result"]["phase"] == "function")["counterexample_replayed"])
 
     def test_versioned_exhaustive_scope(self):
-        (self.work / "gilt.json").write_text('{"edition":1,"sources":["input.gilt"]}')
+        (self.work / "gilt.json").write_text(json.dumps({
+            "edition": 1, "sources": ["input.gilt"], "verify": {"proof": "required", "contracts": "absent.json"}}))
         for args in (("--cli-version", "2", "exhaustive"), ("exhaustive", "input.gilt", "--cli-version", "2"),
                      ("exhaustive",)):
             self.source.write_text("fn keep(x:u8)->u8 ensures result==x; {x} test wrong {false}")

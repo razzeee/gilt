@@ -1193,14 +1193,28 @@ program {
                 if issues[id] == 1 { write("inconclusive "); }
                 if issues[id] > 1 { write("failed "); }
                 if totals[id] == maximum { write("null"); } else { write(totals[id]); }
-                emit(32); print(admitted[id]);
+                emit(32); write(admitted[id]); emit(32); print(body[id]);
                 let k = 0;
                 while k < prefix { emit(name[k]); k = k+1; }
                 write("::");
             }
             let i = start[id];
             while i < stop[id] { emit(data[i]); i = i+1; }
-            if domains { emit(10); } else {
+            if domains {
+                emit(10);
+                let r = id+1;
+                let clause_index = 0;
+                while clause_index < body[id] {
+                    let k = lo[r];
+                    while k < hi[r] {
+                        if data[k] == 10 || data[k] == 13 { emit(32); } else { emit(data[k]); }
+                        k = k+1;
+                    }
+                    emit(10);
+                    r = next[r];
+                    clause_index = clause_index+1;
+                }
+            } else {
             if json { emit(34); write(","); emit(34); write("status"); emit(34); write(":"); emit(34); } else { write(": "); }
             if issues[id] == 0 { write("verified"); }
             if issues[id] == 1 { write("inconclusive"); }

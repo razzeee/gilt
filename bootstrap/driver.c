@@ -958,6 +958,11 @@ int main(int argc, char **argv) {
     if (request < 0) fail("cannot allocate request");
     char selection[PATH_MAX], parent[PATH_MAX], dir[PATH_MAX], current[PATH_MAX];
     char products[PATH_MAX] = {0};
+    struct reviewed_source {
+        struct reviewed_source *next;
+        int snapshot;
+        char path[];
+    } *reviewed = NULL, **tail = &reviewed, *pending = NULL;
     char manifest[32], boundary[32];
     FILE *selected = NULL;
     long long deadline = 0;
@@ -1058,12 +1063,30 @@ int main(int argc, char **argv) {
             if (index < 2 || index >= argc || other < 0 || other >= buffers)
                 fail("invalid file destination");
             code = write_file(argv[index], -1, files[other]);
+        } else if (sscanf(line, "rememberSource %31s", state) == 1) {
+            struct reviewed_source *item = malloc(sizeof *item + strlen(current) + 1);
+            if (!item) fail("cannot remember source");
+            item->snapshot = memfd_create("source", MFD_CLOEXEC);
+            if (item->snapshot < 0 || lseek(files[0], 0, SEEK_SET) < 0 || copy(files[0], item->snapshot))
+                fail("cannot take source snapshot");
+            strcpy(item->path, current);
+            item->next = NULL;
+            *tail = item;
+            tail = &item->next;
+            code = 0;
         } else if (sscanf(line, "prepareProducts %31s %d", state, &index) == 2) {
             if (index < 2 || index >= argc || *staging) fail("invalid output directory");
             code = prepare_products(argv[index], products);
+            if (reviewed && selected) {
+                rewind(selected);
+                pending = reviewed;
+            }
         } else if (sscanf(line, "commitProducts %31s %d", state, &index) == 2) {
             if (index < 2 || index >= argc || !*products) fail("invalid output directory");
-            code = renameat2(AT_FDCWD, products, AT_FDCWD, argv[index], RENAME_NOREPLACE) ? 2 : 0;
+            code = pending != NULL;
+            for (struct reviewed_source *item = reviewed; item && !code; item = item->next)
+                code = !unchanged(item->path, item->snapshot);
+            if (!code && renameat2(AT_FDCWD, products, AT_FDCWD, argv[index], RENAME_NOREPLACE)) code = 2;
         } else if (sscanf(line, "product %31s %d %d %n", state, &index, &other, &offset) == 3) {
             if (!*products || index < 0 || index >= argc || other < 0 || other >= buffers)
                 fail("invalid product request");
@@ -1091,10 +1114,13 @@ int main(int argc, char **argv) {
             struct stat a, b;
             code = 2;
             if (ftruncate(files[other], 0)) fail("cannot reset product report");
-            if ((!index || (!stat(current, &a) && !lstat(argv[index], &b) && S_ISREG(b.st_mode) &&
+            if (reviewed && (!pending || strcmp(pending->path, current) || compare(pending->snapshot, files[0]))) {
+                code = 1;
+            } else if ((!index || (!stat(current, &a) && !lstat(argv[index], &b) && S_ISREG(b.st_mode) &&
                             (a.st_dev != b.st_dev || a.st_ino != b.st_ino))) &&
                 !write_file(input, -1, files[0]) && (index || !write_file(baseline, -1, files[33])))
                 code = run(root, args, files[other], 0, deadline);
+            if (pending) pending = pending->next;
             unlink(input);
             unlink(baseline);
         } else if (sscanf(line, "publish %31s %d %n", state, &index, &offset) == 2) {
@@ -1247,6 +1273,13 @@ int main(int argc, char **argv) {
                 code = load(path, files[0]);
                 if (!code) code = source_size(files[0], bytes, sizeof bytes);
             }
+        } else if (sscanf(line, "separateArgument %31s %d", state, &index) == 2) {
+            if (index < 2 || index >= argc) fail("invalid example argument");
+            struct stat a, b;
+            code = 2;
+            if (!stat(current, &a) && !lstat(argv[index], &b) && S_ISREG(b.st_mode) &&
+                (a.st_dev != b.st_dev || a.st_ino != b.st_ino))
+                code = load(argv[index], files[0]);
         } else if (sscanf(line, "separate %31s %d", state, &index) == 2 ||
                    sscanf(line, "relative %31s %d", state, &index) == 2) {
             if (index < 0 || index >= buffers) fail("invalid path buffer");
