@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import {execFileSync, spawn} from "node:child_process";
+import {execFileSync} from "node:child_process";
 import {once} from "node:events";
 import {readFileSync, writeFileSync} from "node:fs";
 import {createServer} from "node:http";
 import {join} from "node:path";
-import {createInterface} from "node:readline";
+import {serve} from "./applications/host.cjs";
 
 const [, , tool, project, out] = process.argv;
 const requests = [];
@@ -35,13 +35,27 @@ const path = join(project, "results.json");
 const service = {url: `http://127.0.0.1:${upstream.address().port}/search`,
     maxBytes: 512, maxRows: 1, timeoutMs: 1500};
 writeFileSync(path, JSON.stringify({...JSON.parse(readFileSync(path)), service}));
+const entry = join(project, "src/main.gilt");
+const baseline = join(project, "contracts.json");
+const contracts = JSON.parse(readFileSync(baseline));
+const additions = [
+    ["column_info", "u8", "8"],
+    ["row_info__header", "u8", "4"],
+    ["text_info__header__edition", "u8", "12"],
+    ["notice_info__available", "bool", "true"],
+    ["request_search", "bool", "(message == 2)", [["message", "u8"], ["retry", "bool"]]],
+];
+for (const [name, returns, expected, extra = []] of additions) {
+    const parameters = [["state", "u8"], ...extra];
+    const ensures = [`(result == ${expected})`];
+    contracts["src/main.gilt"].functions[name] = {parameters, returns, requires: [], ensures};
+}
+const details = readFileSync(new URL("./applications/details.gilt", import.meta.url), "utf8");
+writeFileSync(entry, readFileSync(entry, "utf8") + "\n" + details);
+writeFileSync(baseline, JSON.stringify(contracts));
 execFileSync(tool, ["build", project, "--target", "server", "--out", out]);
-const server = spawn(process.execPath, [join(out, "server.mjs"), "0"],
-    {stdio: ["ignore", "pipe", "inherit"]});
-const closed = once(server, "close");
+const {base, close} = await serve(out);
 try {
-    const lines = createInterface({input: server.stdout});
-    const {value: base} = await lines[Symbol.asyncIterator]().next();
     async function search(query, status = 200) {
         const response = await fetch(base + "?q=" + encodeURIComponent(query));
         const page = await response.text();
@@ -58,6 +72,9 @@ try {
         assert.doesNotMatch(page, /private upstream error|<li>/);
         assert.deepEqual(state(page), {query, failed: true});
     }
+    const idle = await search("");
+    assert.deepEqual(requests, []);
+    assert.match(idle, /class="column"[^>]*>.*class="row"[^>]*>.*Edition<output[^>]*>12<\/output>.*<\/div>.*Available/s);
     const a = search(first);
     const one = await held.get(first).promise;
     const b = search(second);
@@ -82,7 +99,6 @@ try {
     assert.deepEqual(requests, [first, second, "offline", ...errors, "slow"].map(query => ["/search", query]));
     assert.match(await search("missing"), /No books match missing\./);
 } finally {
-    server.kill();
     upstream.close();
-    await closed;
+    await close();
 }

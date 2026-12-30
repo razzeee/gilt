@@ -1,0 +1,29 @@
+fn column_info(state: u8) -> u8
+    ensures (result == 8);
+{
+    8
+}
+
+fn row_info__header(state: u8) -> u8
+    ensures (result == 4);
+{
+    4
+}
+
+fn text_info__header__edition(state: u8) -> u8
+    ensures (result == 12);
+{
+    12
+}
+
+fn notice_info__available(state: u8) -> bool
+    ensures (result == true);
+{
+    true
+}
+
+fn request_search(state: u8, message: u8, retry: bool) -> bool
+    ensures (result == (message == 2));
+{
+    (message == 2)
+}

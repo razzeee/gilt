@@ -71,8 +71,8 @@ export async function fetchRows({url, maxBytes, maxRows, timeoutMs}, query, sign
 export function mount(model, api, commit, transport = fetchRows, snapshot) {
     let state;
     let submitted = "";
-    let epoch = 0n, active = false, failed = false, requested = "", accepted;
-    let actions, pending, disposed = false;
+    const search = {epoch: 0n, active: false, failed: false};
+    let actions, disposed = false;
     const queue = [];
     let draining = false;
     function update(message) {
@@ -86,6 +86,7 @@ export function mount(model, api, commit, transport = fetchRows, snapshot) {
         const view = model.controls.map(({id, name, role, fn, checked, max, enabled, emphasis,
                                           rows, statuses, status, compact, loading, failure}) => {
             if (role === "list") {
+                const {accepted, active, failed, requested} = search;
                 const visible = (accepted ?? rows).filter(row =>
                     api[fn](next, BigInt(row.id), !!accepted || row.title.includes(submitted)));
                 const index = api[status](next, BigInt(visible.length));
@@ -123,40 +124,43 @@ export function mount(model, api, commit, transport = fetchRows, snapshot) {
         if (!snapshot) commit({state, view});
     }
     render(api.initial());
-    function activate(id, value) {
+    function activate(id, value, retry = false) {
         if (disposed) return;
         if (!actions.has(id)) throw Error(`unknown button ${id}`);
         const action = actions.get(id);
         if (typeof action === "function") {
             if (typeof value !== "string" || !value.isWellFormed() || /[\r\n\0]/.test(value))
                 throw Error("expected single-line text");
+            const message = action(value);
+            if (model.request && !api[model.request](state, message, retry)) return;
             if (model.service) {
-                if (!api.issue_search(epoch)) return;
-                pending?.abort();
-                const request = pending = new AbortController();
-                active = api.start_active(epoch, active);
-                const ticket = epoch = api.start_epoch(epoch);
-                requested = value;
-                failed = false;
+                if (!api.issue_search(search.epoch)) return;
+                search.pending?.abort();
+                const request = search.pending = new AbortController();
+                search.active = api.start_active(search.epoch, search.active);
+                const ticket = search.epoch = api.start_epoch(search.epoch);
+                search.requested = value;
+                search.failed = false;
                 render(state);
                 function finish(rows) {
                     if (disposed) return;
+                    const {epoch, active} = search;
                     const publish = api.publish(epoch, active, ticket);
-                    active = api.keep_active(epoch, active, ticket);
+                    search.active = api.keep_active(epoch, active, ticket);
                     if (!publish) return;
-                    pending = undefined;
+                    search.pending = undefined;
                     if (!rows) {
-                        failed = true;
+                        search.failed = true;
                         render(state);
                         return;
                     }
-                    accepted = rows;
-                    dispatch({message: action(value), value});
+                    search.accepted = rows;
+                    dispatch({message, value});
                 }
                 if (snapshot) return finish(snapshot.rows);
                 return transport(model.service, value, request.signal).then(finish, () => finish(null));
             }
-            dispatch({message: action(value), value});
+            dispatch({message, value});
         } else if (action.enabled) dispatch(action);
     }
     function dispatch(event) {
@@ -178,19 +182,19 @@ export function mount(model, api, commit, transport = fetchRows, snapshot) {
         }
     }
     activate.retry = () => {
-        if (failed) return activate(model.submit, requested);
+        if (search.failed) return activate(model.submit, search.requested, true);
     };
     activate.cancel = () => {
-        if (!active) return;
-        active = api.cancel_active(active);
-        pending.abort();
-        pending = undefined;
+        if (!search.active) return;
+        search.active = api.cancel_active(search.active);
+        search.pending.abort();
+        search.pending = undefined;
         if (!disposed) render(state);
     };
     activate.dispose = () => {
         disposed = true;
         activate.cancel();
-        failed = false;
+        search.failed = false;
         actions.clear();
     };
     if (snapshot) {

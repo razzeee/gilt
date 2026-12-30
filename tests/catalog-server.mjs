@@ -1,16 +1,8 @@
 import assert from "node:assert/strict";
-import {spawn} from "node:child_process";
-import {once} from "node:events";
-import {join} from "node:path";
-import {createInterface} from "node:readline";
+import {serve} from "./applications/host.cjs";
 
-const server = spawn(process.execPath, [join(process.argv[2], "server.mjs"), "0"],
-    {stdio: ["ignore", "pipe", "inherit"]});
-const closed = once(server, "close");
+const {base, close} = await serve(process.argv[2]);
 try {
-    const lines = createInterface({input: server.stdout});
-    const {value: base} = await lines[Symbol.asyncIterator]().next();
-    assert.match(base, /^http:\/\/127\.0\.0\.1:\d+\/$/);
     async function get(path, status = 200, type = "text/html") {
         const response = await fetch(base + path);
         assert.equal(response.status, status);
@@ -47,6 +39,5 @@ try {
     assert.equal(post.status, 405);
     assert.equal(post.headers.get("allow"), "GET");
 } finally {
-    server.kill();
-    await closed;
+    await close();
 }

@@ -219,7 +219,8 @@ function start(model, api, version) {
     error.hidden = true;
     for (const {id, role, name, parent} of model.controls) {
         const container = parent ? nodes.get(parent) : root;
-        let node;
+        const existing = snapshot && root.querySelector(`[data-control="${id}"]`);
+        let node = existing;
         if (role === "field" || role === "submit") {
             if (!form.parentNode) container.append(form);
             if (role === "field") {
@@ -267,12 +268,16 @@ function start(model, api, version) {
             if (!section.parentNode) container.append(section);
             lists.set(id, {status, retry, list, items: new Map(), existing: Array.from(list.children)});
         } else if (role === "button") {
-            const button = document.createElement("button");
+            const button = existing || document.createElement("button");
             button.type = "button";
+            button.disabled = false;
             button.textContent = name;
             button.addEventListener("click", () => activate(id), {signal});
             node = button;
-            container.append(node);
+            if (!existing) container.append(node);
+        } else if (existing && role !== "switch") {
+            nodes.set(id, existing);
+            continue;
         } else if (role === "text") {
             const label = document.createElement("label");
             const output = document.createElement("output");
@@ -288,9 +293,10 @@ function start(model, api, version) {
             node.role = "status";
             container.append(node);
         } else if (role === "switch") {
-            const label = document.createElement("label");
+            const label = existing?.parentNode ?? document.createElement("label");
             label.className = "toggle";
-            node = document.createElement("input");
+            node = existing || document.createElement("input");
+            node.disabled = false;
             node.type = "checkbox";
             node.role = "switch";
             node.addEventListener("change", () => {
@@ -304,10 +310,11 @@ function start(model, api, version) {
                     error.textContent = `Could not save ${name}.`;
                 }
             }, {signal});
-            label.append(name, node);
-            const before = container === root ? sections[0] ?? null : null;
-            container.insertBefore(label, before);
-            if (id === preference?.id) container.insertBefore(error, before);
+            if (!existing) {
+                label.append(name, node);
+                container.append(label);
+            }
+            if (id === preference?.id) label.after(error);
         } else if (role === "progress") {
             const label = document.createElement("label");
             label.className = "meter";
@@ -381,8 +388,7 @@ function start(model, api, version) {
         if ((saved === "0" || saved === "1") && nodes.get(preference.id).checked !== (saved === "1"))
             activate(preference.id);
     }
-    const submit = model.controls.find(control => control.role === "submit");
-    const unbind = submit && bindSearch(form, field, query => activate(submit.id, query), () => {
+    const unbind = model.submit && bindSearch(form, field, query => activate(model.submit, query), () => {
         activate.dispose();
         const checked = preference && nodes.get(preference.id).checked;
         activate = mount(model, api, render);
@@ -405,26 +411,49 @@ function escapeHtml(text) {
         .replaceAll('"', "&quot;").replaceAll("'", "&#39;");
 }
 
-function renderCatalog(view, state) {
-    const field = view.find(c => c.role === "field");
-    const submit = view.find(c => c.role === "submit");
+function renderCatalog(model, view, state) {
+    const field = view[model.field];
+    const submit = view.find(c => c.id === model.submit);
     const form = `<form method="get" action="/">
 <label>${escapeHtml(field.name)}<input name="q" value="${escapeHtml(state.query ?? field.value)}"${field.required ? " required" : ""}></label>
 <button type="submit">${escapeHtml(submit.name)}</button>
 </form>`;
-    const lists = view.filter(c => c.role === "list").map(({name, status, rows}) => {
+    const children = new Map();
+    for (const [index, control] of model.controls.entries()) {
+        if (!children.has(control.parent)) children.set(control.parent, []);
+        children.get(control.parent).push({...control, ...view[index]});
+    }
+    function render({role, id, name, status, rows, text, gap, visible, checked, value, max, emphasis}) {
         const label = escapeHtml(name);
-        const items = rows.map(row =>
-            `<li><a href="${escapeHtml(row.href)}">${escapeHtml(row.title)}</a></li>`).join("");
-        return `<section><output aria-label="${label}">${escapeHtml(status)}</output><ul aria-label="${label}">${items}</ul></section>`;
-    });
+        const attr = `data-control="${escapeHtml(id)}"`;
+        const style = emphasis ? ' class="emphasis"' : "";
+        switch (role) {
+        case "field": return form;
+        case "submit": return "";
+        case "list": {
+            const items = rows.map(row =>
+                `<li><a href="${escapeHtml(row.href)}">${escapeHtml(row.title)}</a></li>`).join("");
+            return `<section><output aria-label="${label}">${escapeHtml(status)}</output><ul aria-label="${label}">${items}</ul></section>`;
+        }
+        case "column":
+        case "row":
+            return `<div ${attr} class="${role}${emphasis ? " emphasis" : ""}" style="gap:${gap}px">${(children.get(id) ?? []).map(render).join("")}</div>`;
+        case "notice": return `<div ${attr}${style} role="status">${visible ? label : ""}</div>`;
+        case "text": return `<label>${label}<output ${attr}${style}>${escapeHtml(text)}</output></label>`;
+        case "button": return `<button ${attr}${style} type="button" disabled>${label}</button>`;
+        case "switch":
+            return `<label class="toggle">${label}<input ${attr}${style} type="checkbox" role="switch" disabled${checked ? " checked" : ""}></label>`;
+        case "progress":
+            return `<label class="meter">${label}<span role="status">${value} of ${max}</span><progress ${attr}${style} aria-label="${label}" value="${value}" max="${max}"></progress></label>`;
+        default: throw Error(`unsupported server control ${role}`);
+        }
+    }
     const data = JSON.stringify(state).replaceAll("<", "\\u003c");
-    return [form, ...lists, `<script type="application/json" id="catalog-state">${data}</script>`,
+    return [...children.get("").map(render), `<script type="application/json" id="catalog-state">${data}</script>`,
         '<script type="module" src="./start.mjs"></script>'].join("\n");
 }
 
 function serveCatalog(model, api, template, version) {
-    const submit = model.controls.find(c => c.role === "submit");
     const assets = new Map(["style.css", "application.mjs", "start.mjs"].map(name =>
         ["/" + name, {type: name.endsWith(".css") ? "text/css" : "text/javascript",
             bytes: readFileSync(new URL(name, import.meta.url))}]));
@@ -468,11 +497,11 @@ function serveCatalog(model, api, template, version) {
             }
             const activate = mount(model, api, next => { frame = next; }, transport);
             response.once("close", activate.dispose);
-            if (queries.length) await activate(submit.id, queries[0]);
+            if (queries.length) await activate(model.submit, queries[0]);
             if (response.destroyed) return;
             const failed = frame.view.some(item => item.role === "list" && item.failed);
             const state = {query: queries[0] ?? null, rows, failed};
-            send(failed ? failureStatus : status, renderCatalog(frame.view, state));
+            send(failed ? failureStatus : status, renderCatalog(model, frame.view, state));
         } catch {
             send(500, '<p>Could not display the catalog.</p><a href="/">Try again</a>');
         }

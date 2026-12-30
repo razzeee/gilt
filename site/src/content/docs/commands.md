@@ -1440,8 +1440,10 @@ python3 -m http.server --bind 127.0.0.1 --directory pair/web
 
 Close the window before starting the server in the same terminal. The compiler
 publishes both outputs together and leaves existing directories untouched.
-`pair/build.json` records the compiler, source hash, source proof, services
-and limits. The proof covers the source contracts. Check the controls in each
+`pair/build.json` records the source proof, services and limits. Compare
+`inputs` for changes to sources, contracts, data and the manifest. Compare
+`compiler.components` for changes to the installed tools and generators.
+The proof covers the source contracts. Check the controls in each
 host separately. `--json` prints the receipt on success or diagnostics on failure.
 
 ## Try the release checklist
@@ -1512,6 +1514,23 @@ Any edits in the query field stay there for your next search.
 The browser needs permission to read the
 response if the service uses a different origin.
 
+To control requests in gilt, define `request_search` alongside
+`submit_search`. For example, this rule skips empty searches and permits
+retries. Review the new function's contract before adding it to your
+project baseline.
+
+```gilt
+fn request_search(state: u8, message: u8, retry: bool) -> bool
+    ensures (result == (retry || (message == 2)));
+{
+    (retry || (message == 2))
+}
+```
+
+The hosts call `request_ID` with the message from `submit_ID`. A false
+result leaves the current results and pending work unchanged. Without
+this function, every valid submission requests a search.
+
 Use a fixed HTTPS endpoint or `http://127.0.0.1:PORT/path`. Redirects
 fail. Set positive limits up to 1048576 bytes, 1024 rows and 60000 ms.
 While a search runs, choose Cancel to keep the last results or submit
@@ -1562,7 +1581,10 @@ returns HTTP 504. In both cases the form keeps your query so you can retry.
 
 The server listens on loopback. Use port `0` to choose a free port and
 read the URL on stdout. Keep the output directory together. The server
-serves the generated stylesheet and browser modules. With scripts enabled,
+serves the generated stylesheet and browser modules. The HTML includes
+the declared layouts, labels, notices and lists. Put the field and submit
+button in the same container. Switches and other buttons stay disabled
+until the browser starts the application. With scripts enabled,
 the browser keeps your edits and uses the results in the page without
 repeating the search. Later live searches use the configured service, which
 must allow requests from the page's origin. If the page and scripts come

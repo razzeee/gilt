@@ -119,14 +119,17 @@ function bindings(functions, bodies, file, source, root, targets, inputs) {
     if (effect) expect("effect", [state, message], [`Option<${message}>`]);
     if (targets.includes("server")) expect("http_status", ["bool", "bool", "bool"], ["u16"]);
     const controls = [];
-    const output = {text: scalars, button: [message], switch: [message], notice: ["bool"],
-        field: ["bool"], submit: [message], list: ["bool"]};
+    const signatures = {
+        text: [[state], scalars], button: [[state], [message]], switch: [[state], [message]],
+        notice: [[state], ["bool"]], field: [[state], ["bool"]], submit: [[state, "bool"], [message]],
+        list: [[state, "u64", "bool"], ["bool"]], row: [[state], ["u8"]],
+        column: [[state], ["u8"]], progress: [[state], ["u8"]],
+    };
     for (const fn of Object.keys(functions)) {
-        const match = /^(text|button|switch|progress|row|column|notice|field|submit|list)_(.+)$/.exec(fn);
-        if (!match) continue;
+        const match = /^([^_]+)_(.+)$/.exec(fn);
+        if (!match || !Object.hasOwn(signatures, match[1])) continue;
         const [, role, id] = match;
-        const parameters = role === "list" ? [state, "u64", "bool"] : role === "submit" ? [state, "bool"] : [state];
-        const type = expect(fn, parameters, output[role] ?? ["u8"]);
+        const type = expect(fn, ...signatures[role]);
         if (controls.some(control => control.id === id)) invalid(fn, `duplicate control ${id}`);
         const parts = id.split("__");
         const leaf = parts.pop();
@@ -167,8 +170,13 @@ function bindings(functions, bodies, file, source, root, targets, inputs) {
         list.compact = toggle.checked;
     }
     const field = controls.findIndex(c => c.role === "field");
-    const submit = controls.find(c => c.role === "submit")?.id;
-    return {state, message, effect, controls, preference, service, field, submit, messageLimit: 65536};
+    const button = controls.find(c => c.role === "submit");
+    const submit = button?.id;
+    if (targets.includes("server") && button && controls[field].parent !== button.parent)
+        invalid(button.fn, "server form field and submit button must share a parent");
+    const request = button && Object.hasOwn(functions, `request_${submit}`) ? `request_${submit}` : undefined;
+    if (request) expect(request, [state, message, "bool"], ["bool"]);
+    return {state, message, effect, controls, preference, service, field, submit, request, messageLimit: 65536};
 }
 
 export function compileApplication(project, targets = ["native"]) {

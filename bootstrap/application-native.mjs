@@ -215,7 +215,7 @@ static void update_list(List *list, int spacing) {
 }`;
 }
 
-function liveList({url, maxBytes, maxRows, timeoutMs}, controls, submit) {
+function liveList({url, maxBytes, maxRows, timeoutMs}, controls, submit, request) {
     const index = controls.findIndex(c => c.service);
     const {loading, failure} = controls[index];
     return `
@@ -397,13 +397,15 @@ static void completed(GObject *source, GAsyncResult *result, gpointer data) {
     dispatch(search->message);
 }
 
-static void search_rows(const char *value) {
+static void search_rows(const char *value, gboolean retrying) {
+    U message = gilt_${submit.fn}(state, !*value);
+    ${request ? `if (!gilt_${request}(state, message, retrying)) return;` : ""}
     if (!gilt_issue_search(epoch)) return;
     stop_search();
     active = gilt_start_active(epoch, active);
     epoch = gilt_start_epoch(epoch);
     Search *search = g_new(Search, 1);
-    *search = (Search){epoch, gilt_${submit.fn}(state, !*value), g_strdup(value),
+    *search = (Search){epoch, message, g_strdup(value),
                        new_scope(NULL, 0, 1, deadline_ns(${timeoutMs}ULL * 1000000))};
     g_free(notice);
     notice = format_query(${literal(loading)}, value);
@@ -459,8 +461,8 @@ static void save_preference(void) {
 function application({model, native, title}) {
     const {controls, effect, message, service, preference} = model;
     const toggle = preference && controls.findIndex(c => c.id === preference.id);
-    const field = controls.findIndex(c => c.role === "field");
-    const submit = controls.find(c => c.role === "submit");
+    const {field, request} = model;
+    const submit = controls.find(c => c.id === model.submit);
     const name = title.charAt(0).toUpperCase() + title.slice(1);
     return `
 #include <gtk/gtk.h>
@@ -504,12 +506,12 @@ static void dispatch(U message) {
     g_error("application exceeded ${model.messageLimit} messages in one activation");
 }
 
-${service ? `${liveList(service, controls, submit)}
+${service ? `${liveList(service, controls, submit, request)}
 
 static void retry_search(GtkButton *button, gpointer data) {
     if (!failed_query) return;
     gtk_entry_grab_focus_without_selecting(GTK_ENTRY(widgets[${field}]));
-    search_rows(failed_query);
+    search_rows(failed_query, TRUE);
 }` : ""}
 static void toggled(GtkSwitch *widget, GParamSpec *property, gpointer data) {
     if (rendering) return;
@@ -526,9 +528,11 @@ static void submit(GtkWidget *sender, gpointer data) {
         gtk_widget_grab_focus(widgets[${field}]);
         return;
     }
-    ${service ? "search_rows(value);" : `g_free(submitted);
+    ${service ? "search_rows(value, FALSE);" : `U message = gilt_${submit.fn}(state, !*value);
+    ${request ? `if (!gilt_${request}(state, message, FALSE)) return;` : ""}
+    g_free(submitted);
     submitted = g_strdup(value);
-    dispatch(gilt_${submit.fn}(state, !*value));`}
+    dispatch(message);`}
 }` : ""}
 
 static void activate(GtkApplication *app, gpointer data) {

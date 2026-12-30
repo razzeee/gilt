@@ -84,6 +84,10 @@ to check a match, no matches and all books. A form has one
 `field_ID(state) -> bool` for required input and one
 `submit_ID(state, empty: bool)` that returns a message. Pass `ID=value`
 using the field ID. Edits stay in the field until submission.
+To decide whether a submission should start work, define
+`request_ID(state, message, retry: bool) -> bool` with the submit ID.
+Returning false keeps the current view and any pending search. Retry
+passes the failed query to the submit handler and sets `retry` to true.
 
 `list_ID(state, key: u64, contains: bool) -> bool` selects rows from
 `ID.json` in the project root. Each row has a unique decimal string `id`,
