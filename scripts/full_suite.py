@@ -64,10 +64,12 @@ COMPARISONS = {"test_self_host.SelfHost.test_" + name for name in """
     project_requires_complete_examples project_retry_edits project_retry_state project_test_selection
     project_trusted_examples project_trusted_ref project_verify_comments project_verify_gates
     project_verify_incomplete project_verify_invalid_utf8 project_verify_lint project_verify_map
-    project_verify_reports project_without_git required_direct_translation retry_preserves_protected_inputs
+    project_verify_reports project_without_git replay_verified_builds required_direct_translation
+    retry_preserves_protected_inputs
     retry_rejects_concurrent_state_creation reviewed_input_locations reviewed_integer_aliases
     shared_runtime_fault shared_transfer_baseline single_file_incomplete_proof standalone_version_matches_reference
-    static_preview_scope transfer_policy_on_both_compilers workspace_dependencies workspace_direct_imports
+    static_preview_scope transfer_policy_on_both_compilers translation_execution_disagrees_with_passing_checks
+    workspace_dependencies workspace_direct_imports
     workspace_notification_input workspace_notifications workspace_preview
 """.split()}
 
