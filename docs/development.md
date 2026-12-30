@@ -50,6 +50,24 @@ qualification. A matching inventory establishes scope only. Run the
 reference checks separately and require native execution on each listed
 host and architecture.
 
+After `scripts/dev cargo build --locked --bin gilt`, run
+`scripts/dev python3 -m unittest -v scripts.test_self_host.SelfHost.test_shared_runtime_fault`.
+Both compilers build an increment program. The test checks that input 254
+produces 255, then checks that returning the input fails on both compilers.
+For another comparison, pass named groups of reviewed steps to
+`compare_cases(reference, standalone, reviewed)` in
+[`check_reference.py`](../scripts/check_reference.py). Keep the expected
+output fixed when you change the program.
+
+The [reference workflow](../.github/workflows/reference.yml) checks each
+frozen Rust test against the Cargo run that must execute it. To inspect
+local results, capture both output streams from those three commands in
+order and run `scripts/dev python3 scripts/retirement_inventory.py --qualify
+default.log recovery.log navigation.log`. The report lists every missing
+success by run, file and test name. Shared navigation tests must pass with
+and without the editor feature. Check the Cargo exit statuses separately.
+The counts only describe coverage of the frozen cases.
+
 Follow [ADR 0006](adr/0006-retire-rust-before-python.md) when changing a
 compiler. Keep the original pins. For each change to Rust compiler sources
 or the bootstrap compiler and scanner inputs, append a record to the

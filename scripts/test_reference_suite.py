@@ -35,6 +35,8 @@ class SelfHost(unittest.TestCase):
         pass
     def test_installed_comparison_retains_boundary_failure(self):
         pass
+    def test_shared_runtime_fault(self):
+        pass
 """)
         (self.scripts / "check_reference.py").write_text("""
 import json, subprocess, sys
@@ -121,6 +123,13 @@ print(json.dumps(dict(version="2026.1.0", cases=3, differences=[])))
         checker.write_text(checker.read_text().replace("cases=3", "cases=0"))
         _, report = self.run_reference(1)
         self.assertEqual(report["coverage"], "failed")
+
+    def test_missing_shared_fault_blocks_reference_coverage(self):
+        self.fixture.executable(self.local, COMPILER)
+        host = self.scripts / "test_self_host.py"
+        host.write_text(host.read_text().replace("test_shared_runtime_fault", "unselected"))
+        _, report = self.run_reference(1)
+        self.assertIn("test_shared_runtime_fault", report["preflight_error"])
 
     def test_reviewed_results_alone_cannot_replace_self_host_comparisons(self):
         self.fixture.executable(self.local, COMPILER)

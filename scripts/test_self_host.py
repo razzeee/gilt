@@ -11,6 +11,8 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from dataclasses import replace
+from unittest.mock import patch
 
 from scripts.package_release_cases import PackageRelease
 
@@ -8872,6 +8874,25 @@ test minimum { remainder(-128, -1) == 0 }
         if not binary.is_file():
             self.skipTest("build the reference with cargo build --locked --bin gilt")
         return binary.resolve()
+
+    def test_shared_runtime_fault(self):
+        reference = self.reference()
+        with patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
+            import check_reference
+
+        name = "runtime FILE --backend c"
+        build = dict(check_reference.cases())[name][-1]
+        faulty = replace(build, files={"inc.gilt": "program { let x = arg(1); assert(x < 255); print(x); }\n"})
+        for case in (faulty, build, faulty):
+            with self.subTest(files=case.files):
+                if case is build:
+                    self.assertEqual(check_reference.compare_cases(reference, self.tool, [(name, [case])]), (1, ()))
+                    continue
+                with self.assertRaises(ValueError) as failure:
+                    check_reference.compare_cases(reference, self.tool, [(name, [case])])
+                for role in ("production", "installed"):
+                    self.assertIn(f"{role}: runtime inc.gilt --backend c --out app: input 254: "
+                                  "expected '255\\n', actual '254\\n'", str(failure.exception))
 
     def test_installed_comparison_retains_boundary_failure(self):
         reference = self.reference()

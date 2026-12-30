@@ -211,7 +211,7 @@ def shared_manifest(row, case, role):
     manifest = row.get("manifest")
     if not isinstance(manifest, dict):
         return False
-    expected_source = RUNTIME if runtime else IDENTITY
+    expected_source = case.files["inc.gilt"] if runtime else IDENTITY
     if manifest.get("source_sha256") != hashlib.sha256(expected_source.encode()).hexdigest():
         return False
     if production:
@@ -259,6 +259,17 @@ def pinned_matches(row):
         "argv": web_caller("production"), "exit": 0, "stdout": OUTPUT, "stderr": ""}
 
 
+def runtime_failure(results):
+    for value, expected in (("254", "255\n"), ("0", "1\n")):
+        actual = results.get(value)
+        if actual != [0, expected, ""]:
+            if isinstance(actual, list) and len(actual) == 3 and actual[0] == 0 and actual[2] == "":
+                return f"input {value}: expected {expected!r}, actual {actual[1]!r}"
+            return f"input {value}: expected successful output {expected!r}, actual {actual!r}"
+    if results.get("255", [])[:2] != [2, ""]:
+        return f"input 255: expected exit 2 without output, actual {results.get('255')!r}"
+
+
 def matches(row, case, role="installed"):
     if case.pinned_web and role == "production" and not pinned_matches(row):
         return False
@@ -267,9 +278,7 @@ def matches(row, case, role="installed"):
     if row.get("exit") != 0 or row.get("stderr") != stderr or row.get("unchanged") is not True:
         return False
     if runtime:
-        results = row.get("results", {})
-        if (results.get("0") != [0, "1\n", ""] or results.get("254") != [0, "255\n", ""]
-                or results.get("255", [])[:2] != [2, ""]):
+        if runtime_failure(row.get("results", {})):
             return False
     elif row.get("results") != dict.fromkeys(case.targets, OUTPUT):
         return False

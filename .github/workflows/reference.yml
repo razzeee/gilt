@@ -35,9 +35,16 @@ jobs:
           GILT_REFERENCE: ${{ github.workspace }}/target/debug/gilt
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
-      - run: cargo test --locked -- --include-ignored
-      - run: cargo test --locked --features editor --lib lsp::recovery
-      - run: cargo test --locked --features editor --test navigation
+      - name: Check every frozen Rust test
+        shell: bash
+        run: |
+          logs=$(mktemp -d)
+          status=0
+          cargo test --locked -- --include-ignored --format pretty 2>&1 | tee "$logs/default" || status=1
+          cargo test --locked --features editor --lib lsp::recovery -- --format pretty 2>&1 | tee "$logs/recovery" || status=1
+          cargo test --locked --features editor --test navigation -- --format pretty 2>&1 | tee "$logs/navigation" || status=1
+          python scripts/retirement_inventory.py --qualify "$logs/default" "$logs/recovery" "$logs/navigation"
+          exit "$status"
       - run: python scripts/branch_repair.py target/debug/gilt
       - run: python bootstrap/generate.py target/debug/gilt --check
       - run: cargo run --locked -- test examples/counter.gilt --json
