@@ -102,7 +102,7 @@ class Policy:
     def require_qualification(self, candidate, review, checks):
         self.require_distribution(candidate, review, checks)
         self._require_checks(candidate, checks, (
-            "self_hosted", "rust_reference", "performance",
+            "self_hosted", "rust_reference",
             "clean_rebuild", "independent_rebuild", "native_host", "upgrade",
         ))
         result = checks.get("compatibility")
@@ -118,16 +118,20 @@ class Policy:
             "self_hosted", "rust_reference", "compatibility", "native_host",
         ))
 
-    def require_signing(self, candidate, review, checks, tag):
+    def require_signing(self, candidate, review, checks, tag, *, performance_claims=()):
         self.require_qualification(candidate, review, checks)
+        if not isinstance(performance_claims, tuple):
+            raise ValueError("Expected a tuple of performance claims")
+        _require_names(performance_claims)
+        self._require_checks(candidate, checks, ("performance_claim:" + claim for claim in performance_claims))
         if (not isinstance(tag, Tag) or tag.repository != self.workflow.repository
                 or tag.name != "v" + candidate.version or tag.revision != candidate.revision
                 or tag.creator not in self.tag_creators
                 or tag.protected is not True or tag.on_main is not True):
             raise ValueError("Missing or unauthorized release tag")
 
-    def require_publication(self, candidate, review, checks, tag):
-        self.require_signing(candidate, review, checks, tag)
+    def require_publication(self, candidate, review, checks, tag, *, performance_claims=()):
+        self.require_signing(candidate, review, checks, tag, performance_claims=performance_claims)
         self._require_checks(candidate, checks, ("provenance",))
 
     def _require_checks(self, candidate, checks, names):
