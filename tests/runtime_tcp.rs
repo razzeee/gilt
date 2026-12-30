@@ -25,10 +25,12 @@ const SOURCE: &str = "program {
 
 fn build(source: &str, prefix: &str, suffix: &str) -> tempfile::TempDir {
     let program = gilt::runtime::compile(source, false, None).unwrap();
-    assert_eq!(
-        program.required_services,
-        ["clock", "stdin", "stdout", "tcp"]
-    );
+    let mut services = vec!["clock", "stdin", "stdout"];
+    if source.contains("store.create") {
+        services.push("store");
+    }
+    services.push("tcp");
+    assert_eq!(program.required_services, services);
     let dir = tempfile::tempdir().unwrap();
     let c = dir.path().join("app.c");
     let log = dir.path().join("log");
@@ -36,6 +38,103 @@ fn build(source: &str, prefix: &str, suffix: &str) -> tempfile::TempDir {
     gilt::native::compile_runtime(&c, &dir.path().join("app"), &log)
         .unwrap_or_else(|e| panic!("{e}: {}", fs::read_to_string(log).unwrap()));
     dir
+}
+
+const REPLAY: &str = "program {
+    import std.v1.tcp;
+    import std.v1.store;
+    import std.v1.clock;
+    import std.v1.output;
+    import std.v1.stream;
+    bytes data[8];
+    let input=stream.read(data,1,7);
+    let frame=store.create(5);
+    let added=store.append(frame,data,1,input.count);
+    assert(added.ok);
+    let end=clock.deadline_ns(arg(3));
+    let peer=tcp.connect(1,arg(2),end);
+    let until=clock.deadline_ns(arg(4));
+    let early=tcp.write(peer,frame,0,1,until);
+    assert(early.invalid_data && early.count==0);
+    let sealed=store.seal(frame);
+    assert(sealed.ok);
+    let long=tcp.write(peer,frame,3,2,until);
+    let past=tcp.write(peer,frame,5,0,until);
+    let huge=tcp.write(peer,frame,1,18446744073709551615,until);
+    assert(long.invalid_data && past.invalid_data && huge.invalid_data);
+    let empty=tcp.write(peer,frame,4,0,until);
+    assert(empty.ok && empty.count==0);
+    let first=tcp.write(peer,frame,0,sealed.count,until);
+    let left=tcp.write(peer,frame,0,3,until);
+    let right=tcp.write(peer,frame,1,3,until);
+    let last=tcp.write(peer,frame,0,sealed.count,until);
+    assert(first.ok && left.ok && right.ok && last.ok);
+    output.print(first.count+left.count+right.count+last.count);
+    let freed=store.release(frame);
+    let late=tcp.write(peer,frame,0,0,until);
+    assert(freed.ok && late.invalid_data);
+    let done=tcp.close(peer);
+    assert(done.ok);
+}";
+
+#[test]
+fn replays_sealed_ranges_with_only_one_frame_of_pending_bytes() {
+    let dir = build(REPLAY, "#define GILT_IO_PENDING_BYTES 5\n", "");
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port().into();
+    assert_eq!(
+        run(&dir, "127.0.0.1", port, 1_000_000_000, 1_000_000_000),
+        "14\n"
+    );
+    assert_eq!(receive_once(&listener), b"a\0\xffba\0\xff\0\xffba\0\xffb");
+}
+
+#[test]
+fn short_store_writes_keep_the_deadline_and_leave_the_frame_intact() {
+    let source = format!(
+        "{}
+        let sent=tcp.write(peer,frame,1,3,until);
+        output.print(sent.count); output.print(sent.timeout); output.print(sent.reset);
+        let fresh=clock.deadline_ns(1000000000);
+        let again=tcp.write(peer,frame,0,4,fresh);
+        assert(again.ok && again.count==4);
+    }}",
+        REPLAY.split_once("let first=").unwrap().0
+    );
+    let inject = r#"
+#define _GNU_SOURCE
+#define GILT_IO_PENDING_BYTES 5
+#include <sys/socket.h>
+#include <time.h>
+#include <errno.h>
+static int calls;
+static int test_clock(clockid_t id,struct timespec *ts) {
+    int status=clock_gettime(id,ts);
+    if(calls && MODE==1 && id==CLOCK_MONOTONIC) ts->tv_sec+=2;
+    return status;
+}
+static ssize_t test_send(int fd,const void *data,size_t size,int flags) {
+    if(++calls==1) return send(fd,data,1,flags);
+    if(calls==2 && MODE==2) { errno=EPIPE; return -1; }
+    return send(fd,data,size,flags);
+}
+#define clock_gettime test_clock
+#define send test_send
+"#;
+    for (mode, expected, bytes) in [
+        (0, "3\n0\n0\n", &b"\0\xffba\0\xffb"[..]),
+        (1, "1\n1\n0\n", b"\0a\0\xffb"),
+        (2, "1\n0\n1\n", b"\0a\0\xffb"),
+    ] {
+        let dir = build(&source, &format!("#define MODE {mode}\n{inject}"), "");
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port().into();
+        assert_eq!(
+            run(&dir, "127.0.0.1", port, 1_000_000_000, 1_000_000_000),
+            expected
+        );
+        assert_eq!(receive_once(&listener), bytes);
+    }
 }
 
 fn run(dir: &tempfile::TempDir, host: &str, port: u32, connect: u64, write: u64) -> String {
@@ -67,8 +166,10 @@ fn run(dir: &tempfile::TempDir, host: &str, port: u32, connect: u64, write: u64)
 #[test]
 fn review_requires_the_tcp_capability_and_rejects_unsupported_modes() {
     let dir = tempfile::tempdir().unwrap();
-    let source = "program { import std.v1.clock; import std.v1.tcp;
-        let end=clock.deadline_ns(10); let peer=tcp.connect(1,80,end); let done=tcp.close(peer); }";
+    let source = "program { import std.v1.clock; import std.v1.tcp; import std.v1.store;
+        let end=clock.deadline_ns(10); let peer=tcp.connect(1,80,end);
+        let frame=store.create(1); let added=store.decimal(frame,1); let sealed=store.seal(frame);
+        let sent=tcp.write(peer,frame,0,sealed.count,end); let done=tcp.close(peer); }";
     fs::write(dir.path().join("client.gilt"), source).unwrap();
     let compile = |out: &str, args: &[&str]| {
         Command::new(env!("CARGO_BIN_EXE_gilt"))
@@ -83,15 +184,15 @@ fn review_requires_the_tcp_capability_and_rejects_unsupported_modes() {
     let mut report: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
     assert_eq!(
         report["imports"],
-        serde_json::json!(["std.v1.clock", "std.v1.tcp"])
+        serde_json::json!(["std.v1.clock", "std.v1.store", "std.v1.tcp"])
     );
     assert_eq!(
         report["required_services"],
-        serde_json::json!(["clock", "tcp"])
+        serde_json::json!(["clock", "store", "tcp"])
     );
     assert_eq!(report["io_limits"]["transfers"], 1);
     assert_eq!(report["evidence_kind"], "runtime-checks-only");
-    report["required_services"] = serde_json::json!(["clock"]);
+    report["required_services"] = serde_json::json!(["clock", "store"]);
     fs::write(
         dir.path().join("review.json"),
         serde_json::to_vec(&report).unwrap(),

@@ -89,15 +89,25 @@ static TcpResult tcp_send(int fd,const uint8_t *data,U size,U end) {
     return (TcpResult){.t_ok=1,.t_count=sent};
 }
 
-static TcpResult tcp_write(const TcpResult *peer,const uint8_t *data,U capacity,U start,U size,U end) {
+static TcpResult tcp_write(const TcpResult *peer,const uint8_t *data,U size,U end,IoCost cost) {
     if(peer->fd<0) return (TcpResult){.t_closed=1};
-    if(start>capacity || size>capacity-start) return (TcpResult){.t_invalid_data=1};
-    IoCost cost={.bytes=size};
+    if(!data) return (TcpResult){.t_invalid_data=1};
     if(!reserve_io(cost)) return (TcpResult){.t_size_limit=1};
-    TcpResult result=tcp_send(peer->fd,data+start,size,end);
+    TcpResult result=tcp_send(peer->fd,data,size,end);
     release_io(cost);
     return result;
 }
+
+static TcpResult tcp_write_array(const TcpResult *peer,const uint8_t *data,U capacity,U start,U size,U end) {
+    const uint8_t *range=start<=capacity && size<=capacity-start?data+start:NULL;
+    return tcp_write(peer,range,size,end,(IoCost){.bytes=size});
+}
+
+#ifdef GILT_STREAM_STORE
+static TcpResult tcp_write_store(const TcpResult *peer,const Store *owner,U start,U size,U end) {
+    return tcp_write(peer,store_range(owner,start,size),size,end,(IoCost){0});
+}
+#endif
 
 static TcpResult tcp_close(TcpResult *peer) {
     if(peer->fd<0) return (TcpResult){.t_closed=1};
