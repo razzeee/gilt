@@ -1,19 +1,8 @@
 const assert = require("node:assert/strict");
 const {execFileSync, spawn} = require("node:child_process");
 const {once} = require("node:events");
-const {mkdtempSync, rmSync} = require("node:fs");
-const {tmpdir} = require("node:os");
 const {join} = require("node:path");
-const {chromium} = require("playwright-core");
-
-async function liveStatus(cdp, text) {
-    const {nodes} = await cdp.send("Accessibility.getFullAXTree");
-    const byId = new Map(nodes.map(node => [node.nodeId, node]));
-    assert(nodes.some(node => !node.ignored && node.role.value === "status"
-        && node.properties.some(p => p.name === "live" && p.value.value === "polite")
-        && node.childIds.some(id => byId.get(id)?.name?.value === text)),
-        `Missing live status: ${text}`);
-}
+const {browserCheck, liveStatus} = require("./applications/host.cjs");
 
 async function focusVisible(control) {
     assert(await control.evaluate(e => {
@@ -241,11 +230,10 @@ async function navigation(page, url) {
     await checkBookmark();
 }
 
-async function run(compiler) {
+async function run(compiler, root, browser) {
     assert(compiler, "Pass the installed gilt compiler path");
-    const root = mkdtempSync(join(tmpdir(), "gilt-web-"));
     const out = join(root, "site");
-    let server, browser;
+    let server;
     try {
         execFileSync(compiler, ["build", join(__dirname, "../examples/counter"),
             "--target", "web", "--out", out], {stdio: "inherit"});
@@ -256,7 +244,6 @@ async function run(compiler) {
         const [line] = await Promise.race([once(server.stdout, "data"),
             once(server, "exit").then(() => { throw Error("HTTP server stopped"); })]);
         const port = String(line).match(/port (\d+)/)[1];
-        browser = await chromium.launch({executablePath: process.env.CHROMIUM});
         const page = await browser.newPage({viewport: {width: 320, height: 180}});
         page.setDefaultTimeout(5000);
         await check(page, `http://127.0.0.1:${port}`);
@@ -276,12 +263,10 @@ async function run(compiler) {
         await navigation(page, `http://127.0.0.1:${port}/catalog/`);
     } finally {
         server?.kill();
-        await browser?.close();
-        rmSync(root, {recursive: true, force: true});
     }
 }
 
-run(process.argv[2]).catch(error => {
+browserCheck(run).catch(error => {
     console.error(error);
     process.exitCode = 1;
 });

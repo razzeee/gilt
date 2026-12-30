@@ -1,15 +1,12 @@
 const assert = require("node:assert/strict");
-const {execFileSync, spawn} = require("node:child_process");
+const {execFileSync} = require("node:child_process");
 const {once} = require("node:events");
-const {cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync} = require("node:fs");
+const {cpSync, readFileSync, writeFileSync} = require("node:fs");
 const {createServer} = require("node:http");
-const {tmpdir} = require("node:os");
 const {join} = require("node:path");
-const {createInterface} = require("node:readline");
-const {chromium} = require("playwright-core");
+const {browserCheck, serve} = require("./applications/host.cjs");
 
-async function check(compiler) {
-    const root = mkdtempSync(join(tmpdir(), "resume-"));
+async function check(compiler, root, browser) {
     const project = join(root, "catalog");
     const site = join(root, "site");
     const requests = [];
@@ -22,7 +19,7 @@ async function check(compiler) {
         const row = {id: "18446744073709551615", title: `${query} gardens`, href: "https://example.org/"};
         response.end(JSON.stringify({rows: [row]}));
     });
-    let browser, server;
+    let server;
     try {
         upstream.listen(0, "127.0.0.1");
         await once(upstream, "listening");
@@ -33,10 +30,8 @@ async function check(compiler) {
             maxBytes: 512, maxRows: 2, timeoutMs: 5000};
         writeFileSync(path, JSON.stringify(data));
         execFileSync(compiler, ["build", project, "--target", "server", "--out", site]);
-        server = spawn(process.execPath, [join(site, "server.mjs"), "0"], {stdio: ["ignore", "pipe", "inherit"]});
-        const lines = createInterface({input: server.stdout});
-        const {value: base} = await lines[Symbol.asyncIterator]().next();
-        browser = await chromium.launch({executablePath: process.env.CHROMIUM});
+        server = await serve(site);
+        const {base} = server;
         const page = await browser.newPage({viewport: {width: 320, height: 480}});
         page.setDefaultTimeout(4000);
         const errors = [];
@@ -115,15 +110,13 @@ async function check(compiler) {
         assert.deepEqual(requests.slice(10), ["Tokyo", "London"]);
         assert.deepEqual(errors, []);
     } finally {
-        await browser?.close();
-        server?.kill();
+        await server?.close();
         upstream.close();
         upstream.closeAllConnections();
-        rmSync(root, {recursive: true, force: true});
     }
 }
 
-check(process.argv[2]).catch(error => {
+browserCheck(check).catch(error => {
     console.error(error);
     process.exitCode = 1;
 });

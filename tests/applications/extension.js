@@ -18,31 +18,31 @@ export default class Probe {
             try {
                 const [, bytes] = GLib.file_get_contents('/result/request');
                 GLib.unlink('/result/request');
-                const [cmd, a, b] = JSON.parse(new TextDecoder().decode(bytes));
+                const {cmd, pid, width, height, text, code, state, x, y, name} = JSON.parse(new TextDecoder().decode(bytes));
                 if (cmd === 'activate') {
                     Main.overview.hide();
-                    Main.activateWindow(global.get_window_actors().map(x => x.meta_window).find(x => x.get_pid() === a));
+                    Main.activateWindow(global.get_window_actors().map(x => x.meta_window).find(x => x.get_pid() === pid));
                 }
-                const w = global.display.get_focus_window();
+                const window = global.display.get_focus_window();
                 if (cmd === 'start') {
                     if (Main.layoutManager._startingUp) reply(false);
                     else { Main.overview.hide(); reply(true); }
                     return true;
                 }
-                if (cmd === 'resize') w.move_resize_frame(true, 180, 60, a, b);
-                if (cmd === 'clipboard') St.Clipboard.get_default().set_text(St.ClipboardType.CLIPBOARD, a);
-                if (cmd === 'key') keyboard.notify_key(now(), a, b);
-                if (cmd === 'move') pointer.notify_absolute_motion(now(), a, b);
-                if (cmd === 'button') pointer.notify_button(now(), 1, a);
-                const r = w?.get_frame_rect();
+                if (cmd === 'resize') window.move_resize_frame(true, 180, 60, width, height);
+                if (cmd === 'clipboard') St.Clipboard.get_default().set_text(St.ClipboardType.CLIPBOARD, text);
+                if (cmd === 'key') keyboard.notify_key(now(), code, state);
+                if (cmd === 'move') pointer.notify_absolute_motion(now(), x, y);
+                if (cmd === 'button') pointer.notify_button(now(), 1, state);
+                const frame = window?.get_frame_rect();
                 if (cmd === 'shot') {
-                    const s = Gio.File.new_for_path('/result/' + a + '.png').replace(null, false, 0, null);
-                    new Shell.Screenshot().screenshot_area(r.x, r.y, r.width, r.height, s, (obj, res) => {
+                    const stream = Gio.File.new_for_path('/result/' + name + '.png').replace(null, false, 0, null);
+                    new Shell.Screenshot().screenshot_area(frame.x, frame.y, frame.width, frame.height, stream, (obj, res) => {
                         obj.screenshot_area_finish(res);
-                        s.close(null);
+                        stream.close(null);
                         reply(true);
                     });
-                } else reply(r ? [r.x, r.y, r.width, r.height] : []);
+                } else reply(frame ? [frame.x, frame.y, frame.width, frame.height] : []);
             } catch (e) { reply(String(e)); }
             return true;
         });

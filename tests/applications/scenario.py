@@ -50,43 +50,43 @@ def serve(port, handler):
 
 
 def scenario(act):
-    def step(action, *args):
-        print(action, *args, flush=True)
-        act(action, *args)
+    def step(action, **args):
+        print(action, args, flush=True)
+        act(action, **args)
 
-    step("open", "checklist")
-    step("check", SWITCHES, 0, False)
+    step("open", project="checklist")
+    step("check", switches=SWITCHES, completed=0, published=False)
     for count, name in enumerate(SWITCHES, 1):
-        step("space", name)
-        step("check", SWITCHES, count, False)
-    step("shot", "complete")
-    step("space", "Publish")
-    step("check", SWITCHES, 4, True)
-    step("shot", "published")
-    step("click", "Build signed")
-    step("check", SWITCHES, 3, False)
+        step("space", name=name)
+        step("check", switches=SWITCHES, completed=count, published=False)
+    step("shot", name="complete")
+    step("space", name="Publish")
+    step("check", switches=SWITCHES, completed=4, published=True)
+    step("shot", name="published")
+    step("click", name="Build signed")
+    step("check", switches=SWITCHES, completed=3, published=False)
     step("close")
-    step("open", "catalog")
-    step("compact", False)
-    step("submit", "東京")
-    step("status", "Books matching 東京", [TITLE])
-    step("shot", "local")
-    step("submit", "missing")
-    step("status", "No books match missing.", [])
-    step("click", "Compact view")
-    step("compact", True)
+    step("open", project="catalog")
+    step("compact", checked=False)
+    step("submit", query="東京")
+    step("status", status="Books matching 東京", links=[TITLE])
+    step("shot", name="local")
+    step("submit", query="missing")
+    step("status", status="No books match missing.", links=[])
+    step("click", name="Compact view")
+    step("compact", checked=True)
     step("close")
-    step("open", "catalog")
-    step("compact", True)
+    step("open", project="catalog")
+    step("compact", checked=True)
     step("corrupt")
     step("close")
-    step("open", "catalog")
-    step("compact", False)
+    step("open", project="catalog")
+    step("compact", checked=False)
     step("deny")
-    step("click", "Compact view")
+    step("click", name="Compact view")
     step("writeError")
-    step("submit", "Paris")
-    step("status", "Books matching Paris", ["Café de Flore, Paris"])
+    step("submit", query="Paris")
+    step("status", status="Books matching Paris", links=["Café de Flore, Paris"])
     step("close")
 
     calls = []
@@ -97,34 +97,34 @@ def scenario(act):
 
     def start(term, previous=accepted, retry=False):
         if retry:
-            step("click", "Retry")
+            step("click", name="Retry")
         else:
-            step("submit", term)
+            step("submit", query=term)
         request = REQUESTS.get(timeout=4)
         assert request.query == term, (request.query, term)
         calls.append(request.query)
         suffix = " " + previous if previous else ""
-        step("status", f"Searching for {term}." + suffix,
-             [TITLE] if previous == accepted else [])
+        step("status", status=f"Searching for {term}." + suffix,
+             links=[TITLE] if previous == accepted else [])
         return request
 
     def release(request, body):
         request.reply.put((None, body))
         assert request.closed.wait(3), "Canceled HTTP connection still open"
 
-    step("open", "live")
+    step("open", project="live")
     for index, body in enumerate((empty, b"{")):
         previous = accepted if index else ""
         old = start(f"old{index}", previous)
         start(TERM, previous).reply.put((200, row))
-        step("status", accepted, [TITLE])
+        step("status", status=accepted, links=[TITLE])
         release(old, body)
-        step("unchanged", accepted, [TITLE])
+        step("unchanged", status=accepted, links=[TITLE])
     pending = start("slow")
-    step("shot", "loading")
-    step("click", "Cancel")
+    step("shot", name="loading")
+    step("click", name="Cancel")
     release(pending, empty)
-    step("status", accepted, [TITLE])
+    step("status", status=accepted, links=[TITLE])
     error = "Could not load books for bad. Try again. " + accepted
     blank = b'{"rows":[{"id":"1","title":"\\u00a0","href":"https://example.org/"}]}'
     extra = b'{"rows":[],"ignored":"\\u0000"}'
@@ -134,25 +134,25 @@ def scenario(act):
         request = start("bad", retry=index > 0)
         if response:
             request.reply.put(response)
-        step("status", error, [TITLE])
+        step("status", status=error, links=[TITLE])
         if response is None:
             release(request, empty)
         if index == 0:
-            step("shot", "error")
-            step("edit", "draft")
+            step("shot", name="error")
+            step("edit", query="draft")
     late = start("bad", retry=True)
     step("advance")
     late.reply.put((200, empty))
-    step("status", error, [TITLE])
+    step("status", status=error, links=[TITLE])
     start("bad", retry=True).reply.put((200, empty))
-    step("status", "No books match bad.", [])
-    step("draft", "draft")
+    step("status", status="No books match bad.", links=[])
+    step("draft", query="draft")
     pending = start("close", "No books match bad.")
     step("close")
     release(pending, row)
-    step("open", "live")
+    step("open", project="live")
     start("again", "").reply.put((200, empty))
-    step("status", "No books match again.", [])
+    step("status", status="No books match again.", links=[])
     step("close")
     assert REQUESTS.empty(), "Unexpected extra request"
     assert len(calls) == 15
@@ -163,8 +163,8 @@ def web():
     port = serve(0, partial(SimpleHTTPRequestHandler, directory="../build"))
     with subprocess.Popen(["node", HERE / "web.cjs", str(port)], text=True,
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE) as browser:
-        def act(action, *args):
-            print(json.dumps([action, *args]), file=browser.stdin, flush=True)
+        def act(action, **args):
+            print(json.dumps(dict(action=action, **args)), file=browser.stdin, flush=True)
             assert browser.stdout.readline().strip() == "ok", action
 
         scenario(act)

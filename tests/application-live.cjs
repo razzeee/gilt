@@ -1,14 +1,12 @@
 const assert = require("node:assert/strict");
 const {execFileSync} = require("node:child_process");
 const {once} = require("node:events");
-const {cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync} = require("node:fs");
+const {cpSync, readFileSync, writeFileSync} = require("node:fs");
 const {createServer} = require("node:http");
-const {tmpdir} = require("node:os");
 const {join} = require("node:path");
-const {chromium} = require("playwright-core");
+const {browserCheck} = require("./applications/host.cjs");
 
-async function check(compiler) {
-    const root = mkdtempSync(join(tmpdir(), "live-"));
+async function check(compiler, root, browser) {
     const project = join(root, "catalog");
     const site = join(root, "web");
     const pending = new Map();
@@ -28,7 +26,6 @@ async function check(compiler) {
             asset.endsWith(".css") ? "text/css" : "text/html");
         response.end(readFileSync(join(site, asset)));
     });
-    let browser;
     try {
         server.listen(0, "127.0.0.1");
         await once(server, "listening");
@@ -39,7 +36,6 @@ async function check(compiler) {
         data.service = {url: `${url}/search`, maxBytes: 512, maxRows: 2, timeoutMs: 5000};
         writeFileSync(path, JSON.stringify(data));
         execFileSync(compiler, ["build", project, "--target", "web", "--out", site], {stdio: "inherit"});
-        browser = await chromium.launch({executablePath: process.env.CHROMIUM});
         const page = await browser.newPage({viewport: {width: 320, height: 360}});
         page.setDefaultTimeout(4000);
         const errors = [];
@@ -162,14 +158,12 @@ async function check(compiler) {
         assert.equal(await page.evaluate(() => deadlines.size), 0);
         assert.deepEqual(errors, []);
     } finally {
-        await browser?.close();
         server.close();
         server.closeAllConnections();
-        rmSync(root, {recursive: true, force: true});
     }
 }
 
-check(process.argv[2]).catch(error => {
+browserCheck(check).catch(error => {
     console.error(error);
     process.exitCode = 1;
 });

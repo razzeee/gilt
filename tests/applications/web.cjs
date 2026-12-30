@@ -1,14 +1,11 @@
 const assert = require("node:assert/strict");
-const {spawn} = require("node:child_process");
+const {serve, liveStatus} = require("./host.cjs");
 const {createInterface} = require("node:readline");
 const {chromium} = require("playwright-core");
 
 async function visit(browser) {
-    const server = spawn(process.execPath, ["../build/catalog/server/server.mjs", "0"],
-        {stdio: ["ignore", "pipe", "inherit"]});
+    const {base, close} = await serve("../build/catalog/server");
     try {
-        const lines = createInterface({input: server.stdout});
-        const {value: base} = await lines[Symbol.asyncIterator]().next();
         const page = await browser.newPage({javaScriptEnabled: false});
         await page.goto(base + "?q=Paris");
         const links = page.getByRole("link");
@@ -22,7 +19,7 @@ async function visit(browser) {
         assert.deepEqual(await links.allTextContents(), ["Café de Flore, Paris"]);
         await page.close();
     } finally {
-        server.kill();
+        await close();
     }
 }
 
@@ -36,16 +33,8 @@ async function run(browser) {
     const role = (role, name) => page.getByRole(role, {name, exact: true});
     const field = () => role("textbox", "Query");
     const toggle = () => role("switch", "Compact view");
-    async function live(text) {
-        const {nodes} = await cdp.send("Accessibility.getFullAXTree");
-        const byId = new Map(nodes.map(node => [node.nodeId, node]));
-        assert(nodes.some(node => !node.ignored && node.role.value === "status"
-            && node.properties.some(p => p.name === "live" && p.value.value === "polite")
-            && node.childIds.some(id => byId.get(id)?.name?.value === text)), text);
-    }
-
     for await (const line of createInterface({input: process.stdin})) {
-        const [action, value, expected, published] = JSON.parse(line);
+        const {action, project, name, checked, query, switches, completed, published, status, links} = JSON.parse(line);
         switch (action) {
         case "open":
             page = await context.newPage();
@@ -53,7 +42,7 @@ async function run(browser) {
             page.on("pageerror", error => errors.push(error.message));
             cdp = await context.newCDPSession(page);
             await cdp.send("Page.setFontSizes", {fontSizes: {standard: 24}});
-            await page.goto(`http://127.0.0.1:${process.argv[2]}/${value}/web/`);
+            await page.goto(`http://127.0.0.1:${process.argv[2]}/${project}/web/`);
             break;
         case "close":
             await page.close();
@@ -68,31 +57,31 @@ async function run(browser) {
         case "shot":
             assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
             assert(await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize) >= 24));
-            await page.screenshot({path: `${value}.png`});
+            await page.screenshot({path: `${name}.png`});
             break;
         case "space":
             await page.keyboard.press("Tab");
-            assert(await role(value === "Publish" ? "button" : "switch", value)
+            assert(await role(name === "Publish" ? "button" : "switch", name)
                 .evaluate(node => node.matches(":focus-visible")));
             await page.keyboard.press("Space");
             break;
         case "check": {
-            for (const [i, name] of value.entries())
-                assert.equal(await role("switch", name).isChecked(), i < expected);
+            for (const [i, name] of switches.entries())
+                assert.equal(await role("switch", name).isChecked(), i < completed);
             const bar = role("progressbar", "Complete");
             assert.deepEqual(await bar.evaluate(p => [p.value, p.max, p.getAnimations().length]),
-                [expected, 4, 0]);
-            assert.equal(await role("button", "Publish").isEnabled(), expected === 4);
+                [completed, 4, 0]);
+            assert.equal(await role("button", "Publish").isEnabled(), completed === 4);
             assert.equal(await page.getByText("Published", {exact: true}).isVisible(), published);
-            await live(published ? "Published" : `${expected} of 4`);
+            await liveStatus(cdp, published ? "Published" : `${completed} of 4`);
             break;
         }
         case "click":
-            await role(["Build signed", "Compact view"].includes(value) ? "switch" : "button", value).click();
+            await role(["Build signed", "Compact view"].includes(name) ? "switch" : "button", name).click();
             break;
         case "compact":
-            assert.equal(await toggle().isChecked(), value);
-            if (value) assert.deepEqual(await page.evaluate(() => ({...localStorage})), {[key]: "1"});
+            assert.equal(await toggle().isChecked(), checked);
+            if (checked) assert.deepEqual(await page.evaluate(() => ({...localStorage})), {[key]: "1"});
             break;
         case "corrupt":
             await page.evaluate(key => localStorage.setItem(key, "1\n"), key);
@@ -107,20 +96,20 @@ async function run(browser) {
             break;
         case "submit":
         case "edit":
-            await field().fill(value);
+            await field().fill(query);
             if (action === "submit") await field().press("Enter");
             assert(await field().evaluate(node => node.matches(":focus")));
             break;
         case "draft":
-            assert.equal(await field().inputValue(), value);
+            assert.equal(await field().inputValue(), query);
             break;
         case "status":
         case "unchanged": {
-            const status = role("status", "Results");
-            if (action === "status") await page.getByText(value, {exact: true}).waitFor();
-            assert.equal(await status.innerText(), value);
-            assert.deepEqual(await page.getByRole("link").allTextContents(), expected);
-            await live(value);
+            const output = role("status", "Results");
+            if (action === "status") await page.getByText(status, {exact: true}).waitFor();
+            assert.equal(await output.innerText(), status);
+            assert.deepEqual(await page.getByRole("link").allTextContents(), links);
+            await liveStatus(cdp, status);
             break;
         }
         default:
