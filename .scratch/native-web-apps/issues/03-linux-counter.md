@@ -6,8 +6,8 @@
 
 **Blocked by:** 01: Run a typed counter
 
-**Status:** in-progress
+**Status:** done
 
-- [ ] Launch the generated executable, activate the named button by keyboard and pointer and observe exactly one increment per action.
-- [ ] Resize the window, confirm the count and visible focus survive, then close and verify clean exit.
-- [ ] Document required system libraries and check that startup without a display explains how to recover.
+- [x] Launch the generated executable, activate the named button by keyboard and pointer and observe exactly one increment per action.
+- [x] Resize the window, confirm the count and visible focus survive, then close and verify clean exit.
+- [x] Document required system libraries and check that startup without a display explains how to recover.
