@@ -1,0 +1,18 @@
+{
+  "statuses": [
+    "Enter a title or leave it blank to see all books.",
+    "All books",
+    "Books matching {query}",
+    "No books match {query}."
+  ],
+  "rows": [
+    {"id":"9007199254740993", "title":"東京 <Tokyo> & its gardens", "href":"https://en.wikipedia.org/wiki/Gardens_of_Tokyo"},
+    {"id":"2", "title":"Café de Flore, Paris", "href":"https://en.wikipedia.org/wiki/Caf%C3%A9_de_Flore"},
+    {"id":"3", "title":"The floating gardens of Xochimilco", "href":"https://en.wikipedia.org/wiki/Xochimilco"},
+    {"id":"4", "title":"A walk through the gardens and courtyards of the Alhambra", "href":"https://en.wikipedia.org/wiki/Alhambra"},
+    {"id":"5", "title":"京都: gardens of stone", "href":"https://en.wikipedia.org/wiki/Ry%C5%8Dan-ji"},
+    {"id":"6", "title":"The glasshouses of Kew", "href":"https://en.wikipedia.org/wiki/Kew_Gardens"},
+    {"id":"7", "title":"The botanic gardens of Singapore", "href":"https://en.wikipedia.org/wiki/Singapore_Botanic_Gardens"},
+    {"id":"8", "title":"الحديقة الأندلسية", "href":"https://en.wikipedia.org/wiki/Andalusian_Garden"}
+  ]
+}

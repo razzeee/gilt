@@ -1393,6 +1393,22 @@ and click the button. Count should start at 0 and advance once per action
 to 3. This checks those actions in the browser. Run `gilt verify examples/counter`
 separately to check the source contracts.
 
+## Search the local catalog
+
+Use `examples/catalog` in either counter build command above. Choose a
+fresh output directory. Enter `東京` and press Enter. The link should read
+`東京 <Tokyo> & its gardens`. Search for `missing` to see an empty list.
+Clear the field and click Search to see all books. Matching is case-sensitive.
+
+To check the same submissions without opening a window, run:
+
+```sh
+gilt replay examples/catalog query=東京 query=missing query=
+```
+
+The four JSON lines show the initial view and each submitted result.
+Replay does not exercise the clipboard, keyboard or link navigation.
+
 ## Choose a build target
 
 Both compilers default to a native executable for the host. The production
