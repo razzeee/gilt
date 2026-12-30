@@ -3635,7 +3635,10 @@ fn button_play(state: u8) -> u8 { if (state == 3) { 9 } else { 7 } }
                     self.assertFalse(self.out.exists())
                     token = "scope" if source == self.source else "import"
                     start = source.read_bytes().index(token.encode())
-                    self.assertIn(f"unsupported token at bytes {start}..{start+len(token)}: {token}", result.stderr)
+                    self.assertEqual(
+                        result.stderr,
+                        f"gilt: {source}: unsupported token at bytes {start}..{start+len(token)}: {token}\n",
+                    )
 
     def test_installed_collection_examples_are_rejected_before_publication(self):
         backends = ["c"]
@@ -3759,8 +3762,12 @@ fn button_play(state: u8) -> u8 { if (state == 3) { 9 } else { 7 } }
                 with self.subTest(service=service, body=body, backend=backend):
                     result = run(self.tool, "runtime", self.source, "--backend", backend, "--out", self.out)
                     self.assertEqual(result.returncode, 2, result)
-                    self.assertIn(f"at bytes 17..{24+len(service)}: std.v1.{service}", result.stderr)
                     self.assertFalse(self.out.exists())
+                    self.assertEqual(
+                        result.stderr,
+                        f"gilt: {self.source}: unsupported runtime service at bytes 17..{24+len(service)}: "
+                        f"std.v1.{service} requires the Cargo compiler with the native C backend\n",
+                    )
 
     def test_runtime_option_values(self):
         self.source.write_text("program { assert(1); }")

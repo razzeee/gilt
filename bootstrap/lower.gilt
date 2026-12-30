@@ -167,9 +167,12 @@ program {
         let kw_import = 115918758703732;
         let kw_std = 7566436;
         let kw_v1 = 30257;
+        let kw_store = 495874699877;
+        let kw_tcp = 7627632;
         if pos+6 < tokens && value[pos] == kw_import && value[pos+1] == kw_std &&
             kind[pos+2] == 46 && value[pos+3] == kw_v1 && kind[pos+4] == 46 &&
-            kind[pos+5] == identifier && kind[pos+6] == 59 {
+            kind[pos+5] == identifier && (value[pos+5] == kw_store || value[pos+5] == kw_tcp) &&
+            kind[pos+6] == 59 {
             write("unsupported runtime service at bytes "); write(original[pos+1]); write("..");
             write(original[pos+5]+(end[pos+5]-begin[pos+5])); write(": std.v1.");
             let j = begin[pos+5];
