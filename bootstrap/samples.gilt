@@ -25,7 +25,8 @@ program {
     let file_tests = arg_is(3,"file-tests");
     let admission = arg_is(3,"admission");
     let certificate = arg_is(3,"certificate") || admission;
-    let exhaustive = arg_is(3,"exhaustive") || file_tests || certificate;
+    let domains = arg_is(3,"domains");
+    let exhaustive = arg_is(3,"exhaustive") || file_tests || certificate || domains;
     let mixed[];
     let tests[];
     let start[];
@@ -1164,7 +1165,16 @@ program {
     }
     if (exhaustive && certificate == 0) || project {
         let json = 0;
-        if exhaustive { json = arg(5); print(failures != 0); }
+        if domains {
+            lines(5) { while prefix < length { name[prefix] = byte(prefix); prefix = prefix+1; } }
+            let status = failures != 0;
+            let j = 0;
+            while j < targets_count {
+                if issues[targets[j]] == 1 { status = 3; }
+                j = j+1;
+            }
+            print(status);
+        } else { if exhaustive { json = arg(5); print(failures != 0); } }
         if json {
             write("{"); emit(34); write("schema_version"); emit(34); write(":1,");
             emit(34); write("evidence_kind"); emit(34); write(":"); emit(34); write("exhaustive-verification"); emit(34);
@@ -1177,8 +1187,20 @@ program {
                 if j { write(","); }
                 write("{"); emit(34); write("name"); emit(34); write(":"); emit(34);
             }
+            if domains {
+                write("phase exhaustive ");
+                if issues[id] == 0 { write("verified "); }
+                if issues[id] == 1 { write("inconclusive "); }
+                if issues[id] > 1 { write("failed "); }
+                if totals[id] == maximum { write("null"); } else { write(totals[id]); }
+                emit(32); print(admitted[id]);
+                let k = 0;
+                while k < prefix { emit(name[k]); k = k+1; }
+                write("::");
+            }
             let i = start[id];
             while i < stop[id] { emit(data[i]); i = i+1; }
+            if domains { emit(10); } else {
             if json { emit(34); write(","); emit(34); write("status"); emit(34); write(":"); emit(34); } else { write(": "); }
             if issues[id] == 0 { write("verified"); }
             if issues[id] == 1 { write("inconclusive"); }
@@ -1188,6 +1210,7 @@ program {
             if json { write(","); emit(34); write("total_inputs"); emit(34); write(":"); } else { write(" admitted inputs / "); }
             write(totals[id]);
             if json { write("}"); } else { print(" total)"); }
+            }
             j = j+1;
         }
         if json { write("],"); emit(34); write("diagnostics"); emit(34); write(":["); }
@@ -1249,7 +1272,9 @@ program {
                     write("{"); emit(34); write("start"); emit(34); write(":"); write(lo[r]);
                     write(","); emit(34); write("end"); emit(34); write(":"); write(hi[r]);
                     write(","); emit(34); write("code"); emit(34); write(":"); emit(34);
-                } else { if exhaustive { write("error["); } }
+                } else {
+                    if domains { write("domain error "); } else { if exhaustive { write("error["); } }
+                }
                 emitted = 1;
                 if issue == 1 {
                     if unsupported[id] { write("unsupported-domain"); } else { write("verification-limit"); }
@@ -1262,7 +1287,14 @@ program {
                 }
                 if issue == 6 { write("test-failed"); }
                 if json { emit(34); write(","); emit(34); write("message"); emit(34); write(":"); emit(34); }
-                else { if project { write(" "); } else { write("]: "); } }
+                else {
+                    if domains {
+                        emit(32); write(lo[r]); emit(32); write(hi[r]); emit(32); write(line); emit(32); print(column);
+                        let k = 0;
+                        while k < prefix { emit(name[k]); k = k+1; }
+                        emit(10);
+                    } else { if project { write(" "); } else { write("]: "); } }
+                }
                 if j >= targets_count && (exhaustive || issue == 6) {
                     write("test `");
                     let i = start[id];
@@ -1332,7 +1364,8 @@ program {
                 }
                 if json { emit(34); } else { emit(10); }
                 if issue > 2 && j < targets_count {
-                    if json { write(","); emit(34); write("counterexample"); emit(34); write(":{"); } else { write("  counterexample: {"); }
+                    if json { write(","); emit(34); write("counterexample"); emit(34); write(":{"); }
+                    else { if domains == 0 { write("  counterexample: "); } write("{"); }
                     let p = operand[id];
                     while p < operand[id]+degree[id] {
                         if p > operand[id] { write(","); }
@@ -1354,7 +1387,8 @@ program {
                     write("}");
                     if json == 0 { emit(10); }
                 }
-                if json == 0 {
+                if domains && issue <= 2 { print("null"); }
+                if json == 0 && domains == 0 {
                     if exhaustive {
                         write(" --> ");
                         let field = 0;
@@ -1384,7 +1418,7 @@ program {
                     while i < hi[r] && data[i] != 10 && data[i] != 13 { emit(94); i = i+1; }
                     emit(10);
                 }
-                if exhaustive && g {
+                if exhaustive && g && domains == 0 {
                     if json {
                         write(","); emit(34); write("branch"); emit(34); write(":{");
                         emit(34); write("guard"); emit(34); write(":{");
@@ -1406,7 +1440,7 @@ program {
                     } else { write(result[id]); }
                     if json { write("}"); } else { emit(10); }
                 }
-                if exhaustive && json == 0 {
+                if exhaustive && json == 0 && domains == 0 {
                     if issue == 2 { print("  help: Find one input that satisfies every `requires` clause. Check for contradictory bounds."); }
                     if issue == 3 { print("  help: Trace the returned value for this input and compare it with the `ensures` expression."); }
                     if issue == 4 { print("  help: Check that the arguments satisfy the called function's `requires` clauses on this path."); }
@@ -1420,7 +1454,7 @@ program {
             write("],"); emit(34); write("tests_passed"); emit(34); write(":"); write(tests_passed); write(",");
             emit(34); write("status"); emit(34); write(":"); emit(34);
         }
-        if exhaustive {
+        if exhaustive && domains == 0 {
             if failures { write("failed"); } else { write("passed"); }
             if json { emit(34); print("}"); } else { write("; "); write(tests_passed); print(" tests passed"); }
         }
