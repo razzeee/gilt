@@ -308,6 +308,10 @@ a breaking change. For integer and boolean promises, check `witness.inputs`
 and `witness.allowed_by`. An `allowed_result` shows what a contract permits.
 The function body may never return that value.
 
+Run `gilt package bump --store DIR --json` to apply the minimum version.
+Check `updated` to see whether gilt changed `package.version` in `gilt.json`.
+Repeating the command against the same release and candidate writes nothing.
+
 Use `second/gilt-driver prove examples/broken.gilt --json` to inspect a failure.
 Standalone `prove` and single-file `build` report source errors with `source`, `start`,
 `end` and `expression`. Slice the original bytes at `[start,end)`. Read
