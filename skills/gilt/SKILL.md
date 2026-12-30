@@ -1099,11 +1099,12 @@ and exit 0.
 
 ## Verify an open document
 
-For single-file pure functions, `second/gilt-driver lsp` supports diagnostics,
-document symbols, hover, definitions and references for functions and
-parameters. Send the full text with an increasing version on each edit.
-Formatting uses the same subset as `second/gilt-driver fmt`. Use the Cargo
-compiler for the other editor commands below.
+For pure functions, `second/gilt-driver lsp` checks one document at a time
+and supports document symbols and hover. Definitions, references and rename
+follow parameters, match bindings and direct imports in `modules.json`.
+Send the full text with an increasing version on each edit. Formatting uses
+the same subset as `second/gilt-driver fmt`. Use the Cargo compiler for
+rename in `gilt.json` projects, runtime locals and `gilt/verify`.
 
 Start `gilt lsp` over stdio for `.gilt`. Send full documents
 on change. Use the negotiated UTF-8, UTF-16 or UTF-32 positions. The default
