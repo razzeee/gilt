@@ -3,7 +3,7 @@ import {existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, w
 import {tmpdir} from "node:os";
 import {basename, dirname, join, relative, resolve} from "node:path";
 import {fileURLToPath} from "node:url";
-import {baseline} from "./release.mjs";
+import {baseline, diff} from "./release.mjs";
 
 const runner = fileURLToPath(import.meta.url);
 const stage = dirname(runner);
@@ -157,16 +157,18 @@ export function resolvePackage(path = ".") {
     return {root, manifest, files, inputs, api: {schema_version: 1, name, version, exports, types, definitions}};
 }
 
+export function showPromise(entry, prefix = "") {
+    const parameters = entry.parameters.map(pair => pair.join(": ")).join(", ");
+    console.log(`${prefix}${entry.id}(${parameters}) -> ${entry.returns}`);
+    for (const clause of ["requires", "ensures"]) {
+        for (const expression of entry[clause]) console.log(`  ${clause} ${expression}`);
+    }
+    if (entry.dependencies.length) console.log(`  depends on ${entry.dependencies.join(", ")}`);
+}
+
 function show(api) {
     console.log(`${api.name} ${api.version}`);
-    for (const entry of Object.values(api.exports)) {
-        const parameters = entry.parameters.map(pair => pair.join(": ")).join(", ");
-        console.log(`${entry.id}(${parameters}) -> ${entry.returns}`);
-        for (const clause of ["requires", "ensures"]) {
-            for (const expression of entry[clause]) console.log(`  ${clause} ${expression}`);
-        }
-        if (entry.dependencies.length) console.log(`  depends on ${entry.dependencies.join(", ")}`);
-    }
+    for (const entry of Object.values(api.exports)) showPromise(entry);
     for (const [type, layout] of Object.entries(api.types)) {
         if (layout.kind === "integer") console.log(`${type}: ${layout.min}..=${layout.max}`);
         if (layout.kind === "union") console.log(`${type}: ` + layout.variants.map(([name, payload]) =>
@@ -182,6 +184,8 @@ if (process.argv[1] && resolve(process.argv[1]) === runner) {
         const command = args.shift();
         if (command === "baseline") {
             baseline(args, json);
+        } else if (command === "diff") {
+            diff(args, json);
         } else if (command !== "api" || args.length > 1 || args[0]?.startsWith("-")) {
             throw Error("usage: gilt package api [PROJECT] [--json]");
         } else {

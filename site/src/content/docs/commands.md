@@ -1313,6 +1313,31 @@ Exit 1 reports a failed check, 2 invalid inputs and 3 incomplete verification.
 Success leaves the store unchanged. It does not establish compatibility or
 approve a version bump.
 
+### Preview a package version
+
+Use the sample and trusted store above. You can leave the version in
+`gilt.json` at the last release while you work.
+
+```sh
+gilt package diff sample --store releases
+gilt package diff sample --store releases --json
+```
+
+An empty history gives `minimum_version: "1.0.0"`. Otherwise, the command
+verifies the candidate and compares it with the latest release. It leaves
+the project and store untouched.
+
+The schema version 1 report lists each changed export in `changes`, with
+its old and new promises, file and byte offsets. A removal, rename or
+incompatible layout requires a major bump. A new export requires a minor
+bump. Private edits and guide changes qualify for a patch. If only the
+version changed, `bump` is `unchanged` and `minimum_version` is null.
+
+Exit 0 means the comparison finished, even for a major change. A changed
+promise or contract helper needs a separate compatibility proof. In that
+case the command exits 3 and reports known changes, with no minimum version.
+Contract equivalence alone cannot establish identical runtime behavior.
+
 ### Check imports
 
 To check imports separately from an edition 1 project, list modules in

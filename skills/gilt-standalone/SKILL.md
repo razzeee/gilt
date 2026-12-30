@@ -23,6 +23,10 @@ the candidate against its own contract map and read the last release.
 Use a trusted store outside the project. Only an explicit empty history
 allows a first release at 1.0.0. The command writes no release.
 
+Run `gilt package diff --store DIR --json` before editing the version.
+Read `minimum_version` only on success. Exit 3 means the comparison or
+verification is incomplete, even if a known change requires a major bump.
+
 ## Try a file offline
 
 Save this as `keep.gilt` in an empty directory:

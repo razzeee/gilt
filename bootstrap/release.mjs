@@ -5,7 +5,7 @@ import {tmpdir} from "node:os";
 import {dirname, isAbsolute, join, normalize} from "node:path";
 import {fileURLToPath} from "node:url";
 import {isDeepStrictEqual} from "node:util";
-import {resolvePackage} from "./package.mjs";
+import {resolvePackage, showPromise} from "./package.mjs";
 
 const driver = fileURLToPath(new URL("gilt-driver", import.meta.url));
 const digest = bytes => createHash("sha256").update(bytes).digest("hex");
@@ -175,15 +175,143 @@ export function stageRelease(store, stage, candidate, expectedPrevious) {
     writeFileSync(join(directory, "history.json"), JSON.stringify({schema_version: 1, name, releases}), {flag: "wx"});
 }
 
-export function baseline(args, json) {
+export function releaseInputs(args, command) {
     const index = args.indexOf("--store");
-    if (index < 0 || !args[index + 1] || args.length > 3 || args.some(arg => arg !== "--store" && arg.startsWith("-")))
-        throw Error("usage: gilt package baseline [PROJECT] --store DIR [--json]");
+    if (index < 0 || !args[index + 1] || args.length > 3 || args.some((arg, i) => i !== index && arg.startsWith("-")))
+        throw Error(`usage: gilt package ${command} [PROJECT] --store DIR [--json]`);
     const [, store] = args.splice(index, 2);
     const candidate = verifyCandidate(args[0]);
+    const latest = readHistory(store, candidate.api.name).at(-1) ?? null;
+    return {candidate, latest, store, project: args[0] ?? "."};
+}
+
+export function baseline(args, json) {
+    const {candidate, latest} = releaseInputs(args, "baseline");
     const {name, version} = candidate.api;
-    const latest = readHistory(store, name).at(-1) ?? null;
     checkReleaseVersion(latest?.api.version, version);
     if (json) console.log(JSON.stringify({schema_version: 1, candidate, baseline: latest}));
     else console.log(`${name} ${version}: verified candidate, ${latest ? `baseline ${latest.api.version}` : "first release"}`);
+}
+
+export function withPackageVersion(text, version) {
+    const path = [];
+    let key, value;
+    for (const token of text.matchAll(/"(?:\\.|[^"\\])*"\s*:?|[{}[\]]/g)) {
+        const part = token[0];
+        if (part.endsWith(":")) key = JSON.parse(part.slice(0, -1));
+        else if (part === "{" || part === "[") path.push(key);
+        else if (part === "}" || part === "]") path.pop();
+        else if (path.length === 2 && path[1] === "package" && key === "version") {
+            if (value) throw Error("ambiguous package.version in gilt.json");
+            value = token;
+        }
+    }
+    if (!value) throw Error("missing package.version in gilt.json");
+    return text.slice(0, value.index) + JSON.stringify(version) + text.slice(value.index + value[0].trimEnd().length);
+}
+
+function content({inputs}) {
+    return {...inputs, "gilt.json": withPackageVersion(inputs["gilt.json"], "")};
+}
+
+function minimumVersion(baseline, bump) {
+    if (!baseline) return "1.0.0";
+    const [major, minor, patch] = baseline.split(".").map(BigInt);
+    if (bump === "major") return `${major + 1n}.0.0`;
+    if (bump === "minor") return `${major}.${minor + 1n}.0`;
+    if (bump === "patch") return `${major}.${minor}.${patch + 1n}`;
+    return null;
+}
+
+function layout(api, type) {
+    const shape = api.types[type];
+    if (!shape) throw Error(`missing public layout: ${type}`);
+    if (shape.kind !== "union") return shape;
+    return {...shape, variants: shape.variants.map(([tag, payload]) =>
+        [tag, payload && layout(api, payload)])};
+}
+
+function definition(api, entry, id) {
+    if (!entry.dependencies.includes(id)) return null;
+    const {file, start, end, ...helper} = api.definitions[id];
+    return helper;
+}
+
+function declaration(record, entry) {
+    return Buffer.from(record.inputs[entry.file]).subarray(entry.start, entry.end);
+}
+
+function compareExport(previous, candidate, id) {
+    const before = previous.api;
+    const after = candidate.api;
+    const old = before.exports[id];
+    const current = after.exports[id];
+    if (!old) return {bump: "minor", reason: "export added"};
+    if (!current) return {bump: "major", reason: "export removed"};
+    if (old.parameters.length !== current.parameters.length)
+        return {bump: "major", reason: "parameter count changed"};
+    const types = entry => [...entry.parameters.map(([, type]) => type), entry.returns];
+    const next = types(current);
+    let rangeChanged = false;
+    for (const [i, type] of types(old).entries()) {
+        const left = layout(before, type);
+        const right = layout(after, next[i]);
+        if (left.kind === "union" || right.kind === "union") {
+            if (type !== next[i] || !isDeepStrictEqual(left, right))
+                return {bump: "major", reason: `public layout changed: ${type} to ${next[i]}`};
+        } else if (left.kind !== right.kind) {
+            return {bump: "major", reason: `signature changed: ${type} to ${next[i]}`};
+        } else if (!isDeepStrictEqual(left, right)) {
+            rangeChanged = true;
+        }
+    }
+    const dependencies = new Set([...old.dependencies, ...current.dependencies]);
+    const helpers = [...dependencies].filter(name =>
+        !isDeepStrictEqual(definition(before, old, name), definition(after, current, name)));
+    if (helpers.length) return {bump: null, reason: `contract helpers changed: ${helpers.join(", ")}`};
+    const clauses = ["parameters", "returns", "requires", "ensures"];
+    if (rangeChanged || clauses.some(key => !isDeepStrictEqual(old[key], current[key])))
+        return {bump: null, reason: "changed promise needs a compatibility proof"};
+    if (!declaration(previous, old).equals(declaration(candidate, current)))
+        return {bump: "patch", reason: "declaration changed with the same promise"};
+}
+
+export function compareReleases(previous, candidate) {
+    const {name, version} = candidate.api;
+    const baseline = previous?.api.version ?? null;
+    const unchanged = previous && isDeepStrictEqual(content(previous), content(candidate));
+    const changes = [];
+    if (previous) {
+        const ids = new Set([...Object.keys(previous.api.exports), ...Object.keys(candidate.api.exports)]);
+        for (const id of [...ids].sort()) {
+            const change = compareExport(previous, candidate, id);
+            if (change) changes.push({id, old: previous.api.exports[id] ?? null,
+                new: candidate.api.exports[id] ?? null, ...change});
+        }
+    }
+    const incomplete = changes.some(change => change.bump === null);
+    const bump = ["major", "minor", "patch"].find(rank => changes.some(change => change.bump === rank))
+        ?? (incomplete ? null : !previous ? "initial" : unchanged ? "unchanged" : "patch");
+    const minimum_version = incomplete ? null : minimumVersion(baseline, bump);
+    return {schema_version: 1, name, version, baseline, bump, minimum_version, changes,
+        status: incomplete ? "incomplete" : "complete", exit: incomplete ? 3 : 0};
+}
+
+export function diff(args, json) {
+    const {candidate, latest} = releaseInputs(args, "diff");
+    const report = compareReleases(latest, candidate);
+    if (json) console.log(JSON.stringify(report));
+    else {
+        const result = report.exit ? `incomplete, known bump: ${report.bump ?? "none"}` :
+            [report.bump, report.minimum_version].filter(Boolean).join(" ");
+        console.log(`${report.name}: baseline ${report.baseline ?? "none"}, ${result}`);
+        for (const change of report.changes) {
+            console.log(`${change.id}: ${change.reason} (${change.bump ?? "incomplete"})`);
+            for (const side of ["old", "new"]) {
+                const entry = change[side];
+                if (entry) showPromise(entry, `  ${side} ${entry.file}:${entry.start}..${entry.end} `);
+            }
+        }
+    }
+    process.exitCode = report.exit;
 }
