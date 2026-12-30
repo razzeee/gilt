@@ -6,7 +6,7 @@
 
 **Blocked by:** None
 
-**Status:** ready-for-agent
+**Status:** in-progress
 
 - [ ] Start at zero and observe one and two after two activations. Use typed messages, a pure update and a pure view without handwritten host code.
 - [ ] Replay an immediately completed effect. Observe the initiating state and view before the completion takes effect.
