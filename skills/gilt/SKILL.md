@@ -217,6 +217,10 @@ same type. Only `u8` accepts `requires x > N;` with a byte literal below 255.
 An `Option` or `Result` identity can carry `bool`, `u8` or `u64` without
 `requires`. Test the ABI with a separate caller. The build proves the
 source and records both file hashes without running the object.
+For one or more functions with the same restrictions, use
+`second/gilt-driver build FILE --baseline REVIEWED --emit staticlib --out lib`.
+Include `lib/program.h` and link `lib/libprogram.a` after the caller objects.
+The linker selects one archive member per referenced function.
 For one Boolean function, set `GILT_REPLAY_PRODUCER_SHA256` as described
 below and add `--require-replay proof.json` to require fresh replay.
 If set, `GILT_REPLAY_CHECKER` must name an absolute executable path

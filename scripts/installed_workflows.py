@@ -256,7 +256,7 @@ def verification_cases():
 
 
 BUILD_USAGE = ("gilt: expected build (SOURCE --baseline FILE | --source ID [--trusted-ref REF]) --out DIR "
-               "[--target native|web|wasm|all]... [--backend c|direct] [--emit exe|object|module] "
+               "[--target native|web|wasm|all]... [--backend c|direct] [--emit exe|object|staticlib|module] "
                "[--require-replay FILE [--replay-timeout-ms N]] "
                "[--require-translation-validation [--translation-timeout-ms N]] [--json]\n")
 
@@ -371,6 +371,7 @@ translation validation native exe direct linux-x86-64-u8-v1
 JSON baseline available
 native exe c missing missing-cc
 native object direct available x86_64-linux-sysv-gilt-v1
+native staticlib direct available x86_64-linux-sysv-gilt-v1
 native exe direct available x86_64-linux
 native module unsupported
 web module javascript missing node

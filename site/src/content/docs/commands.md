@@ -4979,6 +4979,18 @@ A scalar function can return its single `bool` or `u8` argument or a
 literal of the same type. A `u8` function can require `x > N` for its
 argument `x` and a byte literal `N` below 255.
 
+For one or more functions with these signatures, build a static library.
+Reuse the reviewed source and caller above:
+
+```sh
+second/gilt-driver build candidate.gilt --baseline reviewed.gilt --emit staticlib --out archive
+cc -Iarchive caller.c archive/libprogram.a -o static-caller
+./static-caller
+```
+
+The linker selects one member per referenced function. Exit status 0
+confirms that the linked function preserved the caller's output on error.
+
 ## Call a Linux ARM64 library
 
 The production compiler writes `program.h` and either `program.o` for one

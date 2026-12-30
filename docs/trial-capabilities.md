@@ -148,13 +148,14 @@ Exhaustive checks cover bool, u8, i8, u16, i16 with at most 65,536 combinations 
 
 - `--target`: native, web, wasm, all
 - `--backend`: c, direct
-- `--emit`: exe, object, module
+- `--emit`: exe, object, staticlib, module
 
 | Target, output and backend | Extra tools | Limits |
 | --- | --- | --- |
 | `native exe c` | CC or GCC, assembler, linker | Default. Run examples at startup. Only this route builds string labels. C callers must satisfy preconditions. |
 | `native exe direct` | none | Up to 256 functions. Check startup with empty input. Run examples separately. |
 | `native object direct` | none | One bool or u8 identity or literal, or a tagged identity with bool, u8 or u64 payloads. Only u8 accepts requires x > N with N below 255. No execution. |
+| `native staticlib direct` | none | One or more functions with the same restrictions as native object direct. Link libprogram.a after the caller objects. No execution. |
 | `web module javascript` | Node.js | Load and run examples. Use scalar parameter returns for signed integers and u32. Tagged payloads support bool, u8 or u64. |
 | `wasm module c` | Clang with Wasm multivalue, wasm-ld, Node.js | No preconditions or string signatures. Validate the module without running it. |
 
@@ -162,6 +163,7 @@ Exhaustive checks cover bool, u8, i8, u16, i16 with at most 65,536 combinations 
 - `--target all --emit exe`: native exe c
 - `--target all --emit module`: web module javascript, wasm module c
 - `--target all --emit object`: native object direct
+- `--target all --emit staticlib`: native staticlib direct
 
 Timeouts accept 0 to 60,000 milliseconds. The default is 10,000 milliseconds.
 
@@ -177,8 +179,8 @@ Timeouts accept 0 to 60,000 milliseconds. The default is 10,000 milliseconds.
 | `unsupported-command` | `help`, `explain`, `exhaustive`, `bench`, `lint`, `doc`, `induction`, `contract-alternatives`, `contract-compare`, `contract-quality`, `chunk`, `merge`, `bench-workflow`, `native-check`, `validate-translation`, `store`, `audit`, `history`, `--cli-version 2 check`, `--cli-version 2 prove`, `--cli-version 2 exhaustive`, `--cli-version 2 test`, `--cli-version 2 build`, `--cli-version 2 verify` |
 | `unsupported-option` | `fmt --diff`, `build --view`, `test --examples`, `samples --json`, `baseline --json`, `runtime --json`, `obligation --out`, `verify --changed-since`, `verify --reviewed-comments` |
 | `unsupported-target` | `both`, `linux-x86_64`, `linux-arm64`, `macos-arm64`, `macos-x86_64`, `windows-arm64`, `windows-x86_64` |
-| `unsupported-backend` | `llvm`, `web with explicit backend`, `wasm with explicit backend`, `native object c` |
-| `unsupported-emit` | `native module`, `web exe`, `wasm exe`, `web object`, `wasm object`, `sharedlib`, `staticlib`, `runtime module`, `prove --emit` |
+| `unsupported-backend` | `llvm`, `web with explicit backend`, `wasm with explicit backend`, `native object c`, `native staticlib c` |
+| `unsupported-emit` | `native module`, `web exe`, `wasm exe`, `web object`, `wasm object`, `sharedlib`, `web staticlib`, `wasm staticlib`, `runtime module`, `prove --emit` |
 | `unsupported-proof` | `preview --prove`, `verify --modular`, `verify.proof other than required`, `unsupported runtime verification`, `runtime verification without obligations`, `baseline --modular`, `baseline --pin-dependencies`, `obligation --generate`, `obligation --check`, `build --modular`, `translation outside native exe direct`, `Boolean translation input`, `replay outside the Boolean fragment`, `string content reasoning` |
 | `unsupported-limit` | `multi-file replay`, `arithmetic budget exhausted` |
 

@@ -36,7 +36,7 @@ program {
         print("gilt build --source FILE [--trusted-ref REF] --out DIR [OPTIONS]");
         print("gilt runtime SOURCE [--verify [--baseline FILE] | --library FILE] [--backend c|direct] --out OUTPUT");
         print("gilt runtime SOURCE --verify [--baseline FILE]");
-        print("Build options: [--target native|web|wasm|all]... [--emit exe|object|module] [--backend c|direct] [--json]");
+        print("Build options: [--target native|web|wasm|all]... [--emit exe|object|staticlib|module] [--backend c|direct] [--json]");
         print("Use --require-replay FILE [--replay-timeout-ms N] for a file or single-source project.");
         print("Use --require-translation-validation [--translation-timeout-ms N] for native direct executables.");
         print("JSONL ends with a summary. For project file checks, use --edition 1 or --jsonl.");
@@ -215,6 +215,9 @@ program {
             print("- `gilt build --list-targets` checks local tools. Verified builds need");
             print("  Z3 and sha256sum. Check generated code separately against independent");
             print("  expected results. A source proof covers the source contract only.");
+            print("- On Linux x86-64, use `--emit staticlib` for one or more functions");
+            print("  that meet the direct object restrictions. Include `program.h` and");
+            print("  link `libprogram.a` after the caller objects.");
         } else {
             print("gilt 2026.12.0-alpha.1");
         }
@@ -222,7 +225,7 @@ program {
     let usage = arg_is(1,"usage");
     let exhausted = arg_is(1,"exhausted");
     let module = arg_is(1,"moduleBackend") || arg_is(1,"moduleEmit");
-    let backend = arg_is(1,"badBackend") || arg_is(1,"moduleBackend") || arg_is(1,"objectBackend");
+    let backend = arg_is(1,"badBackend") || arg_is(1,"moduleBackend") || arg_is(1,"objectBackend") || arg_is(1,"staticBackend");
     let proof = arg_is(1,"badProof") || arg_is(1,"validationScope");
     if usage || exhausted || module || backend || proof || arg_is(1,"badCommand") ||
        arg_is(1,"badOption") || arg_is(1,"badTarget") || arg_is(1,"badEmit") || arg_is(1,"badLimit") {
@@ -259,9 +262,10 @@ program {
         if arg_is(1,"validationScope") { write("translation validation requires one native direct executable"); }
         if module { write("use --target web or --target wasm with --emit module and no native backend"); }
         if arg_is(1,"objectBackend") { write("--emit object requires --backend direct"); }
+        if arg_is(1,"staticBackend") { write("--emit staticlib requires --backend direct"); }
         if (exhausted || module || arg_is(1,"badCommand") || arg_is(1,"badLimit") ||
-            arg_is(1,"validationScope") || arg_is(1,"objectBackend")) == 0 {
-            if arg_is(4,"build") { write("expected build (SOURCE --baseline FILE | --source ID [--trusted-ref REF]) --out DIR [--target native|web|wasm|all]... [--backend c|direct] [--emit exe|object|module] [--require-replay FILE [--replay-timeout-ms N]] [--require-translation-validation [--translation-timeout-ms N]] [--json]"); }
+            arg_is(1,"validationScope") || arg_is(1,"objectBackend") || arg_is(1,"staticBackend")) == 0 {
+            if arg_is(4,"build") { write("expected build (SOURCE --baseline FILE | --source ID [--trusted-ref REF]) --out DIR [--target native|web|wasm|all]... [--backend c|direct] [--emit exe|object|staticlib|module] [--require-replay FILE [--replay-timeout-ms N]] [--require-translation-validation [--translation-timeout-ms N]] [--json]"); }
             if arg_is(4,"baseline") { write("expected SOURCE --out FILE"); }
             if arg_is(4,"preview") { write("only static preview is supported; run gilt prove on the edited source"); }
             if arg_is(4,"obligation") { write("expected obligation SOURCE --function NAME --baseline FILE --replay FILE"); }

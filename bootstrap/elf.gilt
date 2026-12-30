@@ -4,6 +4,9 @@ program {
     let parameter = 0;
     let pairs = 0;
     let words[];
+    let exports[];
+    let export_count = 0;
+    let index_size = 4;
     let integer_start = 0;
     let integer_slots = 0;
     if from_file {
@@ -45,7 +48,22 @@ program {
         assert(complete_stream);
         assert(operation > 0);
         if integer_start { field = field+integer_start-4; operation = 100; }
-        if operation > 2 { assert(field == 4+pairs*2); } else { assert(field == 3); }
+        if operation == 301 {
+            assert(parameter && pairs == 0);
+            let at = 0;
+            while export_count < parameter {
+                assert(at+4 <= field-4);
+                let width = words[at+1];
+                assert(width > 1 && width <= (field-6-at)/2);
+                exports[export_count] = at+2;
+                index_size = index_size+12+width;
+                at = at+2+width*2;
+                export_count = export_count+1;
+            }
+            assert(at == field-4);
+        } else {
+            if operation > 2 { assert(field == 4+pairs*2); } else { assert(field == 3); }
+        }
     } else {
         parameter = arg(2);
         if operation > 2 { pairs = arg(3); }
@@ -180,16 +198,76 @@ program {
     if integer_start { start = start+56; }
     let size = 0;
     let writing = 0;
-    let done = operation == 300;
-    if done {
-        let name_length = pairs-1;
+    let done = operation == 300 || operation == 301;
+    let archive = operation == 301 && arg_is(3,"staticlib");
+    if operation == 300 { export_count = 1; exports[0] = 0; }
+    let symbols = header*6;
+    let code = symbols+48;
+    let strings = code+80;
+    let object_size = strings+48;
+    let member = 0;
+    if archive { print("!<arch>"); }
+    while member < export_count+archive {
+        let index = archive && member == 0;
+        let base = 0;
+        let bytes = index_size;
+        let name_length = 0;
+        if index == 0 {
+            base = exports[member-archive];
+            if operation == 301 { parameter = words[base-2]; pairs = words[base-1]; }
+            name_length = pairs-1;
+            bytes = object_size+name_length;
+        }
+        if archive {
+            let used = 1;
+            if index { write("/"); }
+            else {
+                write(member-1); write(".o/");
+                used = 4;
+                let n = member-1;
+                while n >= 10 { used = used+1; n = n/10; }
+            }
+            while used < 16 { emit(space); used = used+1; }
+            write("0           0     0     644     ");
+            write(bytes);
+            used = 1;
+            let n = bytes;
+            while n >= 10 { used = used+1; n = n/10; }
+            while used < 10 { emit(space); used = used+1; }
+            print("`");
+        }
+        if index {
+            let offset = 8+60+index_size+index_size%2;
+            let i = 0;
+            while i <= export_count {
+                let value = export_count;
+                if i {
+                    value = offset;
+                    let length_bytes = object_size+words[exports[i-1]-1]-1;
+                    offset = offset+60+length_bytes+length_bytes%2;
+                }
+                assert(value < 4294967296);
+                emit(value/16777216); emit(value/65536%256); emit(value/256%256); emit(value%256);
+                i = i+1;
+            }
+            i = 0;
+            while i < export_count {
+                let at = exports[i];
+                write("gilt_v1_");
+                let j = 1;
+                while j < words[at-1] { emit(words[at+j*2]); j = j+1; }
+                emit(0); i = i+1;
+            }
+        }
         let tagged_input = parameter < 16;
-        if arg_is(3,"header") {
+        if member == 0 && arg_is(3,"header") {
             print("#pragma once");
             print("#include <stdint.h>");
             print("#define GILT_V1_OK 0");
             print("#define GILT_V1_INVALID_ARGUMENT 1");
             print("#define GILT_V1_PRECONDITION_FAILED 2");
+        }
+        if arg_is(3,"header") {
             if tagged_input {
                 print("#ifndef GILT_V1_TAGGED_DEFINED");
                 print("#define GILT_V1_TAGGED_DEFINED");
@@ -202,13 +280,13 @@ program {
             }
             write("int32_t gilt_v1_");
             let i = 0;
-            while i < name_length { emit(words[2+i*2]); i = i+1; }
+            while i < name_length { emit(words[base+2+i*2]); i = i+1; }
             if tagged_input { print("(gilt_tagged_v1 input, gilt_tagged_v1 *output);"); }
             else { print("(uint8_t input, uint8_t *output);"); }
-        } else {
-            let symbols = header*6;
-            let code = symbols+48;
-            let strings = code+80;
+        }
+        if index == 0 && arg_is(3,"header") == 0 {
+            let clear = 0;
+            while clear < strings { image[clear] = 0; clear = clear+1; }
             let pc = code;
             image[pc] = mov_eax; image[pc+1] = 1; pc = pc+5;
             image[pc] = 72; image[pc+1] = 133;
@@ -221,7 +299,7 @@ program {
                 let tag = 0;
                 while tag < 2 {
                     image[pc] = 72+tag; image[pc+1] = 185-tag; pc = pc+2;
-                    let limit = words[tag];
+                    let limit = words[base+tag];
                     let end = pc+8;
                     while pc < end { image[pc] = limit%256; limit = limit/256; pc = pc+1; }
                     tag = tag+1;
@@ -232,17 +310,17 @@ program {
                 image[pc] = 72; image[pc+1] = 137; image[pc+2] = 58; pc = pc+3;
                 image[pc] = 72; image[pc+1] = 137; image[pc+2] = 114; image[pc+3] = 8; pc = pc+4;
             } else {
-                if parameter == 17 || words[0] {
+                if parameter == 17 || words[base] {
                     image[pc] = 64; image[pc+1] = 128; image[pc+2] = 255; pc = pc+3;
                     if parameter == 17 { image[pc] = 1; image[pc+1] = 118; image[pc+2] = 1; pc = pc+3; }
                     else {
-                        image[pc] = words[0]; image[pc+1] = 115; image[pc+2] = 3; pc = pc+3;
+                        image[pc] = words[base]; image[pc+1] = 115; image[pc+2] = 3; pc = pc+3;
                         image[pc] = 176; image[pc+1] = 2; pc = pc+2;
                     }
                     image[pc] = ret; pc = pc+1;
                 }
-                if words[1] == 256 { image[pc] = 64; image[pc+1] = 136; image[pc+2] = 62; }
-                else { image[pc] = 198; image[pc+1] = 6; image[pc+2] = words[1]; }
+                if words[base+1] == 256 { image[pc] = 64; image[pc+1] = 136; image[pc+2] = 62; }
+                else { image[pc] = 198; image[pc+1] = 6; image[pc+2] = words[base+1]; }
                 pc = pc+3;
             }
             image[pc] = 49; image[pc+1] = 192; image[pc+2] = ret; pc = pc+3;
@@ -279,9 +357,11 @@ program {
             emit(0); write(".text"); emit(0); write(".symtab"); emit(0); write(".strtab");
             emit(0); write(".note.GNU-stack"); emit(0); write("gilt_v1_");
             i = 0;
-            while i < name_length { emit(words[2+i*2]); i = i+1; }
+            while i < name_length { emit(words[base+2+i*2]); i = i+1; }
             emit(0);
         }
+        if archive && bytes%2 { emit(10); }
+        member = member+1;
     }
     while done == 0 {
         let saved = 0;

@@ -14,6 +14,8 @@ set -- \
     scripts.test_self_host.SelfHost.test_scanner_rules_without_compiler \
     scripts.test_self_host.SelfHost.test_direct_stage \
     scripts.test_self_host.SelfHost.test_driver_help_and_targets \
+    scripts.test_self_host.SelfHost.test_native_staticlib \
+    scripts.test_self_host.SelfHost.test_native_staticlib_tagged \
     scripts.test_self_host.SelfHost.test_standalone_skill_example \
     scripts.test_self_host.SelfHost.test_driver_bootstrap \
     scripts.test_self_host.SelfHost.test_driver_rebuild \

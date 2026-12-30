@@ -169,3 +169,6 @@ The standalone formatter refuses files with comments.
 - `gilt build --list-targets` checks local tools. Verified builds need
   Z3 and sha256sum. Check generated code separately against independent
   expected results. A source proof covers the source contract only.
+- On Linux x86-64, use `--emit staticlib` for one or more functions
+  that meet the direct object restrictions. Include `program.h` and
+  link `libprogram.a` after the caller objects.

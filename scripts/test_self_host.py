@@ -5551,6 +5551,86 @@ else printf 'sat\\nsat\\n'; fi
 
     @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
                          "requires Linux x86-64")
+    def test_native_staticlib(self):
+        reviewed = ("fn echo(x:u8)->u8 requires x>0; ensures result==x; {x}\n"
+                    "fn answer(x:u8)->u8 requires x>0; ensures result==42; {42}\n")
+        self.trusted.write_text(reviewed)
+        baseline = self.work / "trusted.json"
+        run(self.tool, "baseline", self.trusted, "--out", baseline, check=True)
+        args = (self.tool, "build", self.source, "--baseline", baseline,
+                "--target", "all", "--emit", "staticlib", "--out", self.out, "--json")
+        env = {"PATH": "", "GILT_Z3": shutil.which("z3")}
+        self.source.write_text(reviewed)
+        report = json.loads(run(*args, env=env, check=True).stdout)
+        self.assertEqual(report["source_proof"]["status"], "passed")
+        self.assertEqual(report["targets"], ["native"])
+        self.assertEqual(report, json.loads((self.out / "build.json").read_bytes()))
+        self.assertEqual([a["path"] for a in report["artifacts"]], ["libprogram.a", "program.h"])
+        for artifact in report["artifacts"]:
+            self.assertEqual(artifact["abi"], "x86_64-linux-sysv-gilt-v1")
+            self.assertEqual(artifact["execution"], "not-run")
+            data = (self.out / artifact["path"]).read_bytes()
+            self.assertEqual(artifact["sha256"], hashlib.sha256(data).hexdigest())
+        archive = self.out / "libprogram.a"
+        self.assertEqual(run("ar", "t", archive, check=True).stdout.splitlines(), ["0.o", "1.o"])
+        for name, expected in (("echo", 255), ("answer", 42)):
+            self.static_client(archive, name, expected)
+        before = {p.name: p.read_bytes() for p in self.out.iterdir()}
+        self.source.write_text(reviewed.replace("{42}", "{41}"))
+        self.assertEqual(run(*args, env=env).returncode, 1)
+        self.assertEqual({p.name: p.read_bytes() for p in self.out.iterdir()}, before)
+
+    @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
+                         "requires Linux x86-64")
+    def test_native_staticlib_tagged(self):
+        reviewed = ("fn maybe(x:Option<u8>)->Option<u8> {x}\n"
+                    "fn flag(x:bool)->bool {false}\n")
+        self.source.write_text(reviewed)
+        self.trusted.write_text(reviewed)
+        args = (self.tool, "build", self.source, "--baseline", self.trusted,
+                "--target", "native", "--emit", "staticlib", "--out", self.out)
+        refused = run(*args, "--backend", "c")
+        self.assertEqual(refused.returncode, 2)
+        self.assertIn("--emit staticlib requires --backend direct", refused.stderr)
+        self.assertFalse(self.out.exists())
+        run(*args, "--backend", "direct", check=True)
+        caller = """#include "program.h"
+#include <stddef.h>
+#include <string.h>
+_Static_assert(sizeof(gilt_tagged_v1) == 16 && _Alignof(gilt_tagged_v1) == 8, "layout");
+_Static_assert(offsetof(gilt_tagged_v1, payload) == 8, "payload");
+int main(void) {
+    uint8_t flag = 17;
+    if (gilt_v1_flag(2, &flag) != 1 || flag != 17 || gilt_v1_flag(1, &flag) || flag) return 1;
+    gilt_tagged_v1 input = {0, {0}, 255}, out = {1, {0}, 42}, before = out;
+    if (gilt_v1_maybe(input, &out) != 1 || memcmp(&out, &before, 16)) return 2;
+    input.tag = 1;
+    if (gilt_v1_maybe(input, &out) || memcmp(&input, &out, 16)) return 3;
+}
+"""
+        run("gcc", "-std=c11", "-Werror", "-x", "c", "-", "-x", "none", "libprogram.a",
+            "-o", "caller", cwd=self.out, input=caller, check=True)
+        run("./caller", cwd=self.out, check=True)
+
+    def static_client(self, archive, name, expected):
+        client = f"""#include "program.h"
+extern int32_t gilt_v1_{name}(uint8_t, uint8_t *);
+int main(void) {{
+    uint8_t out = 17;
+    if (gilt_v1_{name}(255, 0) != 1) return 1;
+    if (gilt_v1_{name}(0, &out) != 2 || out != 17) return 2;
+    return gilt_v1_{name}(255, &out) != 0 || out != {expected} ? 3 : 0;
+}}
+"""
+        run("gcc", "-std=c11", "-Werror", "-I", self.out, "-x", "c", "-", "-x", "none",
+            archive, "-o", "client", cwd=self.work, input=client, check=True)
+        symbols = run("nm", "-g", "--defined-only", "client", cwd=self.work, check=True)
+        self.assertEqual([s for s in symbols.stdout.split() if s.startswith("gilt_v1_")],
+                         [f"gilt_v1_{name}"])
+        run("./client", cwd=self.work, check=True)
+
+    @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
+                         "requires Linux x86-64")
     def test_native_driver_object(self):
         reviewed = "fn echo(x:u8)->u8 requires x>0; ensures result==x; {x}"
         self.trusted.write_text(reviewed)

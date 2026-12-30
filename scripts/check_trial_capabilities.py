@@ -353,6 +353,10 @@ def check_limits(data):
             "One bool or u8 identity or literal, or a tagged identity with bool, u8 or u64 payloads. "
             "Only u8 accepts requires x > N with N below 255. No execution."
         ),
+        "native staticlib direct": (
+            "One or more functions with the same restrictions as native object direct. "
+            "Link libprogram.a after the caller objects. No execution."
+        ),
         "web module javascript": (
             "Load and run examples. Use scalar parameter returns for signed integers and u32. "
             "Tagged payloads support bool, u8 or u64."
@@ -424,9 +428,10 @@ def check_unsupported(data):
         },
         "unsupported-target": {"both", "linux-x86_64", "linux-arm64", "macos-arm64", "macos-x86_64",
                                "windows-arm64", "windows-x86_64"},
-        "unsupported-backend": {"llvm", "web with explicit backend", "wasm with explicit backend", "native object c"},
+        "unsupported-backend": {"llvm", "web with explicit backend", "wasm with explicit backend",
+                                "native object c", "native staticlib c"},
         "unsupported-emit": check_support.UNSUPPORTED | {
-            "web object", "wasm object", "sharedlib", "staticlib", "runtime module", "prove --emit",
+            "web object", "wasm object", "sharedlib", "web staticlib", "wasm staticlib", "runtime module", "prove --emit",
         },
         "unsupported-proof": {
             "preview --prove", "verify --modular", "baseline --modular", "build --modular",
