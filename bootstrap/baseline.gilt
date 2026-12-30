@@ -168,7 +168,8 @@ program {
                                     assert(token == 58);
                                     state = need_value;
                                 } else {
-                                    if (manifest || certificate || map) && (token == 116 || token == 102 || token == 110) {
+                                    if ((manifest || certificate || map) && (token == 116 || token == 102 || token == 110)) ||
+                                        ((arg_is(2,"contracts") || lookup || keys) && token == 116) {
                                         if token == 102 {
                                             assert(byte(pos) == 97 && byte(pos+1) == 108 && byte(pos+2) == 115 && byte(pos+3) == 101);
                                             pos = pos + 4;
@@ -618,6 +619,7 @@ program {
                             }
                             if compact { emit(quote); } else { emit(10); }
                         }
+                        if compact && tag == 116 { write("rue"); }
                         node = sibling[node];
                         if compact && node { emit(44); }
                     }

@@ -9,7 +9,14 @@ program {
     let interface = arg_is(3,"header");
     let entries_mode = arg_is(3,"entries");
     let native = shared || interface || entries_mode;
-    assert(native || samples || diagnose || format || identities || contracts || arg_is(3,"check"));
+    let smt = arg_is(3,"smt") || arg_is(3,"proof");
+    let locations = arg_is(3,"locations");
+    let summary = arg_is(3,"proof-summary");
+    let admission = arg_is(3,"expected");
+    let baseline = arg_is(3,"baseline");
+    let spans = arg_is(3,"review");
+    assert(native || samples || diagnose || format || identities || contracts || arg_is(3,"check") ||
+           smt || locations || summary || admission || baseline || spans);
     let budget = arg(5);
     let prefix[];
     let size = 0;
@@ -69,6 +76,7 @@ program {
     let precedence[];
     let type_id[];
     let resolved[];
+    let annotation[];
     let following[];
     let builtin[];
     let variant[];
@@ -121,6 +129,11 @@ program {
     let from[];
     let until[];
     let distance[];
+    let order[];
+    let payload_slot[];
+    let rows[];
+    let bits[];
+    let references[];
     let loaded = 0;
     let width[];
     let position[];
@@ -264,6 +277,7 @@ program {
                     if diagnose { write(first[i+1]); write(" "); write(last[i+1]); print(" invalid field or payload type"); }
                     member_type[members] = resolved[i+1];
                     assert(member_type[members]);
+                    annotation[i+1] = following[i+1];
                     i = following[i+1];
                     if tagged[t] { assert(word[i] == 41); i = i+1; }
                 }
@@ -339,6 +353,7 @@ program {
                     while i < params { assert(name[param[i]] != name[p]); i = i+1; }
                     param[params] = p;
                     param_type[params] = resolved[p+2];
+                    annotation[p+2] = following[p+2];
                     params = params+1;
                     p = following[p+2];
                     if word[p] != 41 { assert(word[p] == 44); p = p+1; }
@@ -346,6 +361,7 @@ program {
                 if diagnose { write(first[p+2]); write(" "); write(last[p+2]); print(" invalid return type"); }
                 assert(word[p+1] == 11582 && resolved[p+2]);
                 returns[f] = resolved[p+2];
+                annotation[p+2] = following[p+2];
                 p = following[p+2];
             }
             clause[f] = clauses;
@@ -435,24 +451,80 @@ program {
                 }
             }
         }
+        let sequence = 0;
+        let translate = 0;
+        let passes = 1+smt;
+        let row = 0;
+        let distinct = 0;
+        if baseline {
+            let i = 0;
+            let stop = 0;
+            while i < tokens {
+                if annotation[i] { stop = annotation[i]; }
+                if i < stop && resolved[i] && resolved[i] <= 9 { annotation[i] = resolved[i]; }
+                else { annotation[i] = 0; }
+                i = i+1;
+            }
+        }
+        if spans {
+            t = 16;
+            while t < declared {
+                write("0 @");
+                let i = text[label[t]];
+                while i < text[label[t]+1] { emit(byte(i)); i = i+1; }
+                write(" "); write(first[label[t]]); write(" "); write(last[label[t]]); write(" 0");
+                let j = begin[t];
+                while j < begin[t]+count[t] {
+                    i = member[j];
+                    write(" "); write(first[i]); write(" ");
+                    if tagged[t] {
+                        if member_type[j] { i = close[i+1]; }
+                    } else { i = following[i+2]-1; }
+                    write(last[i]);
+                    j = j+1;
+                }
+                emit(10);
+                t = t+1;
+            }
+        }
+        if baseline {
+            let i = 0;
+            while i < declarations_end {
+                let j = text[i];
+                if annotation[i] { write("#"); write(annotation[i]); j = text[i+1]; }
+                while j < text[i+1] { emit(byte(j)); j = j+1; }
+                emit(32);
+                i = i+1;
+            }
+            emit(10);
+        }
+        let f = 0;
+        while passes {
+        passes = passes-1;
         if contracts {
             write("{"); emit(34); write("schema_version"); emit(34); write(":1,");
             emit(34); write("semantics"); emit(34); write(":"); emit(34); write("proof-pure-unsigned-v2"); emit(34);
             write(","); emit(34); write("functions"); emit(34); write(":{");
         }
-        let f = 0;
+        f = 0;
         if format || diagnose { f = functions; }
         let declarations = format || diagnose;
         while declarations || f < functions {
+        if translate { f = order[sequence]; }
         let review = 0;
         if f < functions { review = contracts && word[header[f]-1] == fn_kw; }
         if review || declarations {
             t = 16;
-            while t < types { reachable[t] = declarations; t = t+1; }
+            while t < types { reachable[t] = declarations; references[t] = 0; t = t+1; }
             if review {
                 reachable[returns[f]] = 1;
+                references[returns[f]] = 1;
                 let i = offset[f];
-                while i < offset[f+1] { reachable[param_type[i]] = 1; i = i+1; }
+                while i < offset[f+1] {
+                    reachable[param_type[i]] = 1;
+                    references[param_type[i]] = references[param_type[i]]+1;
+                    i = i+1;
+                }
                 let level = depth;
                 while level {
                     level = level-1;
@@ -460,7 +532,12 @@ program {
                     while t < types {
                         if reachable[t] && height[t] == level {
                             let j = begin[t];
-                            while j < begin[t]+count[t] { reachable[member_type[j]] = 1; j = j+1; }
+                            while j < begin[t]+count[t] {
+                                let u = member_type[j];
+                                reachable[u] = 1;
+                                references[u] = references[u]+1;
+                                j = j+1;
+                            }
                         }
                         t = t+1;
                     }
@@ -473,6 +550,7 @@ program {
                 t = 16;
                 while t < types {
                     if reachable[t] && word[label[t]] == code { code = alias[scalar]; }
+                    if references[t] > 1 && (word[label[t]] == 7680310 || word[label[t]] == 7680818) { distinct = 1; }
                     t = t+1;
                 }
                 let divisor = 1;
@@ -608,6 +686,64 @@ program {
                 emitted = 1;
             }
             calls[f] = edges;
+            if baseline {
+                let i = h-1;
+                let stop = lo[body]-1;
+                if test { stop = hi[body]+1; }
+                while i < stop {
+                    let j = text[i];
+                    if annotation[i] { write("#"); write(annotation[i]); j = text[i+1]; }
+                    while j < text[i+1] { emit(byte(j)); j = j+1; }
+                    emit(32);
+                    i = i+1;
+                }
+                emit(10);
+            }
+            if spans {
+                write(f+2); write(" ");
+                let i = text[h];
+                while i < text[h+1] { emit(byte(i)); i = i+1; }
+                write(" "); write(first[h-1]); write(" "); write(last[lo[clause[f]]-2]); write(" "); write(before[f]);
+                i = clause[f];
+                while i < body+test {
+                    write(" "); write(first[lo[i]]); write(" "); write(last[hi[i]-1]);
+                    i = i+1;
+                }
+                emit(10);
+            }
+            if admission {
+                if test == 0 { print("sat"); }
+                print("unsat");
+            }
+            if locations {
+                let k = test;
+                while k < 2 {
+                    let r = body;
+                    if k == 0 && before[f] { r = clause[f]; }
+                    write(f); write(" "); write(first[lo[r]]); write(" "); write(last[hi[r]-1]);
+                    if test { write(" test "); } else {
+                        if k { write(" safety-named "); } else { write(" admission "); }
+                    }
+                    let i = text[h];
+                    while i < text[h+1] { emit(byte(i)); i = i+1; }
+                    emit(10);
+                    k = k+1;
+                }
+            }
+            let lets = 0;
+            if translate {
+                write("(define-fun f"); write(f); write(" ((dummy R)");
+                let i = offset[f];
+                while i < offset[f+1] { write("(a"); write(i); write(" R)"); i = i+1; }
+                print(") R");
+                write("(let ((domain (and true");
+                i = offset[f];
+                while i < offset[f+1] {
+                    write(" (valid"); write(param_type[i]); write(" a"); write(i); write(")");
+                    i = i+1;
+                }
+                print(")) (pre (num 1)) (post (num 1)))");
+            }
             if identities && test {
                 let i = 0;
                 while i < size { emit(prefix[i]); i = i+1; }
@@ -688,15 +824,15 @@ program {
                     let split = a;
                     let rank = 7;
                     let i = a;
-                    if w == if_kw {
-                        while i < b && (word[i] != 123 || word[close[i]+1] != else_kw) {
-                            if word[i] == 40 || word[i] == 123 { i = close[i]; }
-                            i = i+1;
-                        }
-                        assert(i < b && word[close[i]+2] == 123);
-                        i = close[close[i]+2]+1;
-                    }
                     while i < b {
+                        if word[i] == if_kw {
+                            while i < b && (word[i] != 123 || word[close[i]+1] != else_kw) {
+                                if word[i] == 40 || word[i] == 123 { i = close[i]; }
+                                i = i+1;
+                            }
+                            assert(i < b && word[close[i]+2] == 123);
+                            i = close[i]+2;
+                        }
                         if word[i] == 40 || word[i] == 123 { i = close[i]; }
                         else {
                             if i > a && precedence[i] && precedence[i] <= rank && precedence[i-1] == 0 && word[i-1] != 33 {
@@ -951,6 +1087,7 @@ program {
                     } else {
                     if code == 284 {
                         ty[n] = payload[operand[n]];
+                        payload_slot[n] = slot[operand[n]];
                         operand[n] = child[parent[operand[n]]];
                     }
                     if code == 283 {
@@ -1175,6 +1312,90 @@ program {
                     }
                     print("memcpy(out,v0,sizeof v0);return 0;}");
                 }
+                if translate {
+                    n = 0;
+                    cursor[0] = 0;
+                    while n < nodes {
+                        let a = child[n];
+                        let stop = a+degree[n];
+                        if cursor[n] < degree[n] {
+                            let next = a+cursor[n];
+                            cursor[n] = cursor[n]+1;
+                            n = next;
+                            cursor[n] = 0;
+                        } else {
+                            let code = op[n];
+                            let id = operand[n];
+                            let u = ty[n];
+                            write("(let ((v"); write(n); write(" ");
+                            if code == 1 { write("a"); write(id); }
+                            else { if code == 10 { write("result"); }
+                            else { if code == 256 { write("(num "); write(id); write(")"); }
+                            else { if code == 280 || code == 282 {
+                                write("(mk (+ 0");
+                                if code == 282 {
+                                    write(" base"); write(begin[u]+id-1);
+                                    if degree[n] { write(" (index"); write(ty[a]); write(" v"); write(a); write(")"); }
+                                } else {
+                                    let j = 0;
+                                    while j < count[u] {
+                                        let k = a;
+                                        while k < stop && slot[k] && slot[k] != j+1 { k = k+1; }
+                                        assert(k < stop);
+                                        let m = begin[u]+j;
+                                        write(" (* base"); write(m); write(" (index"); write(member_type[m]); write(" ");
+                                        if slot[k] == 0 { write("(field"); write(m); write(" "); }
+                                        write("v"); write(k);
+                                        if slot[k] == 0 { write(")"); }
+                                        write("))");
+                                        j = j+1;
+                                    }
+                                }
+                                write(") (and true");
+                                let j = a;
+                                while j < stop {
+                                    write(" (valid"); write(ty[j]); write(" v"); write(j); write(")");
+                                    j = j+1;
+                                }
+                                write(") true true true)");
+                            } else { if code == 281 || code == 284 {
+                                if code == 284 { a = id; id = payload_slot[n]; }
+                                write("(field"); write(begin[ty[a]]+id-1); write(" v"); write(a); write(")");
+                            } else { if code == 283 {
+                                write("(let ((choice ");
+                                let j = a+1;
+                                while j < stop {
+                                    let m = begin[ty[a]]+slot[j]-1;
+                                    write("(ite (case"); write(m); write(" v"); write(a); write(") v"); write(j); write(" ");
+                                    j = j+1;
+                                }
+                                write("invalid");
+                                while j > a+1 { write(")"); j = j-1; }
+                                write(")) (keep choice (and (safe v"); write(a); write(") (safe choice)) true true true))");
+                            } else {
+                                if code == 2 { write("(f"); write(id); write(" (num 0)"); }
+                                else {
+                                    if code == 265 { code = 45; }
+                                    write("(b"); write(code);
+                                    if code == 43 || code == 45 || code == 42 || code == 47 || code == 37 {
+                                        write(" ");
+                                        if step == 1 { write(cap[u]); } else { write(0); }
+                                        if degree[n] == 1 { write(" (num 0)"); }
+                                    }
+                                }
+                                while a < stop { write(" v"); write(a); a = a+1; }
+                                write(")");
+                            } } } } } }
+                            print("))");
+                            lets = lets+1;
+                            if n { n = parent[n]; } else { n = nodes; }
+                        }
+                    }
+                    if step == 0 { print("(let ((pre (b9766 pre v0)))"); }
+                    if step == 1 { print("(let ((result v0))"); }
+                    if step == 2 { print("(let ((post (b9766 post v0)))"); }
+                    lets = lets+1;
+                }
                 if format || (review && step != 1) {
                     if format {
                         if step == 1 && test == 0 { print("{"); }
@@ -1258,12 +1479,23 @@ program {
             phase = phase+1;
             }
             if review { write("}"); }
-            f = f+1;
+            if translate {
+                write("(finish domain pre result post)");
+                while lets { write(")"); lets = lets-1; }
+                print("))");
+                sequence = sequence+1;
+                f = sequence;
+            } else { f = f+1; }
         }
         }
-        if contracts { print("}}"); }
         if native { assert(emitted); }
+        if contracts {
+            write("}");
+            if distinct { write(","); emit(34); write("distinct_integer_types"); emit(34); write(":true"); }
+            print("}");
+        }
         calls[functions] = edges;
+        if translate == 0 {
         depth = 0;
         pending = 1;
         while pending && depth <= 64 {
@@ -1285,6 +1517,123 @@ program {
             depth = depth+1;
         }
         assert(pending == 0);
+        }
+        if passes {
+            translate = 1;
+            let level = 0;
+            let k = 0;
+            while k < functions {
+                f = 0;
+                while f < functions {
+                    if distance[f] == level { order[k] = f; k = k+1; }
+                    f = f+1;
+                }
+                level = level+1;
+            }
+            print("(define-fun size0 () Int 1)");
+            level = 0;
+            while level <= 128 {
+                t = 1;
+                while t < types {
+                    if (t <= 9 || t >= 16) && height[t] == level {
+                        let shift = 0;
+                        if t >= 6 && t <= 9 { shift = cap[t]+1; }
+                        let j = begin[t];
+                        while j < begin[t]+count[t] {
+                            let u = member_type[j];
+                            bits[t] = bits[t]+bits[u]+1;
+                            assert(bits[t] <= 65536);
+                            write("(define-fun base"); write(j); write(" () Int ");
+                            if j == begin[t] { write(1-tagged[t]); }
+                            else {
+                                if tagged[t] { write("(+ "); } else { write("(* "); }
+                                write("base"); write(j-1); write(" size"); write(member_type[j-1]); write(")");
+                            }
+                            print(")");
+                            if tagged[t] {
+                                write("(define-fun case"); write(j); write(" ((x R)) Bool (and (<= base"); write(j);
+                                write(" (val x)) (< (val x) (+ base"); write(j); write(" size"); write(u); print("))))");
+                            }
+                            if u {
+                                write("(define-fun field"); write(j); write(" ((x R)) R (mk (- ");
+                                if tagged[t] { write("(- (val x) base"); write(j); write(")"); }
+                                else { write("(mod (div (val x) base"); write(j); write(") size"); write(u); write(")"); }
+                                write(" shift"); write(u); print(") (safe x) true true true))");
+                            }
+                            j = j+1;
+                        }
+                        write("(define-fun size"); write(t); write(" () Int ");
+                        if t <= 9 {
+                            bits[t] = 64;
+                            write("(+ 1 "); write(cap[t]); write(" "); write(shift); write(")");
+                        } else {
+                            if count[t] {
+                                if tagged[t] { write("(+ "); } else { write("(* "); }
+                                write("base"); write(j-1); write(" size"); write(member_type[j-1]); write(")");
+                            } else { write(1); }
+                        }
+                        print(")");
+                        write("(define-fun shift"); write(t); write(" () Int "); write(shift); print(")");
+                        write("(define-fun index"); write(t); write(" ((x R)) Int (+ (val x) shift"); write(t); print("))");
+                        write("(define-fun valid"); write(t); write(" ((x R)) Bool (and (safe x) (<= 0 (index"); write(t);
+                        write(" x)) (< (index"); write(t); write(" x) size"); write(t); print(")))");
+                    }
+                    t = t+1;
+                }
+                level = level+1;
+            }
+        }
+        }
+        f = 0;
+        while f < functions && (smt || summary) {
+            let h = header[f];
+            let test = word[h-1] == test_kw;
+            if summary {
+                write(row);
+                row = row+2-test;
+                if test == 0 {
+                    let j = calls[f];
+                    let i = text[h];
+                    emit(32);
+                    while i < text[h+1] { emit(byte(i)); i = i+1; }
+                    while j < calls[f+1] {
+                        let target = called[j];
+                        if rows[target] != f+1 {
+                            rows[target] = f+1;
+                            i = text[header[target]];
+                            emit(32);
+                            while i < text[header[target]+1] { emit(byte(i)); i = i+1; }
+                        }
+                        j = j+1;
+                    }
+                }
+                emit(10);
+            }
+            if smt && (test == 0 || arg_is(3,"smt")) {
+                print("(push)");
+                let i = offset[f];
+                while i < offset[f+1] {
+                    write("(declare-const x"); write(i); print(" Int)");
+                    write("(assert (valid"); write(param_type[i]); write(" (num x"); write(i); print(")))");
+                    i = i+1;
+                }
+                write("(define-fun answer () R (f"); write(f); write(" (num 0)");
+                i = offset[f];
+                while i < offset[f+1] { write(" (num x"); write(i); write(")"); i = i+1; }
+                print("))");
+                if test { print("(assert (not (holds answer)))"); }
+                else {
+                    print("(push)");
+                    print("(assert (admitted answer))");
+                    print("(check-sat)");
+                    print("(pop)");
+                    print("(assert (or (not (defined answer)) (and (admitted answer) (not (safe answer)))))");
+                }
+                print("(check-sat)");
+                print("(pop)");
+            }
+            f = f+1;
+        }
     }
     assert(loaded);
 }
