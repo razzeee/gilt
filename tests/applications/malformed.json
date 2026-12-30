@@ -1,0 +1,7 @@
+{
+    "duplicateRoot": "{\"rows\":[],\"rows\":[]}",
+    "escapedRoot": "{\"r\\u006fws\":[],\"rows\":[]}",
+    "duplicateRow": "{\"rows\":[{\"id\":\"1\",\"title\":\"A\",\"title\":\"B\",\"href\":\"https://example.org/\"}]}",
+    "escapedRow": "{\"rows\":[{\"id\":\"1\",\"\\u0069d\":\"2\",\"title\":\"B\",\"href\":\"https://example.org/\"}]}",
+    "spaceInPath": "{\"rows\":[{\"id\":\"1\",\"title\":\"B\",\"href\":\"https://example.org/a\\u00a0b\"}]}"
+}

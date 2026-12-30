@@ -1,7 +1,7 @@
 const assert = require("node:assert/strict");
 const {spawn} = require("node:child_process");
 const {once} = require("node:events");
-const {mkdtempSync, rmSync} = require("node:fs");
+const {appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync} = require("node:fs");
 const {tmpdir} = require("node:os");
 const {join} = require("node:path");
 const {createInterface} = require("node:readline");
@@ -47,4 +47,23 @@ async function liveStatus(cdp, text) {
         `Missing live status: ${text}`);
 }
 
-module.exports = {serve, browserCheck, liveStatus};
+function addDetails(project) {
+    const baseline = join(project, "contracts.json");
+    const contracts = JSON.parse(readFileSync(baseline));
+    const additions = [
+        ["column_info", "u8", "8"],
+        ["row_info__header", "u8", "4"],
+        ["text_info__header__edition", "u8", "12"],
+        ["notice_info__available", "bool", "true"],
+        ["request_search", "bool", "(message == 2)", [["message", "u8"], ["retry", "bool"]]],
+    ];
+    for (const [name, returns, expected, extra = []] of additions) {
+        const parameters = [["state", "u8"], ...extra];
+        const ensures = [`(result == ${expected})`];
+        contracts["src/main.gilt"].functions[name] = {parameters, returns, requires: [], ensures};
+    }
+    appendFileSync(join(project, "src/main.gilt"), "\n" + readFileSync(join(__dirname, "details.gilt")));
+    writeFileSync(baseline, JSON.stringify(contracts));
+}
+
+module.exports = {serve, browserCheck, liveStatus, addDetails};

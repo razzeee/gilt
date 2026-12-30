@@ -298,6 +298,14 @@ static gboolean has_nul_escape(const char *json) {
     return FALSE;
 }
 
+static void count_member(JsonParser *parser, JsonObject *object, const char *name, guint *members) {
+    (*members)++;
+}
+
+static void subtract_unique_members(JsonParser *parser, JsonObject *object, guint *members) {
+    *members -= json_object_get_size(object);
+}
+
 static void fetch_rows(GTask *task, gpointer source, gpointer data, GCancellable *cancel) {
     Search *search = data;
     g_autofree char *escaped = g_uri_escape_string(search->query, NULL, FALSE);
@@ -319,9 +327,14 @@ static void fetch_rows(GTask *task, gpointer source, gpointer data, GCancellable
     bytes[request.result.t_count] = 0;
     g_autoptr(JsonParser) parser = json_parser_new();
     json_parser_set_strict(parser, TRUE);
-    if (ok && g_utf8_validate((char *)bytes, request.result.t_count, NULL) &&
+    guint duplicates = 0;
+    g_signal_connect(parser, "object-member", G_CALLBACK(count_member), &duplicates);
+    g_signal_connect(parser, "object-end", G_CALLBACK(subtract_unique_members), &duplicates);
+    gboolean valid = ok && g_utf8_validate((char *)bytes, request.result.t_count, NULL) &&
         !has_nul_escape((char *)bytes) &&
-        json_parser_load_from_data(parser, (char *)bytes, request.result.t_count, NULL))
+        json_parser_load_from_data(parser, (char *)bytes, request.result.t_count, NULL) && !duplicates;
+    g_signal_handlers_disconnect_by_data(parser, &duplicates);
+    if (valid)
         g_task_return_pointer(task, g_steal_pointer(&parser), g_object_unref);
     else g_task_return_pointer(task, NULL, NULL);
 }
@@ -331,10 +344,13 @@ static const char *string_member(JsonObject *object, const char *key) {
     return value && json_node_get_value_type(value) == G_TYPE_STRING ? json_node_get_string(value) : NULL;
 }
 
+static gboolean whitespace(gunichar c) {
+    return c == 0xfeff || c == 11 || g_unichar_isspace(c);
+}
+
 static gboolean nonblank(const char *text) {
     for (; *text; text = g_utf8_next_char(text)) {
-        gunichar c = g_utf8_get_char(text);
-        if (c != 0xfeff && c != 11 && !g_unichar_isspace(c)) return TRUE;
+        if (!whitespace(g_utf8_get_char(text))) return TRUE;
     }
     return FALSE;
 }
@@ -359,8 +375,10 @@ static gboolean replace_rows(List *list, JsonParser *parser, U deadline) {
         const char *href = string_member(object, "href");
         guint64 key;
         if (!id || (*id == '0' && id[1]) || !g_ascii_string_to_unsigned(id, 10, 0, G_MAXUINT64, &key, NULL)
-            || !title || !nonblank(title) || !href || strpbrk(href, "\\\\ \\t\\n\\r\\v\\f") ||
+            || !title || !nonblank(title) || !href || strchr(href, '\\\\') ||
             !(g_str_has_prefix(href, "https://") || g_str_has_prefix(href, "http://"))) return FALSE;
+        for (const char *p = href; *p; p = g_utf8_next_char(p))
+            if (whitespace(g_utf8_get_char(p))) return FALSE;
         g_autoptr(GUri) uri = g_uri_parse(href, G_URI_FLAGS_NONE, NULL);
         if (!uri || !g_uri_get_host(uri) || !*g_uri_get_host(uri)) return FALSE;
         for (guint j = 0; j < i; j++) if (items[j].key == key) return FALSE;

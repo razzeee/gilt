@@ -125,16 +125,16 @@ export function mount(model, api, commit, transport = fetchRows, snapshot) {
     }
     render(api.initial());
     function activate(id, value, retry = false) {
-        if (disposed) return;
+        if (disposed) return false;
         if (!actions.has(id)) throw Error(`unknown button ${id}`);
         const action = actions.get(id);
         if (typeof action === "function") {
             if (typeof value !== "string" || !value.isWellFormed() || /[\r\n\0]/.test(value))
                 throw Error("expected single-line text");
             const message = action(value);
-            if (model.request && !api[model.request](state, message, retry)) return;
+            if (model.request && !api[model.request](state, message, retry)) return false;
             if (model.service) {
-                if (!api.issue_search(search.epoch)) return;
+                if (!api.issue_search(search.epoch)) return false;
                 search.pending?.abort();
                 const request = search.pending = new AbortController();
                 search.active = api.start_active(search.epoch, search.active);

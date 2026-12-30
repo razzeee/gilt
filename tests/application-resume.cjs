@@ -4,7 +4,7 @@ const {once} = require("node:events");
 const {cpSync, readFileSync, writeFileSync} = require("node:fs");
 const {createServer} = require("node:http");
 const {join} = require("node:path");
-const {browserCheck, serve} = require("./applications/host.cjs");
+const {addDetails, browserCheck, serve} = require("./applications/host.cjs");
 
 async function check(compiler, root, browser) {
     const project = join(root, "catalog");
@@ -29,6 +29,7 @@ async function check(compiler, root, browser) {
         data.service = {url: `http://127.0.0.1:${upstream.address().port}/search`,
             maxBytes: 512, maxRows: 2, timeoutMs: 5000};
         writeFileSync(path, JSON.stringify(data));
+        addDetails(project);
         execFileSync(compiler, ["build", project, "--target", "server", "--out", site]);
         server = await serve(site);
         const {base} = server;
@@ -62,12 +63,21 @@ async function check(compiler, root, browser) {
         await field.press("Enter");
         const paris = page.getByRole("link", {name: "Paris gardens"});
         await paris.waitFor();
+        await field.fill("");
+        await field.press("Enter");
+        await page.getByRole("button", {name: "Search"}).click();
+        assert.equal(page.url(), base + "?q=Paris");
+        assert(await paris.isVisible());
         await page.goBack();
         await result.waitFor();
+        assert.equal(page.url(), base + "?q=Tokyo");
         await page.goForward();
         await paris.waitFor();
+        assert.equal(page.url(), base + "?q=Paris");
         assert.deepEqual(visits, [base + "?q=Tokyo"]);
         await page.reload();
+        assert.equal(await field.inputValue(), "Paris");
+        assert(await paris.isVisible());
         await field.fill("slow");
         const slow = page.waitForResponse(`${data.service.url}?query=slow`);
         await page.getByRole("button", {name: "Search"}).click();

@@ -179,11 +179,11 @@ export function bindSearch(form, field, submit, reset, {resume = false} = {}) {
         event.preventDefault();
         const url = new URL(location.href);
         const value = field.value;
+        if (submit(value) === false) return;
         if (url.searchParams.get(field.name) !== value) {
             url.searchParams.set(field.name, value);
             history.pushState(null, "", url);
         }
-        submit(value);
     }, {signal});
     window.addEventListener("popstate", () => restore(false), {signal});
     if (!resume) restore(true);

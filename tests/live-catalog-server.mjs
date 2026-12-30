@@ -4,10 +4,11 @@ import {once} from "node:events";
 import {readFileSync, writeFileSync} from "node:fs";
 import {createServer} from "node:http";
 import {join} from "node:path";
-import {serve} from "./applications/host.cjs";
+import {addDetails, serve} from "./applications/host.cjs";
 
 const [, , tool, project, out] = process.argv;
 const requests = [];
+const malformed = JSON.parse(readFileSync(new URL("./applications/malformed.json", import.meta.url)));
 const row = {id: "18446744073709551615", title: "First", href: "https://example.org/"};
 const first = '東京 & e\u0301"</script>';
 const second = "Paris";
@@ -17,6 +18,7 @@ const upstream = createServer((request, response) => {
     const query = url.searchParams.get("query");
     requests.push([url.pathname, query]);
     if (held.has(query)) return held.get(query).resolve(response);
+    if (Object.hasOwn(malformed, query)) return response.end(malformed[query]);
     switch (query) {
     case "slow": return response.write('{"rows":');
     case "offline": return response.writeHead(503).end("private upstream error");
@@ -35,24 +37,7 @@ const path = join(project, "results.json");
 const service = {url: `http://127.0.0.1:${upstream.address().port}/search`,
     maxBytes: 512, maxRows: 1, timeoutMs: 1500};
 writeFileSync(path, JSON.stringify({...JSON.parse(readFileSync(path)), service}));
-const entry = join(project, "src/main.gilt");
-const baseline = join(project, "contracts.json");
-const contracts = JSON.parse(readFileSync(baseline));
-const additions = [
-    ["column_info", "u8", "8"],
-    ["row_info__header", "u8", "4"],
-    ["text_info__header__edition", "u8", "12"],
-    ["notice_info__available", "bool", "true"],
-    ["request_search", "bool", "(message == 2)", [["message", "u8"], ["retry", "bool"]]],
-];
-for (const [name, returns, expected, extra = []] of additions) {
-    const parameters = [["state", "u8"], ...extra];
-    const ensures = [`(result == ${expected})`];
-    contracts["src/main.gilt"].functions[name] = {parameters, returns, requires: [], ensures};
-}
-const details = readFileSync(new URL("./applications/details.gilt", import.meta.url), "utf8");
-writeFileSync(entry, readFileSync(entry, "utf8") + "\n" + details);
-writeFileSync(baseline, JSON.stringify(contracts));
+addDetails(project);
 execFileSync(tool, ["build", project, "--target", "server", "--out", out]);
 const {base, close} = await serve(out);
 try {
@@ -93,7 +78,7 @@ try {
     assert.doesNotMatch(paris, /東京|First|<b>/);
     assert.deepEqual(state(tokyo), {query: first, rows: [row], failed: false});
     assert.deepEqual(state(paris), {query: second, rows: [book], failed: false});
-    const errors = ["invalid", "large", "many", "redirect", "blank", "extra"];
+    const errors = ["invalid", "large", "many", "redirect", "blank", "extra", ...Object.keys(malformed)];
     for (const query of errors) await failure(query, 502);
     await failure("slow", 504);
     assert.deepEqual(requests, [first, second, "offline", ...errors, "slow"].map(query => ["/search", query]));

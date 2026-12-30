@@ -128,8 +128,9 @@ def scenario(act):
     error = "Could not load books for bad. Try again. " + accepted
     blank = b'{"rows":[{"id":"1","title":"\\u00a0","href":"https://example.org/"}]}'
     extra = b'{"rows":[],"ignored":"\\u0000"}'
+    malformed = json.loads((HERE / "malformed.json").read_text())
     failures = ((503, empty), (200, b'{"rows":[{}]}'), (200, empty.ljust(513)),
-                (200, blank), (200, extra), None)
+                (200, blank), (200, extra), *((200, body.encode()) for body in malformed.values()), None)
     for index, response in enumerate(failures):
         request = start("bad", retry=index > 0)
         if response:
@@ -155,7 +156,7 @@ def scenario(act):
     step("status", status="No books match again.", links=[])
     step("close")
     assert REQUESTS.empty(), "Unexpected extra request"
-    assert len(calls) == 15
+    assert len(calls) == 20
     print(len(calls), "requests", calls)
 
 
