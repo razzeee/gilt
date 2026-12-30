@@ -133,6 +133,12 @@
       "proof": "project verification before web publication",
       "limits": "One application source with text and buttons. Serve the new output directory over HTTP."
     },
+    "build PROJECT --target server --out DIR": {
+      "formats": ["human", "json"],
+      "requires": ["Node.js", "Z3"],
+      "proof": "project verification before server publication",
+      "limits": "Local catalog with an http_status handler. Run server.mjs on loopback."
+    },
     "samples SOURCE": {
       "formats": ["human"],
       "requires": [],

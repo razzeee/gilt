@@ -6,7 +6,7 @@
 
 **Blocked by:** 06: Complete the release checklist; 07: Search a local catalog
 
-**Status:** ready-for-agent
+**Status:** in-progress
 
 - [ ] At 320 logical pixels and increased text scale, check readable wrapping, scrolling, visible focus, logical tab order and reachable actions.
 - [ ] Inspect platform names, roles, state and status announcements. Confirm progress honors reduced motion and focus survives updates.

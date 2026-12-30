@@ -143,6 +143,55 @@ async function catalog(page, url) {
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
 }
 
+async function navigation(page, url) {
+    await page.goto(url);
+    const field = page.getByRole("textbox", {name: "Query"});
+    const status = page.getByRole("status", {name: "Results"});
+    const links = page.getByRole("list", {name: "Results"}).getByRole("link");
+    const query = "東京 <Tokyo> &";
+    await field.fill(query);
+    await field.press("Enter");
+    const bookmark = page.url();
+    assert.equal(bookmark, url + "?q=%E6%9D%B1%E4%BA%AC+%3CTokyo%3E+%26");
+    async function checkBookmark() {
+        assert.equal(page.url(), bookmark);
+        assert.equal(await field.inputValue(), query);
+        assert.equal(await status.innerText(), `Books matching ${query}`);
+        assert.deepEqual(await links.allTextContents(), ["東京 <Tokyo> & its gardens"]);
+    }
+    await field.fill("");
+    await page.getByRole("button", {name: "Search"}).click();
+    assert.equal(page.url(), url + "?q=");
+    await field.press("Enter");
+    await page.goBack();
+    await checkBookmark();
+    await page.goBack();
+    assert.equal(page.url(), url);
+    assert.equal(await field.inputValue(), "");
+    assert.equal(await status.innerText(), "Enter a title or leave it blank to see all books.");
+    assert.equal(await links.count(), 0);
+    await page.goForward();
+    await checkBookmark();
+    await page.goForward();
+    assert.equal(page.url(), url + "?q=");
+    assert.equal(await field.inputValue(), "");
+    assert.equal(await status.innerText(), "All books");
+    await page.goto(url);
+    await page.goto(bookmark);
+    await checkBookmark();
+    await page.reload();
+    await checkBookmark();
+    const destination = "https://en.wikipedia.org/wiki/Gardens_of_Tokyo";
+    await page.context().route(destination, route => route.fulfill({body: "Tokyo"}));
+    const [tab] = await Promise.all([
+        page.context().waitForEvent("page", {timeout: 5000}),
+        links.click({modifiers: ["Control"]}),
+    ]);
+    assert.equal(tab.url(), destination);
+    await tab.close();
+    await checkBookmark();
+}
+
 async function run(compiler) {
     assert(compiler, "Pass the installed gilt compiler path");
     const root = mkdtempSync(join(tmpdir(), "gilt-web-"));
@@ -172,6 +221,7 @@ async function run(compiler) {
         await page.setViewportSize({width: 320, height: 320});
         await checklist(page, `http://127.0.0.1:${port}/checklist/`);
         await catalog(page, `http://127.0.0.1:${port}/catalog/`);
+        await navigation(page, `http://127.0.0.1:${port}/catalog/`);
     } finally {
         server?.kill();
         await browser?.close();
