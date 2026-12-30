@@ -97,8 +97,9 @@ test preserved { reply(Err(Underflow(7))) == Some(Err(Underflow(7))) }
 
 This checks that the nested result preserves the error case and its value.
 The [native runtime library](#return-records-to-c) and
-[web modules](#web-value-abi) support nested values. The standalone
-compiler does not.
+[web modules](#web-value-abi) support nested values. With a standalone
+stage, run `stage/gilt-driver samples inventory.gilt` to check both
+examples and `stage/gilt-driver fmt inventory.gilt` to format the file.
 
 To try a generic lookup, save this as `lookup.gilt`:
 

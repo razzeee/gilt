@@ -667,8 +667,10 @@ before the functions. Use a function argument or return type to select the
 enum. Match each case once, with a fresh binding for each payload.
 Run `gilt test examples/inventory-error.gilt` to check all 513 values.
 Match payloads in `requires` and `ensures` to prove bounds on their fields.
-Named enums are unavailable in native ABI v1, workspace imports
-and the standalone compiler.
+With a standalone stage, run `stage/gilt-driver samples examples/inventory-error.gilt`
+to check the two examples. Only the selected arm runs. Use the production
+compiler for exhaustive checks and proofs. Native ABI v1 and workspace
+imports do not support named enums.
 
 In `gilt samples`, declare `record Entry<T> { value: T }`, `enum Lookup<T>
 { Found(T), Missing }` and `fn lookup<T>(e: Entry<T>) -> Lookup<T> { Found(e.value) }`.

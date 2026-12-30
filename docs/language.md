@@ -666,8 +666,14 @@ Match every case exactly once. Only the selected arm runs. The production
 interpreter supports examples and exhaustive checks. Run
 `gilt test examples/inventory-error.gilt` to check all 513 inputs per
 function and run the two examples. Use `gilt prove` for contracts over
-matched payloads, including nested records. Native ABI v1,
-workspace imports and the standalone compiler do not support named enums.
+matched payloads, including nested records. Native ABI v1 and workspace
+imports do not support named enums.
+
+Run `stage/gilt-driver samples examples/inventory-error.gilt` with the
+standalone compiler. The two examples distinguish cases with equal payloads
+and check that division in an unselected arm never runs. This command
+does not enumerate inputs. Use the production compiler for exhaustive
+checks and proofs over named enums.
 
 ### Nested values
 

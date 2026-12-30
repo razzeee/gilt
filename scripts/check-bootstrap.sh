@@ -13,6 +13,11 @@ set -- \
     scripts.test_self_host.SelfHost.test_record_diagnostics \
     scripts.test_self_host.SelfHost.test_record_project \
     scripts.test_self_host.SelfHost.test_record_boundaries \
+    scripts.test_self_host.SelfHost.test_enum_round_trip \
+    scripts.test_self_host.SelfHost.test_enum_layouts \
+    scripts.test_self_host.SelfHost.test_enum_diagnostics \
+    scripts.test_self_host.SelfHost.test_enum_project \
+    scripts.test_self_host.SelfHost.test_enum_scope \
     scripts.test_self_host.SelfHost.test_runtime_library \
     scripts.test_self_host.SelfHost.test_runtime_library_arguments \
     scripts.test_self_host.SelfHost.test_runtime_library_rejections \

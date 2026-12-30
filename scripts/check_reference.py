@@ -29,7 +29,22 @@ def record_cases():
     ]
 
 
+def enum_cases():
+    source = (ROOT / "examples/inventory-error.gilt").read_text()
+    expected = "passed; 2 tests passed\nExamples only: no universal verification was performed.\n"
+    sample = workflows.Step("samples error.gilt", {}, stdout="examples passed: 2\n",
+                            reference=(0, expected, ""), unchanged=True)
+    yield "named cases and inactive division", [
+        workflows.Step(sample.command, {"error.gilt": " ".join(source.split())},
+                       stdout=sample.stdout, reference=sample.reference, unchanged=True),
+        workflows.Step("fmt error.gilt", {}, written={"error.gilt": source}),
+        workflows.Step("fmt error.gilt --check", {}, unchanged=True),
+        sample,
+    ]
+
+
 def cases(producer=""):
+    yield from enum_cases()
     yield from record_cases()
     valid = "test FILE --json (repaired identity)"
     yield valid, [dict(workflows.file_cases())[valid]]

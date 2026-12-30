@@ -2007,7 +2007,7 @@ program {
             let i = 0;
             let head = 0;
             while i < 6 && i < length { head = head*256+byte(i); i = i+1; }
-            named = head == 125779785511524;
+            named = head == 125779785511524 || head/65536 == 1701737837;
         }
     }
     if arg_is(1,"tokens") && obligation == 0 {
