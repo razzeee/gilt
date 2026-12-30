@@ -2098,6 +2098,10 @@ process.on('beforeExit', () => {
         for asset in ("index.html", "style.css", "application.mjs", "start.mjs"):
             self.assertEqual((self.out / asset).read_bytes(), (web / asset).read_bytes())
 
+    def test_live_catalog_server(self):
+        project = shutil.copytree(ROOT / "examples/catalog", self.work / "project")
+        run("node", ROOT / "tests/live-catalog-server.mjs", self.tool, project, self.out, check=True)
+
     def test_server_requires_a_handler(self):
         result = run(self.tool, "build", ROOT / "examples/counter", "--target", "web",
                      "--target", "server", "--out", self.out)

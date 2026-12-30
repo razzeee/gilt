@@ -265,7 +265,7 @@ def check_limits(data):
         "build PROJECT --target web --out DIR":
             "One application source with text and buttons. Serve the new output directory over HTTP.",
         "build PROJECT --target server --out DIR":
-            "Local catalog with an http_status handler. Run server.mjs on loopback.",
+            "Local or live catalog with an http_status handler. Run server.mjs on loopback.",
         "replay PROJECT [BUTTON ...]": (
             "One application source. Emit the initial frame and each committed update. "
             "At most 65536 messages per activation."
