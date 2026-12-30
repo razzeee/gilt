@@ -60,6 +60,8 @@ Reopen the desktop app or reload the page to check the saved switch.
 Run `gilt build catalog --target server --out catalog-site` and
 `node catalog-site/server.mjs 8000`. Open `http://127.0.0.1:8000/?q=Tokyo`
 with scripts disabled. Search for `Paris` to see the next result in HTML.
+With scripts enabled, the browser keeps the initial results and any edits
+you made before startup. If page and script versions differ, use the GET form.
 
 On Linux x86-64, install Node.js, Z3, GCC, pkg-config and the GTK 4
 development files. Run `gilt build counter --target native --out desktop`.

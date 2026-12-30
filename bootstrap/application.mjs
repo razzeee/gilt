@@ -270,7 +270,7 @@ export function compileApplication(project, targets = ["native"]) {
     }
 }
 
-export function mount(model, api, commit, transport = fetchRows) {
+export function mount(model, api, commit, transport = fetchRows, snapshot) {
     let state;
     let submitted = "";
     let epoch = 0n, active = false, failed = false, requested = "", accepted;
@@ -321,7 +321,7 @@ export function mount(model, api, commit, transport = fetchRows) {
         });
         state = next;
         actions = handlers;
-        commit({state, view});
+        if (!snapshot) commit({state, view});
     }
     render(api.initial());
     function activate(id, value) {
@@ -354,6 +354,7 @@ export function mount(model, api, commit, transport = fetchRows) {
                     accepted = rows;
                     dispatch({message: action(value), value});
                 }
+                if (snapshot) return finish(snapshot.rows);
                 return transport(model.service, value, request.signal).then(finish, () => finish(null));
             }
             dispatch({message: action(value), value});
@@ -393,6 +394,12 @@ export function mount(model, api, commit, transport = fetchRows) {
         failed = false;
         actions.clear();
     };
+    if (snapshot) {
+        if (snapshot.query !== null)
+            activate(model.controls.find(control => control.role === "submit").id, snapshot.query);
+        snapshot = undefined;
+        render(state);
+    }
     return activate;
 }
 

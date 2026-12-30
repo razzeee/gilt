@@ -1551,8 +1551,15 @@ returns HTTP 504. In both cases the form keeps your query so you can retry.
 
 The server listens on loopback. Use port `0` to choose a free port and
 read the URL on stdout. Keep the output directory together. The server
-serves the generated stylesheet and browser modules. The catalog page
-uses ordinary GET requests for each submission.
+serves the generated stylesheet and browser modules. With scripts enabled,
+the browser keeps your edits and uses the results in the page without
+repeating the search. Later live searches use the configured service, which
+must allow requests from the page's origin. If the page and scripts come
+from different builds, the page warns you and keeps the ordinary GET form.
+
+Run `node tests/application-resume.cjs /path/to/gilt-driver` with the same
+browser settings as the live catalog check to test delayed startup, history
+and the GET fallback.
 
 ## Choose a build target
 

@@ -25,6 +25,7 @@ try {
     assert.ok(page.includes('<li><a href="https://en.wikipedia.org/wiki/Gardens_of_Tokyo">東京 &lt;Tokyo&gt; &amp; its gardens</a></li>'));
     assert.doesNotMatch(page, /Café/);
     assert.match(page, /rel="stylesheet" href="\.\/style.css"/);
+    assert.match(page, /<script type="module" src="\.\/start.mjs"><\/script>/);
     assert.match(await get("style.css", 200, "text/css"), /form input/);
     for (const asset of ["start.mjs", "application.mjs"])
         assert.ok((await get(asset, 200, "text/javascript")).length > 0);

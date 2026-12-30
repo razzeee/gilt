@@ -1,3 +1,4 @@
+import {createHash} from "node:crypto";
 import {writeFileSync} from "node:fs";
 import {join} from "node:path";
 import {fetchRows, mount, validateRows} from "./application.mjs";
@@ -189,13 +190,26 @@ export function bindSearch(form, field, submit, reset, {resume = false} = {}) {
     return () => listeners.abort();
 }
 
-function start(model, api) {
+function start(model, api, version) {
+    const root = document.querySelector("main");
+    if (root.dataset.active) return;
+    const form = root.querySelector("form") ?? document.createElement("form");
+    const data = root.querySelector("#catalog-state");
+    if (form.parentNode && (!data || root.dataset.version !== version || api.$version !== version)) {
+        const warning = document.createElement("p");
+        warning.role = "alert";
+        warning.textContent = "The page and search script have different versions. You can still search with the form.";
+        root.prepend(warning);
+        return;
+    }
+    root.dataset.active = "true";
     const listeners = new AbortController();
     const {signal} = listeners;
-    const root = document.querySelector("main");
     const nodes = new Map();
-    const form = document.createElement("form");
-    const field = document.createElement("input");
+    const snapshot = data && JSON.parse(data.textContent);
+    if (snapshot?.rows) snapshot.rows = validateRows(snapshot.rows, "catalog-state");
+    const field = form.elements.q ?? document.createElement("input");
+    const sections = Array.from(root.querySelectorAll("section"));
     const cancel = document.createElement("button");
     const lists = new Map();
     const {preference} = model;
@@ -209,17 +223,18 @@ function start(model, api) {
         if (role === "field" || role === "submit") {
             if (!form.parentNode) container.append(form);
             if (role === "field") {
-                const label = document.createElement("label");
-                field.name = "q";
-                label.append(name, field);
                 node = field;
-                form.append(label);
+                if (!field.parentNode) {
+                    const label = document.createElement("label");
+                    field.name = "q";
+                    label.append(name, field);
+                    form.append(label);
+                }
             } else {
-                const button = document.createElement("button");
-                button.type = "submit";
-                button.textContent = name;
-                node = button;
-                form.append(button);
+                node = form.querySelector("button") ?? document.createElement("button");
+                node.type = "submit";
+                node.textContent = name;
+                if (!node.parentNode) form.append(node);
                 if (model.service) {
                     cancel.type = "button";
                     cancel.textContent = "Cancel";
@@ -231,12 +246,12 @@ function start(model, api) {
                 }
             }
         } else if (role === "list") {
-            const section = document.createElement("section");
-            const status = document.createElement("output");
-            const list = document.createElement("ul");
+            const section = sections.shift() ?? document.createElement("section");
+            const status = section.querySelector("output") ?? document.createElement("output");
+            const list = section.querySelector("ul") ?? document.createElement("ul");
             status.setAttribute("aria-label", name);
             list.setAttribute("aria-label", name);
-            section.append(status);
+            if (!status.parentNode) section.append(status, list);
             let retry;
             if (model.service) {
                 retry = document.createElement("button");
@@ -246,12 +261,11 @@ function start(model, api) {
                     field.focus();
                     activate.retry();
                 }, {signal});
-                section.append(retry);
+                section.insertBefore(retry, list);
             }
-            section.append(list);
             node = section;
-            container.append(section);
-            lists.set(id, {status, retry, list, items: new Map()});
+            if (!section.parentNode) container.append(section);
+            lists.set(id, {status, retry, list, items: new Map(), existing: Array.from(list.children)});
         } else if (role === "button") {
             const button = document.createElement("button");
             button.type = "button";
@@ -291,8 +305,9 @@ function start(model, api) {
                 }
             }, {signal});
             label.append(name, node);
-            container.append(label);
-            if (id === preference?.id) container.append(error);
+            const before = container === root ? sections[0] ?? null : null;
+            container.insertBefore(label, before);
+            if (id === preference?.id) container.insertBefore(error, before);
         } else if (role === "progress") {
             const label = document.createElement("label");
             label.className = "meter";
@@ -342,8 +357,8 @@ function start(model, api) {
                 rows.forEach((row, i) => {
                     let item = group.items.get(row.id);
                     if (!item) {
-                        item = document.createElement("li");
-                        item.append(document.createElement("a"));
+                        item = group.existing[i] ?? document.createElement("li");
+                        if (!item.firstChild) item.append(document.createElement("a"));
                         group.items.set(row.id, item);
                     }
                     const link = item.firstChild;
@@ -351,10 +366,11 @@ function start(model, api) {
                     if (link.getAttribute("href") !== row.href) link.href = row.href;
                     if (group.list.children[i] !== item) group.list.insertBefore(item, group.list.children[i] ?? null);
                 });
+                group.existing.length = 0;
             }
         }
     }
-    let activate = mount(model, api, render);
+    let activate = mount(model, api, render, fetchRows, snapshot);
     if (preference) {
         let saved;
         try {
@@ -371,7 +387,7 @@ function start(model, api) {
         const checked = preference && nodes.get(preference.id).checked;
         activate = mount(model, api, render);
         if (preference && nodes.get(preference.id).checked !== checked) activate(preference.id);
-    });
+    }, {resume: !!snapshot});
     function dispose() {
         listeners.abort();
         unbind?.();
@@ -403,10 +419,11 @@ function renderCatalog(view, state) {
         return `<section><output aria-label="${label}">${escapeHtml(status)}</output><ul aria-label="${label}">${items}</ul></section>`;
     });
     const data = JSON.stringify(state).replaceAll("<", "\\u003c");
-    return [form, ...lists, `<script type="application/json" id="catalog-state">${data}</script>`].join("\n");
+    return [form, ...lists, `<script type="application/json" id="catalog-state">${data}</script>`,
+        '<script type="module" src="./start.mjs"></script>'].join("\n");
 }
 
-function serveCatalog(model, api, template) {
+function serveCatalog(model, api, template, version) {
     const submit = model.controls.find(c => c.role === "submit");
     const assets = new Map(["style.css", "application.mjs", "start.mjs"].map(name =>
         ["/" + name, {type: name.endsWith(".css") ? "text/css" : "text/javascript",
@@ -414,7 +431,8 @@ function serveCatalog(model, api, template) {
     const server = createServer(async (request, response) => {
         function send(status, body, type = "text/html") {
             response.writeHead(status, {"Content-Type": `${type}; charset=utf-8`});
-            response.end(type === "text/html" ? template.replace("<main></main>", () => `<main>${body}</main>`) : body);
+            response.end(type === "text/html" ? template.replace("<main></main>",
+                () => `<main data-version="${version}">${body}</main>`) : body);
         }
         try {
             const [path, search = ""] = request.url.split(/\?(.*)/s);
@@ -475,24 +493,27 @@ export function buildServer(compiled, directory) {
     const {controls} = compiled.model;
     if (!controls.some(c => c.role === "list") || !controls.some(c => c.role === "field"))
         throw Error("server requires a catalog form and list");
-    buildWeb(compiled, directory);
+    const version = buildWeb(compiled, directory);
     writeFileSync(join(directory, "server.mjs"), `import {createServer} from "node:http";
 import {readFileSync} from "node:fs";
 ${runtime()}
 ${escapeHtml}
 ${renderCatalog}
 ${serveCatalog}
-serveCatalog(${JSON.stringify(compiled.model)}, api, ${JSON.stringify(html(false))});
+serveCatalog(${JSON.stringify(compiled.model)}, api, ${JSON.stringify(html(false))}, "${version}");
 `);
 }
 
 export function buildWeb({model, module}, directory) {
     writeFileSync(join(directory, "index.html"), html(true));
     writeFileSync(join(directory, "style.css"), css);
-    writeFileSync(join(directory, "application.mjs"), module);
-    writeFileSync(join(directory, "start.mjs"), `${runtime()}
+    const client = `${runtime()}
 ${bindSearch}
 ${start}
-start(${JSON.stringify(model)}, api);
-`);
+`;
+    const version = createHash("sha256").update(client).update(String(renderCatalog))
+        .update(JSON.stringify(model)).update(module).digest("hex");
+    writeFileSync(join(directory, "application.mjs"), `${module}\nexport const $version = "${version}";\n`);
+    writeFileSync(join(directory, "start.mjs"), `${client}start(${JSON.stringify(model)}, api, "${version}");\n`);
+    return version;
 }
