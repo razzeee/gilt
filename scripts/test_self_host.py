@@ -2093,6 +2093,15 @@ process.on('beforeExit', () => {
         self.assertEqual(results[3], [{"label": "market 2.0.0: Orders", "href": "market-2.0.0-guide-1.html"}])
         self.assertEqual(results[4:], [[], [], [shop_hit, market_hit], []])
         self.assertEqual(run(*args, "--include", other).returncode, 2)
+        preview = self.work / ".gilt/docs"
+        unrelated = preview / "notes.txt"
+        unrelated.write_text("Keep this file.")
+        previous = {path: path.read_bytes() for path in preview.iterdir()}
+        run(*args[:3], "--check", check=True)
+        self.assertEqual(previous, {path: path.read_bytes() for path in preview.iterdir()})
+        run(*args[:3], check=True)
+        self.assertEqual(list(preview.glob("market-*")), [])
+        self.assertEqual(unrelated.read_text(), "Keep this file.")
 
     def test_docs_offline_preview(self):
         source = self.docs_project()

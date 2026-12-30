@@ -1304,8 +1304,13 @@ Expand a change to compare promises. An allowed result shows what the
 contract permits. The function can return a different value. In JSON,
 `exports["prices.discount"].introduced` gives the first public version.
 `history` lists changes through the selected version with the reasons and
-witnesses from `gilt package diff`. Without `--store`, the preview omits
-both fields.
+witnesses from `gilt package diff`. `removals` lists exports dropped in
+this version and their previous promises. Without `--store`, the preview
+omits these history fields.
+
+Guide links such as `[discount](index.html#prices.discount)` point to the
+guide's own version. When you refresh a preview, gilt removes obsolete
+pages and downloads it generated if their contents are unchanged.
 
 #### Show a test beside a function
 

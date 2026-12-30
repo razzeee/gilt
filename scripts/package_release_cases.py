@@ -330,6 +330,33 @@ class PackageRelease:
         self.write_record(json.loads(original))
         self.assertEqual(self.inspect_release()["minimum_version"], "2.0.0")
 
+    def test_docs_removed_export(self):
+        source = self.release_project()
+        self.discount("1.0.0", 50)
+        guide = self.manifest.parent / "guides/start.md"
+        guide.parent.mkdir()
+        guide.write_text("[Discount](index.html#main.discount) and [again](./index.html#main.discount)")
+        self.approve()
+        self.inspect_release()
+        site = self.history.parent / "docs"
+        old = site / "shop-1.0.0-guide-1.html"
+        original = old.read_bytes()
+        guide.unlink()
+        self.discount("2.0.0", 50)
+        for path in (source, self.manifest, self.manifest.parent / "contracts.json", self.manifest.parent / "expected.gilt"):
+            path.write_text(path.read_text().replace("discount", "rebate"))
+        self.approve()
+        self.inspect_release()
+        self.assertEqual(old.read_bytes(), original)
+        self.assertEqual(original.count(b'href="shop-1.0.0.html#main.discount"'), 3)
+        docs = json.loads((site / "shop-2.0.0.json").read_bytes())
+        removal, = docs["removals"]
+        self.assertEqual((removal["id"], removal["reason"], removal["new"]), ("main.discount", "export removed", None))
+        self.assertEqual(removal["old"]["requires"], ["(x <= 50)"])
+        html = (site / "shop-2.0.0.html").read_text()
+        for text in ("Removed exports", "main.discount", "export removed", "requires (x &lt;= 50)"):
+            self.assertIn(text, html)
+
     def test_docs_contract_history(self):
         source = self.release_project()
         self.save_baseline()

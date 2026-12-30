@@ -1,6 +1,6 @@
 import {spawnSync} from "node:child_process";
 import {createHash} from "node:crypto";
-import {lstatSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync} from "node:fs";
+import {lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync} from "node:fs";
 import {dirname, join, resolve} from "node:path";
 import {fileURLToPath} from "node:url";
 import {checkReleaseVersion, compareReleases, guidePaths, readHistory, readInputs} from "./release.mjs";
@@ -148,6 +148,8 @@ function renderHistory({introduced, history}) {
             lines.push(`Input: ${JSON.stringify(witness.inputs)}`);
             if (witness.kind === "allowed_result")
                 lines.push(`Allowed result in ${witness.allowed_by === "old" ? baseline : version}: ${witness.result}`);
+            if (witness.kind === "unsafe_contract" && witness.result !== undefined)
+                lines.push(`Hypothetical result: ${witness.result}`);
         }
         return `<details><summary>${version}: ${escape(reason)} (${bump ?? "incomplete"})</summary>
 <pre><code>${escape(lines.join("\n"))}</code></pre></details>`;
@@ -175,15 +177,16 @@ ${renderHistory(symbol)}
 }
 
 const style = `
-:root { color-scheme: light dark; --page:#fff; --ink:#150e29; --link:#61379e; --code:#fff9e1 }
+:root { color-scheme: light dark; --page:#fff; --ink:#150e29; --link:#61379e; --code:#fff9e1; --current:#462571 }
 @media (prefers-color-scheme: dark) {
-  :root { --page:#150e29; --ink:#fff9e1; --link:#c99aff; --code:#33194f }
+  :root { --page:#150e29; --ink:#fff9e1; --link:#c99aff; --code:#33194f; --current:#ffda4b }
 }
 body { background:var(--page); color:var(--ink); font:1rem/1.6 Inter,system-ui,sans-serif;
   margin:auto; padding:2rem 5%; max-inline-size:66rem; overflow-wrap:anywhere }
 h1,h2,h3 { font-family:"Space Grotesk",system-ui,sans-serif; line-height:1.2; margin:0 }
 h1 { border-block-end:3px solid var(--link); padding-block-end:1rem; margin-block-end:1.5rem }
 h2 { font-size:1.6rem }
+h2,h3,nav strong { font-weight:600 }
 h3 { font-size:1.25rem }
 nav a { display:block; margin-block:.4rem }
 nav strong { display:block; margin-block-start:1.25rem }
@@ -201,7 +204,7 @@ section,article { margin-block-end:2.5rem }
 article { margin-block-start:2rem }
 .prose { white-space:pre-line }
 .versions { display:flex; flex-wrap:wrap; gap:.75rem; align-items:baseline }
-.versions [aria-current] { background:var(--code); font-weight:600; padding-inline:.35rem }
+.versions [aria-current] { color:var(--current); background:var(--code); font-weight:600; padding-inline:.35rem }
 summary { cursor:pointer; color:var(--link); margin-block:.5rem }
 pre,code { font:1rem/1.5 "JetBrains Mono",ui-monospace,monospace; font-variant-ligatures:none }
 pre { overflow:auto; background:var(--code); padding:1rem; border-inline-start:.25rem solid var(--link) }
@@ -221,7 +224,8 @@ function guidePages({name, version, guides}) {
 const inline = /`([^`\n]+)`|\[([^\]\n]+)\]\(([^)\r\n]*)\)/g;
 
 function guideTarget(api, target) {
-    return target.startsWith("#") ? api + target : target;
+    if (target.startsWith("#")) return api + target;
+    return target.replace(/^(?:\.\/)*index\.html(?=#|$)/, api);
 }
 
 function localLink(target) {
@@ -241,7 +245,7 @@ function renderGuide({title, body}, api) {
     return `<h2>${escape(title)}</h2>${blocks.join("\n")}`;
 }
 
-function renderApi({modules, exports, types, name, version}) {
+function renderApi({modules, exports, types, name, version, removals = []}) {
     const symbols = Object.values(exports);
     return `${Object.entries(modules).map(([module, {overview, proof_status}]) => `<section id="module-${escape(module)}">
 <h2>${escape(module)}</h2><p class="prose">${escape(overview)}</p>
@@ -249,7 +253,10 @@ ${proof_status === "passed" ? "" : `<p>Module verification ${escape(proof_status
 ${symbols.filter(s => s.module === module).map(s =>
         renderSymbol({...s, page: `${name}-${version}.html`, version})).join("\n")}</section>`).join("\n")}
 <section id="types"><h2>Types</h2>
-<pre><code>${escape(Object.entries(types).map(layout).join("\n"))}</code></pre></section>`;
+<pre><code>${escape(Object.entries(types).map(layout).join("\n"))}</code></pre></section>
+${removals.length ? `<section><h2>Removed exports</h2>${removals.map(change =>
+        `<h3><a href="${name}-${change.baseline}.html#${escape(change.id)}">${escape(change.id)}</a></h3>
+${renderHistory({introduced: change.introduced, history: [change]})}`).join("")}</section>` : ""}`;
 }
 
 function searchIndex(packages) {
@@ -453,10 +460,23 @@ function preview(root, files, open) {
         if (!lstatSync(dir).isDirectory()) throw Error(`${dir}: expected a directory`);
     }
     const page = join(dir, "index.html");
+    const inventory = ".generated.json";
+    const path = join(dir, inventory);
+    const previous = lstatSync(path, {throwIfNoEntry: false})?.isFile() ? JSON.parse(readFileSync(path)) : {};
+    const hash = data => createHash("sha256").update(data).digest("hex");
+    const generated = Object.fromEntries([...files].map(([file, text]) => [file, hash(text)]));
     const tmp = mkdtempSync(join(dir, "preview-"));
     try {
+        writeFileSync(join(tmp, inventory), JSON.stringify(generated));
         for (const [file, text] of files) writeFileSync(join(tmp, file), text);
         for (const file of files.keys()) renameSync(join(tmp, file), join(dir, file));
+        for (const [file, digest] of Object.entries(previous)) {
+            if (files.has(file) || !/^[\w.-]+\.(?:html|json|gilt)$/.test(file)) continue;
+            const obsolete = join(dir, file);
+            if (lstatSync(obsolete, {throwIfNoEntry: false})?.isFile() && hash(readFileSync(obsolete)) === digest)
+                rmSync(obsolete);
+        }
+        renameSync(join(tmp, inventory), path);
     } finally {
         rmSync(tmp, {recursive: true, force: true});
     }
@@ -471,13 +491,19 @@ export function releaseDocs(releases, compare = compareReleases) {
     return releases.map(release => {
         const docs = documentation(release);
         const {version, exports} = release.api;
+        docs.removals = [];
         checkReleaseVersion(previous?.api.version, version);
         for (const id of Object.keys(exports)) {
             if (!symbols.has(id)) symbols.set(id, {introduced: version, history: []});
         }
         if (previous) {
             const {baseline, changes} = compare(previous, release);
-            for (const change of changes) symbols.get(change.id).history.push({baseline, version, ...change});
+            for (const change of changes) {
+                const symbol = symbols.get(change.id);
+                const item = {baseline, version, ...change};
+                symbol.history.push(item);
+                if (!change.new) docs.removals.push({introduced: symbol.introduced, ...item});
+            }
         }
         for (const symbol of Object.values(docs.exports)) {
             const {introduced, history} = symbols.get(symbol.id);
