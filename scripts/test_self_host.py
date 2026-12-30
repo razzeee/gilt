@@ -12,6 +12,8 @@ import sys
 import tempfile
 import unittest
 
+from scripts.package_release_cases import PackageRelease
+
 
 ROOT = Path(__file__).resolve().parents[1]
 MAX = 2**64 - 1
@@ -38,7 +40,7 @@ def check_stage(stage):
         raise AssertionError(f"unexpected installed shell: {stage / 'gilt'}")
 
 
-class SelfHost(unittest.TestCase):
+class SelfHost(PackageRelease, unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         if MISSING and os.environ.get("GILT_REQUIRE_WASM") == "1":

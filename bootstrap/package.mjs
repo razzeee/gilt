@@ -3,6 +3,7 @@ import {existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, w
 import {tmpdir} from "node:os";
 import {basename, dirname, join, relative, resolve} from "node:path";
 import {fileURLToPath} from "node:url";
+import {baseline} from "./release.mjs";
 
 const runner = fileURLToPath(import.meta.url);
 const stage = dirname(runner);
@@ -178,16 +179,25 @@ if (process.argv[1] && resolve(process.argv[1]) === runner) {
     const json = args.includes("--json");
     if (json) args.splice(args.indexOf("--json"), 1);
     try {
-        if (args.shift() !== "api" || args.length > 1 || args[0]?.startsWith("-"))
+        const command = args.shift();
+        if (command === "baseline") {
+            baseline(args, json);
+        } else if (command !== "api" || args.length > 1 || args[0]?.startsWith("-")) {
             throw Error("usage: gilt package api [PROJECT] [--json]");
-        const {api} = resolvePackage(args[0]);
-        if (json) console.log(JSON.stringify(api));
-        else show(api);
+        } else {
+            const {api} = resolvePackage(args[0]);
+            if (json) console.log(JSON.stringify(api));
+            else show(api);
+        }
     } catch (error) {
         const diagnostics = error.diagnostics ?? [{code: "package", message: error.message}];
         const exit = error.exit ?? 2;
-        if (json) console.log(JSON.stringify({schema_version: 1, status: "invalid", exit, diagnostics}));
-        else for (const issue of diagnostics) console.error([issue.file, issue.field, issue.message].filter(Boolean).join(": "));
+        const status = error.status ?? "invalid";
+        if (json) console.log(JSON.stringify({schema_version: 1, status, exit, diagnostics}));
+        else for (const issue of diagnostics) {
+            const witness = Object.entries(issue.counterexample ?? {}).map(([key, value]) => `${key}=${value}`);
+            console.error([issue.file, issue.field, issue.message, issue.expression, witness.join(", ")].filter(Boolean).join(": "));
+        }
         process.exitCode = exit;
     }
 }

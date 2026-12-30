@@ -282,6 +282,12 @@ under exactly one source root. Read public functions from `exports` and
 contract helpers from `definitions`. Inspection checks types without proving
 the contracts.
 
+Use `gilt package baseline --store DIR --json` with Node.js and Z3 to read
+the latest release and verify the whole candidate against its own contract
+map. Keep the trusted store outside the project. The command checks for a
+newer version or 1.0.0 with an explicit empty history. It neither publishes
+the candidate nor checks compatibility. Keep exact review for ordinary edits.
+
 Use `second/gilt-driver prove examples/broken.gilt --json` to inspect a failure.
 Standalone `prove` and single-file `build` report source errors with `source`, `start`,
 `end` and `expression`. Slice the original bytes at `[start,end)`. Read

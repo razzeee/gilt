@@ -85,7 +85,7 @@ bootstrap() {
     fi
     dir=$tmp/out
     cp "$root/application.mjs" "$root/application-native.mjs" "$root/application-web.mjs" \
-       "$root/application-starters.json" "$root/application-runtime.mjs" "$root/package.mjs" "$json" \
+       "$root/application-starters.json" "$root/application-runtime.mjs" "$root/package.mjs" "$root/release.mjs" "$json" \
        "$root/compiler.gilt" "$root/scan.gilt" "$root/rules.gilt" \
        "$root/tables.gilt" "$root/pure.gilt" "$root/elf.gilt" "$root/lower.gilt" "$root/scalar.h" "$root/scalar.mjs" \
        "$root/scalar.smt2" "$root/baseline.gilt" "$root/samples.gilt" "$root/project.gilt" \

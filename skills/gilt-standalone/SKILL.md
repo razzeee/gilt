@@ -13,6 +13,11 @@ For a project with package metadata, run `gilt package api --json` with Node.js.
 Read public functions from `exports` and contract helpers from `definitions`.
 Inspection checks types without proving the contracts.
 
+Run `gilt package baseline --store DIR --json` with Node.js and Z3 to verify
+the candidate against its own contract map and read the last release.
+Use a trusted store outside the project. Only an explicit empty history
+allows a first release at 1.0.0. The command writes no release.
+
 ## Try a file offline
 
 Save this as `keep.gilt` in an empty directory:

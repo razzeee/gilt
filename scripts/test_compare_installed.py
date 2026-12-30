@@ -206,6 +206,7 @@ gilt skills
 gilt init DIR --app counter|checklist|catalog
 gilt replay PROJECT [BUTTON ...]
 gilt package api [PROJECT] [--json]
+gilt package baseline [PROJECT] --store DIR [--json]
 gilt build PROJECT --target native [--target web] --out DIR [--json]
 gilt build PROJECT --target web --out DIR [--json]
 gilt build PROJECT --target server --out DIR [--json]

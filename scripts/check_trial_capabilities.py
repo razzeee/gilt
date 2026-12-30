@@ -153,6 +153,7 @@ def check_guidance(data, response):
         "init counter --app counter",
         "replay counter increment increment",
         "package api --json",
+        "package baseline --store DIR --json",
         "init checklist --app checklist",
         "init catalog --app catalog",
         "replay checklist checks__tests_passed",
@@ -184,7 +185,7 @@ def check_operations(data):
         formats = ["human"]
         if name in ("init [PATH]", "check [PATH]", "test [PATH]", "verify [PATH]"):
             formats += ["json", "jsonl"]
-        elif name.startswith(("package api ", "check ", "test ", "prove ", "obligation ", "build PROJECT", "build SOURCE", "build --source",
+        elif name.startswith(("package ", "check ", "test ", "prove ", "obligation ", "build PROJECT", "build SOURCE", "build --source",
                               "runtime SOURCE --verify")):
             formats += ["json"]
         elif name.startswith("preview "):
@@ -202,6 +203,7 @@ def check_operations(data):
         "init [PATH]": "none",
         "init DIR --app counter|checklist|catalog": "none",
         "package api [PROJECT]": "types only",
+        "package baseline [PROJECT] --store DIR": "project verification against candidate contracts",
         "test [PATH]": "examples only",
         "verify [PATH]": "format, types, lint, examples and inline proof against the contract map",
         "samples SOURCE": "examples only",
@@ -251,6 +253,7 @@ def check_limits(data):
         "init DIR --app counter|checklist|catalog":
             "Create a new directory with the selected application and reviewed contracts.",
         "package api [PROJECT]": "Inspect explicit function exports of an edition 1 package with a stable semantic version.",
+        "package baseline [PROJECT] --store DIR": "Read a trusted local history and check a candidate without publishing.",
         "check FILE": "Put the file first. Skip named examples.",
         "test FILE": "Put the file first. Passing examples cannot complete an inconclusive check.",
         "check [PATH]": "Select an edition 1 project or part of it. For one file use --edition 1, --jsonl or check --json FILE.",
@@ -352,6 +355,7 @@ def check_requirements(data):
         "verify [PATH]": ["Z3", git],
         "init DIR --app counter|checklist|catalog": ["Node.js"],
         "package api [PROJECT]": ["Node.js"],
+        "package baseline [PROJECT] --store DIR": ["Node.js", "Z3"],
         "lsp": ["Node.js for application bindings"],
         "replay PROJECT [BUTTON ...]": ["Node.js", "Z3 and sha256sum for live search"],
         "build PROJECT --target native --out DIR": [
