@@ -152,6 +152,7 @@ def check_guidance(data, response):
         "replay examples/counter increment increment",
         "build examples/counter --target native --out desktop",
         "build examples/counter --target web --out site-out",
+        "build examples/counter --target native --target web --out pair",
     }
     for request in re.findall(r"(?:^[ \t]*|`)gilt ([^`\n]+)", SKILL.read_text(), re.M):
         if request.split()[0] not in commands or request not in reviewed:
@@ -175,7 +176,7 @@ def check_operations(data):
         formats = ["human"]
         if name in ("init [PATH]", "check [PATH]", "test [PATH]", "verify [PATH]"):
             formats += ["json", "jsonl"]
-        elif name.startswith(("check ", "test ", "prove ", "obligation ", "build SOURCE", "build --source",
+        elif name.startswith(("check ", "test ", "prove ", "obligation ", "build PROJECT", "build SOURCE", "build --source",
                               "runtime SOURCE --verify")):
             formats += ["json"]
         elif name.startswith("preview "):
@@ -196,7 +197,7 @@ def check_operations(data):
         "samples SOURCE": "examples only",
         "replay PROJECT [BUTTON ...]": "execution only",
         "build PROJECT --target native --out DIR": "project verification before native compilation",
-        "build PROJECT --target web --out DIR": "none",
+        "build PROJECT --target web --out DIR": "project verification before web publication",
         "fmt SOURCE": "none",
         "baseline SOURCE --out FILE": "inline",
         "prove SOURCE": "inline or --modular against callee contracts",
@@ -250,7 +251,7 @@ def check_limits(data):
         ),
         "samples SOURCE": "Check contracts only on calls the examples make.",
         "build PROJECT --target native --out DIR":
-            "Linux x86-64. One application source with text and buttons. Run program in a graphical session.",
+            "Linux x86-64. Add --target web to publish native/ and web/ together in a new directory.",
         "build PROJECT --target web --out DIR":
             "One application source with text and buttons. Serve the new output directory over HTTP.",
         "replay PROJECT [BUTTON ...]": (
@@ -334,7 +335,7 @@ def check_requirements(data):
         "verify [PATH]": ["Z3", git],
         "replay PROJECT [BUTTON ...]": ["Node.js"],
         "build PROJECT --target native --out DIR": ["Node.js", "Z3", "GCC", "pkg-config", "GTK 4 development files"],
-        "build PROJECT --target web --out DIR": ["Node.js"],
+        "build PROJECT --target web --out DIR": ["Node.js", "Z3"],
         "baseline SOURCE --out FILE": ["Z3"],
         "prove SOURCE": ["Z3", "sha256sum for inline JSON and witness hashes"],
         "obligation SOURCE --function NAME --baseline TRUSTED.json --replay PROOF.json":

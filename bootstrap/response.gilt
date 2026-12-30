@@ -50,10 +50,16 @@ program {
             print("in the repository. Run `./desktop/program` with the GTK 4 runtime in a");
             print("Wayland or X11 session. Tab to Increment and press Space. The count becomes 1.");
             print("");
-            print("Run `gilt build examples/counter --target web --out site-out` with a new");
+            print("With Node.js and Z3, run `gilt build examples/counter --target web --out site-out` with a new");
             print("output directory. Serve it with `python3 -m http.server --bind 127.0.0.1");
             print("--directory site-out`. Open `http://127.0.0.1:8000/`. Tab to Increment and");
-            print("press Enter. Count should change from 0 to 1. Verify contracts separately.");
+            print("press Enter. Count should change from 0 to 1.");
+            print("");
+            print("Run `gilt build examples/counter --target native --target web --out pair`");
+            print("to publish both after project verification. Run `./pair/native/program` and");
+            print("serve `pair/web`. Read `pair/build.json` for the source proof and each");
+            print("target's services and limits. Use a new directory. Add `--json` for the");
+            print("receipt or diagnostics on stdout.");
             print("");
             print("## Choose the evidence");
             print("");

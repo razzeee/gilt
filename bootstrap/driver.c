@@ -694,19 +694,18 @@ int main(int argc, char **argv) {
             fail("cannot initialize standard streams");
     }
     struct stat project;
-    int application = argc == 7 && !strcmp(argv[1], "build") && !strcmp(argv[3], "--target") &&
-        (!strcmp(argv[4], "web") || !strcmp(argv[4], "native")) && !strcmp(argv[5], "--out") &&
+    int application = argc > 3 && !strcmp(argv[1], "build") && argv[2][0] != '-' &&
         !stat(argv[2], &project) && S_ISDIR(project.st_mode);
     if (application || (argc > 1 && !strcmp(argv[1], "replay"))) {
         char runner[PATH_MAX];
-        const char *script = "application.mjs";
-        if (application)
-            script = !strcmp(argv[4], "web") ? "application-web.mjs" : "application-native.mjs";
-        if (snprintf(runner, sizeof runner, "%s/%s", root, script) >= (int)sizeof runner)
+        if (snprintf(runner, sizeof runner, "%s/application.mjs", root) >= (int)sizeof runner)
             fail("cannot locate application runner");
-        argv[0] = "node";
-        argv[1] = runner;
-        execvp(argv[0], argv);
+        char **args = calloc(argc + 2, sizeof *args);
+        if (!args) fail("cannot allocate application arguments");
+        args[0] = "node";
+        args[1] = runner;
+        memcpy(args + 2, argv + 1, (argc - 1) * sizeof *args);
+        execvp(args[0], args);
         fail("cannot launch application runner: install Node.js");
     }
     enum { buffers = 35 };

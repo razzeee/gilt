@@ -1,7 +1,6 @@
-import {mkdirSync, rmSync, writeFileSync} from "node:fs";
+import {writeFileSync} from "node:fs";
 import {join} from "node:path";
-import {fileURLToPath} from "node:url";
-import {compileApplication, mount} from "./application.mjs";
+import {mount} from "./application.mjs";
 
 const html = `<!doctype html>
 <html lang="en">
@@ -100,21 +99,4 @@ ${mount}
 ${start}
 start(${JSON.stringify(model)}, api);
 `);
-}
-
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
-    try {
-        const compiled = compileApplication(process.argv[2], ["web"]);
-        const directory = process.argv[6];
-        mkdirSync(directory);
-        try {
-            buildWeb(compiled, directory);
-        } catch (error) {
-            rmSync(directory, {recursive: true, force: true});
-            throw error;
-        }
-    } catch (error) {
-        console.error(`gilt: ${error.message}`);
-        process.exitCode = 2;
-    }
 }

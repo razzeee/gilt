@@ -1380,7 +1380,7 @@ The count should change to 2. These steps check the desktop controls.
 
 ## Open an application in a browser
 
-With the standalone compiler and Node.js, run these commands in the gilt
+With the standalone compiler, Node.js and Z3, run these commands in the gilt
 repository. Choose a new output directory.
 
 ```sh
@@ -1390,8 +1390,24 @@ python3 -m http.server --bind 127.0.0.1 --directory site-out
 
 Open `http://127.0.0.1:8000/`. Tab to Increment, press Enter, press Space
 and click the button. Count should start at 0 and advance once per action
-to 3. This checks those actions in the browser. Run `gilt verify examples/counter`
-separately to check the source contracts.
+to 3. This checks those actions in the browser. The build verifies the project
+before it writes the site.
+
+## Build both applications together
+
+With the Linux dependencies above, choose a new output directory:
+
+```sh
+gilt build examples/counter --target native --target web --out pair --json
+./pair/native/program
+python3 -m http.server --bind 127.0.0.1 --directory pair/web
+```
+
+Close the window before starting the server in the same terminal. The compiler
+publishes both outputs together and leaves existing directories untouched.
+`pair/build.json` records the compiler, source hash, source proof, services
+and limits. The proof covers the source contracts. Check the controls in each
+host separately. `--json` prints the receipt on success or diagnostics on failure.
 
 ## Choose a build target
 

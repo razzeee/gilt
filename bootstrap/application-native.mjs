@@ -1,8 +1,6 @@
 import {execFileSync} from "node:child_process";
-import {mkdirSync, rmSync} from "node:fs";
-import {join, resolve} from "node:path";
+import {join} from "node:path";
 import {fileURLToPath} from "node:url";
-import {compileApplication} from "./application.mjs";
 
 function literal(text) {
     return `"${Array.from(Buffer.from(text), byte => "\\" + byte.toString(8).padStart(3, "0")).join("")}"`;
@@ -114,24 +112,4 @@ export function buildNative(compiled, directory) {
     const header = fileURLToPath(new URL("./scalar.h", import.meta.url));
     execFileSync(process.env.CC || "gcc", ["-std=gnu11", "-O2", "-include", header,
         "-x", "c", "-", "-o", join(directory, "program"), ...flags], {input: application(compiled)});
-}
-
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
-    try {
-        const project = resolve(process.argv[2]);
-        const compiled = compileApplication(project);
-        const driver = fileURLToPath(new URL("./gilt-driver", import.meta.url));
-        execFileSync(driver, ["verify", project], {stdio: ["ignore", "pipe", "pipe"]});
-        const directory = process.argv[6];
-        mkdirSync(directory);
-        try {
-            buildNative(compiled, directory);
-        } catch (error) {
-            rmSync(directory, {recursive: true, force: true});
-            throw error;
-        }
-    } catch (error) {
-        console.error(`gilt: ${error.message}`);
-        process.exitCode = 2;
-    }
 }

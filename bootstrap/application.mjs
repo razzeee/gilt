@@ -1,8 +1,11 @@
 import {execFileSync} from "node:child_process";
-import {mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync} from "node:fs";
+import {createHash} from "node:crypto";
+import {accessSync, constants, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {basename, dirname, join, relative, resolve} from "node:path";
 import {fileURLToPath} from "node:url";
+import {buildNative} from "./application-native.mjs";
+import {buildWeb} from "./application-web.mjs";
 
 const runner = fileURLToPath(import.meta.url);
 const stage = dirname(runner);
@@ -11,24 +14,57 @@ function run(tool, ...args) {
     return execFileSync(join(stage, tool), args, {stdio: ["ignore", "pipe", "pipe"], maxBuffer: 16777216});
 }
 
+function diagnostic(file, source, start, end, message, code = "application") {
+    const expression = source.subarray(start, end).toString();
+    return Object.assign(Error(`${file}: bytes ${start}..${end}: ${expression}: ${message}`),
+        {diagnostic: {file, start, end, code, message, expression}});
+}
+
+function checkServices(file, source, input, targets) {
+    if (!source.includes("import")) return;
+    const events = run("scan", input, "0", "2");
+    const tokens = [];
+    for (const [, first, last] of events.toString().matchAll(/^(\d+)\n(\d+)\n\d+\n/gm)) {
+        const text = source.subarray(+first, +last).toString();
+        if (!text.startsWith("//")) tokens.push({text, start: +first, end: +last});
+    }
+    for (let i = 0; i < tokens.length; i++) {
+        if (tokens[i].text !== "import" || tokens[i + 1]?.text !== "std") continue;
+        if (tokens[i + 2]?.text !== "." || tokens[i + 3]?.text !== "v1"
+            || tokens[i + 4]?.text !== "." || !tokens[i + 5]) continue;
+        const service = tokens[i + 5].text;
+        const target = targets.includes("web") ? "web" : targets[0] ?? "replay";
+        const call = tokens.findIndex((token, j) => token.text === service
+            && tokens[j + 1]?.text === "." && tokens[j + 3]?.text === "(");
+        const start = tokens[call]?.start ?? tokens[i + 1].start;
+        const end = tokens[call < 0 ? i + 5 : call + 2].end;
+        throw diagnostic(file, source, start, end,
+            `${target} applications do not support std.v1.${service}`, "runtime-target");
+    }
+}
+
 function bindings(functions, bodies, file, source) {
     const spans = new Map(bodies.trim().split("\n").map(line => {
         const [name, start, end] = line.split(" ");
-        return [name, `${file}: bytes ${start}..${end}: ${source.subarray(+start, +end)}`];
+        return [name, [+start, +end]];
     }));
+    function invalid(name, message) {
+        if (!spans.has(name)) throw Error(`${file}: ${message}`);
+        throw diagnostic(file, source, ...spans.get(name), message);
+    }
     function expect(name, inputs, outputs) {
         if (!Object.hasOwn(functions, name)) throw Error(`${file}: missing function ${name}`);
         const {parameters, returns} = functions[name];
         if (parameters.length !== inputs.length || parameters.some(([, type], i) => type !== inputs[i])
             || !outputs.includes(returns)) {
-            throw Error(`${spans.get(name)}: expected ${name}(${inputs.join(", ")}) -> ${outputs.join(" or ")}`);
+            invalid(name, `expected ${name}(${inputs.join(", ")}) -> ${outputs.join(" or ")}`);
         }
         return returns;
     }
     const scalars = ["bool", "u8", "u16", "u64"];
     const state = expect("initial", [], scalars);
     const message = functions.update?.parameters[1]?.[1];
-    if (!scalars.includes(message)) throw Error(`${spans.get("update") ?? file}: expected update(state, message) with a scalar message`);
+    if (!scalars.includes(message)) invalid("update", "expected update(state, message) with a scalar message");
     expect("update", [state, message], [state]);
     const effect = Object.hasOwn(functions, "effect");
     if (effect) expect("effect", [state, message], [`Option<${message}>`]);
@@ -38,7 +74,7 @@ function bindings(functions, bodies, file, source) {
         if (!match) continue;
         const [, role, id] = match;
         const type = expect(fn, [state], role === "button" ? [message] : scalars);
-        if (controls.some(control => control.id === id)) throw Error(`${spans.get(fn)}: duplicate control ${id}`);
+        if (controls.some(control => control.id === id)) invalid(fn, `duplicate control ${id}`);
         const name = id[0].toUpperCase() + id.slice(1).replaceAll("_", " ");
         controls.push({role, id, name, fn, type});
     }
@@ -71,6 +107,7 @@ export function compileApplication(project, targets = ["native"]) {
             throw Error(`${application} is outside the project sources`);
         const source = readFileSync(file);
         const input = save("source.gilt", source);
+        checkServices(file, source, input, targets);
         const events = save("events", run("scan", input, "0", "0"));
         const tokens = save("tokens", run("project", "tokens", input, events));
         const pure = mode => run("pure", tokens, events, mode, "0", process.env.GILT_TOKEN_BYTES || "0").toString();
@@ -80,16 +117,16 @@ export function compileApplication(project, targets = ["native"]) {
         } catch {
             let trace;
             try { trace = pure("diagnose-js"); } catch (error) { trace = error.stdout.toString(); }
-            const diagnostic = trace.trim().split("\n").at(-1);
-            if (!/^\d+ \d+ /.test(diagnostic)) throw Error(`${file}: ${diagnostic || "invalid application source"}`);
-            const [start, end, ...reason] = diagnostic.split(" ");
-            throw Error(`${file}: bytes ${start}..${end}: ${reason.join(" ")}: ${source.subarray(+start, +end)}`);
+            const detail = trace.trim().split("\n").at(-1);
+            if (!/^\d+ \d+ /.test(detail)) throw Error(`${file}: ${detail || "invalid application source"}`);
+            const [start, end, ...reason] = detail.split(" ");
+            throw diagnostic(file, source, +start, +end, reason.join(" "));
         }
         const {functions} = JSON.parse(pure("contracts"));
         const model = bindings(functions, pure("bodies"), file, source);
         const module = readFileSync(join(stage, "scalar.mjs"), "utf8") + "\n" + code;
         const native = targets.includes("native") ? pure("application-c") : undefined;
-        return {model, module, source, native, title: basename(root)};
+        return {model, module, source, native, title: basename(root), application, manifest};
     } finally {
         rmSync(tmp, {recursive: true, force: true});
     }
@@ -138,17 +175,82 @@ export function mount(model, api, commit) {
     };
 }
 
-if (process.argv[1] === runner) {
+function build(project, args) {
+    const targets = [];
+    let output;
+    for (let i = 0; i < args.length; i++) {
+        if (args[i] === "--json") continue;
+        if (args[i] === "--target") {
+            const name = args[++i];
+            if (!["native", "web"].includes(name)) throw Error(`unsupported application target: ${name}`);
+            if (!targets.includes(name)) targets.push(name);
+        } else if (args[i] === "--out" && !output) {
+            output = args[++i];
+        } else throw Error(`unexpected application build option: ${args[i]}`);
+    }
+    if (!targets.length || !output || output.startsWith("-"))
+        throw Error("usage: gilt build PROJECT --target native|web [--target web] --out NEW_DIRECTORY [--json]");
+    const root = realpathSync(project);
+    const compiled = compileApplication(root, targets);
+    const {application, source, manifest} = compiled;
+    let verification;
     try {
-        const [, , project, ...buttons] = process.argv;
-        if (!project) throw Error("usage: gilt replay PROJECT [BUTTON ...]");
-        const {model, module} = compileApplication(project, []);
-        const api = await import(`data:text/javascript;base64,${Buffer.from(module).toString("base64")}`);
-        const activate = mount(model, api, frame => console.log(JSON.stringify(frame,
-            (_, value) => typeof value === "bigint" ? String(value) : value)));
-        for (const button of buttons) activate(button);
+        verification = JSON.parse(run("gilt-driver", "verify", root, "--json"));
     } catch (error) {
-        console.error(`gilt: ${error.message}`);
+        throw Error(`application verification failed: ${error.stdout?.toString().trim() || error.message}`);
+    }
+    const proof = verification.results.find(row => row.phase === "proof" && row.id === application);
+    if (proof?.status !== "passed") throw Error(`incomplete source proof for ${application}`);
+    if (!source.equals(readFileSync(join(root, application))) || !manifest.equals(readFileSync(join(root, "gilt.json"))))
+        throw Error("application changed during verification");
+    const sha256 = bytes => createHash("sha256").update(bytes).digest("hex");
+    const report = {
+        compiler: {version: run("gilt-driver", "--version").toString().trim(),
+            sha256: sha256(readFileSync(join(stage, "gilt-driver")))},
+        source: application, source_sha256: sha256(source),
+        source_proof: {status: proof.status},
+        targets: targets.map(target => ({target, required_services: [target === "native" ? "gtk4" : "dom"],
+            limits: {messages_per_activation: 65536}})),
+    };
+    const destination = resolve(output);
+    if (lstatSync(destination, {throwIfNoEntry: false})) throw Error(`output already exists: ${output}`);
+    const tmp = mkdtempSync(join(dirname(destination), ".gilt-"));
+    try {
+        for (const target of targets) {
+            const directory = targets.length === 1 ? tmp : join(tmp, target);
+            if (directory !== tmp) mkdirSync(directory);
+            const emit = target === "native" ? buildNative : buildWeb;
+            emit(compiled, directory);
+            if (target === "native") accessSync(join(directory, "program"), constants.X_OK);
+        }
+        writeFileSync(join(tmp, "build.json"), JSON.stringify(report, null, 2) + "\n");
+        renameSync(tmp, destination);
+    } catch (error) {
+        rmSync(tmp, {recursive: true, force: true});
+        throw error;
+    }
+    if (args.includes("--json")) console.log(JSON.stringify(report));
+}
+
+async function replay(project, buttons) {
+    if (!project) throw Error("usage: gilt replay PROJECT [BUTTON ...]");
+    const {model, module} = compileApplication(project, []);
+    const api = await import(`data:text/javascript;base64,${Buffer.from(module).toString("base64")}`);
+    const activate = mount(model, api, frame => console.log(JSON.stringify(frame,
+        (_, value) => typeof value === "bigint" ? String(value) : value)));
+    for (const button of buttons) activate(button);
+}
+
+if (process.argv[1] === runner) {
+    const [, , command, project, ...args] = process.argv;
+    try {
+        if (command === "build") build(project, args);
+        else await replay(project, args);
+    } catch (error) {
+        if (command === "build" && args.includes("--json")) {
+            const issue = error.diagnostic ?? {code: "application", message: error.message};
+            console.log(JSON.stringify({status: "failed", exit: 2, diagnostics: [issue]}));
+        } else console.error(`gilt: ${error.message}`);
         process.exitCode = 2;
     }
 }

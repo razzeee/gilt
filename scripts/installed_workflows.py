@@ -326,8 +326,8 @@ def command_cases():
 
     def usage(text):
         prefix = "gilt --version\ngilt -V\ngilt skills\ngilt replay PROJECT [BUTTON ...]\n"
-        prefix += "gilt build PROJECT --target native --out DIR\n"
-        prefix += "gilt build PROJECT --target web --out DIR\n"
+        prefix += "gilt build PROJECT --target native [--target web] --out DIR [--json]\n"
+        prefix += "gilt build PROJECT --target web --out DIR [--json]\n"
         if not text.startswith(prefix):
             return False
         text = text.removeprefix(prefix)

@@ -40,11 +40,11 @@ in the repository. The driver prints one JSON line per committed state and
 view. Expect 0, 1 and 2. Use `second/gilt-driver verify examples/counter`
 to check the source contracts separately.
 
-Run `second/gilt-driver build examples/counter --target web --out site-out`
+With Node.js and Z3, run `second/gilt-driver build examples/counter --target web --out site-out`
 with a new output directory. Serve it with
 `python3 -m http.server --bind 127.0.0.1 --directory site-out`.
 Open `http://127.0.0.1:8000/`. Tab to Increment and press Enter. Count
-should change from 0 to 1. This build does not verify the contracts.
+should change from 0 to 1.
 
 Set `application` in `gilt.json` to one project-relative `.gilt` source.
 `initial()` returns the state. `update(state, message)` returns the next
@@ -61,6 +61,12 @@ On Linux x86-64, install Node.js, Z3, GCC, pkg-config and the GTK 4
 development files. Run `second/gilt-driver build examples/counter --target native --out desktop`
 in the repository. Run `./desktop/program` with the GTK 4 runtime in a
 Wayland or X11 session. Tab to Increment and press Space. The count becomes 1.
+
+Run `second/gilt-driver build examples/counter --target native --target web --out pair`
+to publish both after project verification. Run `./pair/native/program` and
+serve `pair/web`. Read `pair/build.json` for the source proof and each
+target's services and limits. Use a new directory. Add `--json` for the
+receipt or diagnostics on stdout.
 
 ### Compare compiler results
 
