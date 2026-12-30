@@ -750,6 +750,12 @@ an explicit `gilt/verify` request starts a proof. If your client only
 supports standard LSP requests, save the file and run `gilt verify` in
 the project or `gilt prove FILE` for a standalone source.
 
+With the standalone server, place the cursor on `n` in
+`program { let n = 1; print(n); }` and run `:lua vim.lsp.buf.rename("count")`.
+The edit changes both occurrences in the current revision. In a `gilt.json`
+project, the server refuses edits to contracts and trusted examples listed
+in the saved manifest or an unsaved revision. Review those files separately.
+
 With Neovim 0.11, put `gilt` and `z3` on your `PATH`. Save this as
 `repair.lua` beside the directory you will create. It adds `:GiltVerify`
 to the current buffer and shows the first diagnostic for that revision.

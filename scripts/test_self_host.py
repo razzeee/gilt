@@ -3568,7 +3568,9 @@ fn button_play(state: u8) -> u8 { if (state == 3) { 9 } else { 7 } }
         self.assertEqual(request("definition"), dict(uri=provider.as_uri(), range=span(0, 3, 7)))
         self.assertEqual(provider.read_text(), saved)
         self.assertEqual(caller.read_text(), "fn old()->u8{0}")
-        local = self.work / (root.name + ".gilt")
+        independent = self.work / ("project " + str(transactional))
+        independent.mkdir()
+        local = independent / "local.gilt"
         update(local, "fn pick(r:Result<u8,u8>)->u8{match r {\nOk(n) => n,\nErr(n) => n }}")
         self.assertEqual(request("definition", local, 2, 10),
                          dict(uri=local.as_uri(), range=span(2, 4, 5)))
@@ -3580,9 +3582,92 @@ fn button_play(state: u8) -> u8 { if (state == 3) { 9 } else { 7 } }
             self.assertIsNone(request("rename", local, 1, 3, newName=name))
         self.assertEqual(request("rename", local, 0, 4, newName="choose"),
                          dict(changes={local.as_uri(): [dict(range=span(0, 3, 7), newText="choose")]}))
-        update(self.work / "gilt.json", json.dumps(dict(
-            edition=1, sources=["src"], verify=dict(contracts=local.name, proof="required"))))
+        project = independent / "gilt.json"
+        src = independent / "src"
+        src.mkdir()
+        ordinary = src / "f.gilt"
+        ordinary.write_text(saved)
+        text = "fn f(x:bool)->bool requires x; ensures result == x; { ((x)) }\r\n// x\r\nfn g(x:u8)->u8{x}"
+        trusted = independent / "review cases.gilt"
+        trusted.write_text(text)
+        policy = dict(contracts=local.name, proof="required",
+                      examples={"src/f.gilt": trusted.name})
+        project.write_text(json.dumps(dict(edition=1, sources=["src"], verify=policy)))
+        update(ordinary, saved)
+        self.assertEqual(request("prepareRename", ordinary, 0, 4), span(0, 3, 7))
+        pending = independent / "pending.gilt"
+        policy["examples"]["src/f.gilt"] = pending.name
+        update(project, json.dumps(dict(edition=1, sources=["src"], verify=policy)))
+        update(ordinary, text, 7)
+        self.assertEqual(request("prepareRename", ordinary, 0, 28), span(0, 28, 29))
+        self.assertEqual(request("rename", ordinary, 0, 28, newName="flag"), dict(documentChanges=[
+            dict(textDocument=dict(uri=ordinary.as_uri(), version=7),
+                 edits=[dict(range=span(0, i, i+1), newText="flag") for i in (5, 28, 49, 56)])
+        ]))
+        for path in (trusted, pending):
+            update(path, text)
+            self.assertIsNone(request("prepareRename", path, 0, 28))
+            self.assertIsNone(request("rename", path, 0, 28, newName="flag"))
         self.assertIsNone(request("rename", local, 0, 4, newName="choose"))
+        self.assertEqual(ordinary.read_text(), saved)
+        self.assertEqual(trusted.read_bytes(), text.encode())
+        runtime = src / "loop.gilt"
+        program = """program {
+  let total = 0;
+  if 1 { let n = 1; total = total + n; }
+  if 1 { let n = 2; print(n); }
+  print(total);
+}"""
+        update(runtime, program)
+        self.assertEqual(request("definition", runtime, 2, 36),
+                         dict(uri=runtime.as_uri(), range=span(2, 13, 14)))
+        self.assertEqual(request("references", runtime, 2, 13),
+                         [dict(uri=runtime.as_uri(), range=span(2, 36, 37))])
+        self.assertEqual(request("rename", runtime, 2, 36, newName="step"), dict(documentChanges=[
+            dict(textDocument=dict(uri=runtime.as_uri(), version=1),
+                 edits=[dict(range=span(2, i, i+1), newText="step") for i in (13, 36)])
+        ]))
+        for name in ("total", "print", "_", "invariant", "1bad", "json_kind", "files"):
+            self.assertIsNone(request("rename", runtime, 2, 13, newName=name))
+        update(runtime, program[:-1], 2)
+        self.assertIsNone(request("prepareRename", runtime, 2, 13))
+        self.assertIsNone(request("rename", runtime, 2, 13, newName="step"))
+        buffers = """program {
+  bytes data[8];
+  slice shared s = data[0,2] {
+    if 1 { print(s[0]); write("s"); } // s
+  }
+  slice s = data[2,2] { s[1] = 0; }
+}"""
+        update(runtime, buffers, 3)
+        self.assertEqual(request("prepareRename", runtime, 3, 17), span(3, 17, 18))
+        self.assertEqual(request("rename", runtime, 3, 17, newName="part"), dict(documentChanges=[
+            dict(textDocument=dict(uri=runtime.as_uri(), version=3),
+                 edits=[dict(range=span(line, i, i+1), newText="part") for line, i in ((2, 15), (3, 17))])
+        ]))
+        self.assertEqual(request("references", runtime, 1, 8), [
+            dict(uri=runtime.as_uri(), range=span(2, 19, 23)),
+            dict(uri=runtime.as_uri(), range=span(5, 12, 16))])
+        self.assertEqual(request("rename", runtime, 1, 8, newName="payload"), dict(documentChanges=[
+            dict(textDocument=dict(uri=runtime.as_uri(), version=3),
+                 edits=[dict(range=span(line, i, i+4), newText="payload")
+                        for line, i in ((1, 8), (2, 19), (5, 12))])
+        ]))
+        self.assertIsNone(request("rename", runtime, 1, 8, newName="s"))
+        self.assertIsNone(request("rename", runtime, 3, 17, newName="data"))
+        update(pending, buffers, 2)
+        self.assertIsNone(request("prepareRename", pending, 1, 8))
+        self.assertIsNone(request("rename", pending, 1, 8, newName="payload"))
+        alias = src / "alias.gilt"
+        alias.hardlink_to(trusted)
+        update(alias, text)
+        self.assertIsNone(request("rename", alias, 0, 28, newName="flag"))
+        update(project, "{", 2)
+        self.assertIsNone(request("rename", ordinary, 0, 28, newName="flag"))
+        project.unlink()
+        update(project, json.dumps(dict(edition=1, sources=["src"], verify=policy)), 3)
+        self.assertEqual(request("prepareRename", ordinary, 0, 28), span(0, 28, 29))
+        self.assertIsNone(request("prepareRename", pending, 1, 8))
 
     def build(self, targets=NATIVE_WEB, **kwargs):
         result = run(self.tool, "build", self.source, "--baseline", self.trusted,

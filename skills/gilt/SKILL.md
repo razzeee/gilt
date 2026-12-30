@@ -1106,9 +1106,13 @@ and exit 0.
 For pure functions, `second/gilt-driver lsp` checks one document at a time
 and supports document symbols and hover. Definitions, references and rename
 follow parameters, match bindings and direct imports in `modules.json`.
+In a `gilt.json` project, rename edits the open source revision and protects
+contracts and examples listed in either the saved or open manifest.
+For runtime programs, navigation and rename support `let` locals, `bytes`
+buffers and scoped slices. Rename rejects edits that change a binding.
 Send the full text with an increasing version on each edit. Formatting uses
 the same subset as `second/gilt-driver fmt`. Use the Cargo compiler for
-rename in `gilt.json` projects, runtime locals and `gilt/verify`.
+`gilt/verify` and runtime programs outside this subset.
 
 Start `gilt lsp` over stdio for `.gilt`. Send full documents
 on change. Use the negotiated UTF-8, UTF-16 or UTF-32 positions. The default
