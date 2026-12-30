@@ -1,0 +1,64 @@
+import std.v1.file;
+
+runtime decode(pixels, width, height, status) {
+    width = 0;
+    height = 0;
+    bytes input[65536];
+    bytes rows[65536];
+    let decoder = native.open(37748736);
+    status = decoder.status;
+    if decoder.ok {
+        let offset = 0;
+        let more = 1;
+        while more && status == 0 {
+            let part = file.read_at(1, input, offset, 65536);
+            if part.ok {
+                let added = native.step(decoder, 0, input, 0, part.count, rows, 0, 0);
+                status = added.status;
+                offset = part.offset;
+                more = part.count == 65536;
+            } else {
+                status = 6;
+                if part.size_limit { status = 3; }
+            }
+        }
+        if status == 0 {
+            let header = native.step(decoder, 1, input, 0, 0, rows, 0, 0);
+            status = header.status;
+            if header.ok {
+                let w = header.value / 4294967296;
+                let h = header.value % 4294967296;
+                let total = w * h * 4;
+                if total > len(pixels) { status = 3; }
+                let pos = 0;
+                while status == 0 && pos < total {
+                    let read = native.step(decoder, 2, input, 0, 0, rows, 0, 65536);
+                    status = read.status;
+                    let i = 0;
+                    while i < read.count {
+                        pixels[pos + i] = rows[i];
+                        i = i + 1;
+                    }
+                    pos = pos + read.count;
+                }
+                if status == 0 {
+                    width = w;
+                    height = h;
+                }
+            }
+        }
+        let done = native.close(decoder);
+        assert(done.ok || status != 0);
+    }
+}
+
+runtime block(pixels, width, height, pos, rgba, size) {
+    size = 0;
+    let total = width * height * 4;
+    if total <= len(pixels) && pos < total && pos % 4 == 0 {
+        while size < 65536 && pos + size < total {
+            rgba[size] = pixels[pos + size];
+            size = size + 1;
+        }
+    }
+}

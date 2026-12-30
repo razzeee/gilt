@@ -1,0 +1,19 @@
+{
+  "edition": 1,
+  "sources": ["src"],
+  "package": {
+    "name": "png",
+    "version": "1.0.0",
+    "exports": [{"module": "image", "symbols": ["decode", "block"]}]
+  },
+  "native": {
+    "target": "linux-c",
+    "services": ["native"],
+    "abi": "bytes-v1",
+    "max_bytes": 37748736,
+    "adapter": "adapter.c",
+    "adapter_sha256": "436786c1d33a83e62aa4f5b72732333747f34922a081a1b82b369c7e4a8c9679",
+    "library": "libpng16.so.16",
+    "library_sha256": "fd35e695df31e880a25ec99e68bcd1f163e8717dc4d0af2f988f6412849883c6"
+  }
+}
