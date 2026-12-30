@@ -3,7 +3,8 @@ import {createHash} from "node:crypto";
 import {lstatSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync} from "node:fs";
 import {dirname, join, resolve} from "node:path";
 import {fileURLToPath} from "node:url";
-import {resolvePackage} from "./package.mjs";
+import {tmpdir} from "node:os";
+import {resolvePackage, withPure} from "./package.mjs";
 
 function overview(source) {
     const lines = [];
@@ -51,7 +52,77 @@ function proofFor(report, name) {
     return proof;
 }
 
-export function documentation({api, inputs, proof}) {
+function runExample(source, name) {
+    const cwd = mkdtempSync(join(tmpdir(), "gilt-example-"));
+    try {
+        writeFileSync(join(cwd, "source.gilt"), source);
+        writeFileSync(join(cwd, "gilt.json"), JSON.stringify({edition: 1, sources: ["source.gilt"],
+            verify: {contracts: "contracts.json", proof: "required"}}));
+        const id = `source.gilt::${name}`;
+        const result = spawnSync(join(dirname(runner), "gilt-driver"), ["test", "--exact", id, "--json"],
+            {cwd, encoding: "utf8"});
+        const row = JSON.parse(result.stdout || "{}").results?.find(r => r.phase === "test" && r.id === id);
+        if (result.status === 0 && row?.status === "passed") return "passed";
+        return row?.status === "failed" ? "failed" : "incomplete";
+    } finally {
+        rmSync(cwd, {recursive: true, force: true});
+    }
+}
+
+function testSpans(file, source) {
+    const spans = new Map();
+    for (const line of withPure(source, pure => pure("review")).trim().split("\n")) {
+        const [, name, header, , , start, end] = line.split(" ");
+        if (source.toString("utf8", +header, +header + 4) === "test")
+            spans.set(`${file}::${name}`, {name, start: +start, end: +end});
+    }
+    return spans;
+}
+
+function selectedExamples(exports, sources, selection = {}) {
+    const diagnostics = [];
+    const invalid = (field, message) => ({file: "gilt.json", field, code: "example-selection", message});
+    if (!selection || typeof selection !== "object" || Array.isArray(selection))
+        return [invalid("package.examples", "Expected a map of public symbols to test IDs")];
+    const modules = new Map();
+    for (const [key, ids] of Object.entries(selection)) {
+        const field = `package.examples.${key}`;
+        if (!Object.hasOwn(exports, key) || !Array.isArray(ids)) {
+            diagnostics.push(invalid(field, `Expected a public symbol and a list of test IDs for ${key}`));
+            continue;
+        }
+        const symbol = exports[key];
+        const file = symbol.file;
+        if (!modules.has(file)) {
+            const source = Buffer.from(sources[file]);
+            modules.set(file, {source, spans: testSpans(file, source)});
+        }
+        const {source, spans} = modules.get(file);
+        for (const [index, id] of ids.entries()) {
+            if (!spans.has(id)) {
+                diagnostics.push(invalid(`${field}[${index}]`, `No test ${JSON.stringify(id)} in ${file}`));
+                continue;
+            }
+            const {name, start, end} = spans.get(id);
+            const expression = source.toString("utf8", start, end);
+            const [, call, callee, args, expected] =
+                expression.match(/^((\w+)\s*\(([^()]*)\))\s*==\s*(.+)$/s) ?? [];
+            const inputs = args?.trim() ? args.split(",").map(x => x.trim()) : [];
+            if (callee !== symbol.name || ![...inputs, expected].every(x => /^(?:true|false|-?\d+(?:\.\d+)?)$/.test(x))) {
+                diagnostics.push({file, start, end, expression, code: "example-shape",
+                    message: `Expected ${symbol.name}(...) == value with literal inputs and result: ${expression}`});
+                continue;
+            }
+            const status = runExample(source, name);
+            symbol.examples.push({id, file, start, end, expression, call, inputs, expected, status});
+            if (status !== "passed") diagnostics.push({file, start, end, expression,
+                code: `example-${status}`, message: `Example ${id} ${status}: ${expression}`});
+        }
+    }
+    return diagnostics;
+}
+
+export function documentation({api, inputs, proof, manifest}) {
     const {name, version, types} = api;
     const modules = Object.create(null);
     const exports = {};
@@ -60,9 +131,10 @@ export function documentation({api, inputs, proof}) {
         const source = inputs[file];
         modules[module] ??= {file, overview: overview(source), proof_status: proof[file].status};
         exports[id] = {...symbol, description: description(Buffer.from(source), start),
-            proof: proofFor(proof[file], symbol.name)};
+            proof: proofFor(proof[file], symbol.name), examples: []};
     }
-    return {schema_version: 1, name, version, types, modules, exports};
+    const diagnostics = selectedExamples(exports, inputs, manifest?.package?.examples);
+    return {schema_version: 1, name, version, types, modules, exports, diagnostics};
 }
 
 function escape(text) {
@@ -90,6 +162,10 @@ function renderSymbol(symbol) {
 ${error ? `<p>${escape(error.message)}${error.expression ? `: <code>${escape(error.expression)}</code>` : ""}</p>` : ""}
 ${error?.counterexample ? `<p>Counterexample: <code>${escape(JSON.stringify(error.counterexample))}</code></p>` : ""}
 <small>Source: ${escape(file)}, bytes ${start} to ${end} (exclusive)</small>
+${symbol.examples.map(e => `<p><strong>Example ${e.status}</strong><br>
+<small>${escape(e.id)}, bytes ${e.start} to ${e.end} (exclusive)</small></p>
+<pre><code>${escape(e.call)}
+Expected: ${escape(e.expected)}</code></pre>`).join("\n")}
 </article>`;
 }
 
@@ -167,12 +243,17 @@ if (process.argv[1] && resolve(process.argv[1]) === runner) {
     try {
         if ((json && open) || args.length > 1 || args[0]?.startsWith("-"))
             throw Error("usage: gilt docs [PROJECT] [--open | --json]");
-        const {root, api, inputs} = resolvePackage(args[0]);
+        const {root, api, inputs, manifest} = resolvePackage(args[0]);
         const proof = Object.fromEntries(Object.entries(inputs).map(([file, source]) =>
             [file, prove(root, file, source)]));
-        const docs = documentation({api, inputs, proof});
+        const docs = documentation({api, inputs, proof, manifest});
         if (json) console.log(JSON.stringify(docs));
-        else preview(root, docs, open);
+        else {
+            preview(root, docs, open);
+            for (const issue of docs.diagnostics)
+                console.error(`${issue.file}: ${issue.field ?? `bytes ${issue.start}..${issue.end}`}: ${issue.message}`);
+        }
+        if (docs.diagnostics.length) process.exitCode = 1;
     } catch (error) {
         const diagnostics = error.diagnostics ?? [{code: "docs", message: error.message}];
         const exit = error.exit ?? 2;

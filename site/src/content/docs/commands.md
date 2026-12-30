@@ -1248,6 +1248,31 @@ for every input of the declared types that satisfies the preconditions.
 establish the claim, for example because Z3 was unavailable. The preview
 does not compare the contract with a reviewed baseline.
 
+#### Show a test beside a function
+
+Append a test to `src/prices.gilt`:
+
+```gilt
+test boundary { discount(50) == 50 }
+```
+
+Add this field inside `package` in `gilt.json`:
+
+```json
+"examples": {"prices.discount": ["src/prices.gilt::boundary"]}
+```
+
+Run `gilt docs --json`. The first entry in `exports["prices.discount"].examples`
+shows input `"50"`, expected result `"50"` and status `passed`. This checks
+one call. The proof status still depends on verification.
+
+Use exact IDs from `gilt test --list`. Each test must call the selected
+function in its own file and compare the result with `==`. Use numeric or
+Boolean literals for the arguments and expected result. Change the expected
+result to `49` and run `gilt docs`. The preview shows the failed example
+with `49` intact. The command reports the test's byte range and exits with
+status 1. A missing test points to its entry in `gilt.json`.
+
 ### Check a package release candidate
 
 Use the installed compiler with Node.js and Z3. In a fresh directory, create

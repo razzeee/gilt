@@ -15,6 +15,9 @@ Inspection checks types without proving the contracts.
 Run `gilt docs` to write `.gilt/docs/index.html` or `gilt docs --open` to
 open it with xdg-open. Use `gilt docs --json` for the public API and prose.
 Check each export's proof status. Missing Z3 leaves proofs incomplete.
+Use `package.examples` to map exports to exact same-file test IDs.
+Write `test boundary { discount(50) == 50 }` with literal arguments and
+result. Check `exports[id].examples` separately from the proof.
 
 Run `gilt package baseline --store DIR --json` with Node.js and Z3 to verify
 the candidate against its own contract map and read the last release.

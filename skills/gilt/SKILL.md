@@ -289,6 +289,12 @@ Read `exports[id].proof.status` for each function. A successful preview
 can include failed or incomplete proofs. Inline proofs use the current
 contracts and require Z3.
 
+Map public symbols to exact test IDs in `package.examples`, for example
+`{"prices.discount":["src/prices.gilt::boundary"]}`. Use a same-file test
+such as `test boundary { discount(50) == 50 }` with numeric or Boolean
+literals. Inspect `exports[id].examples` separately from the proof. A failed
+example leaves its expectation intact and the preview exits with status 1.
+
 Use `gilt package baseline --store DIR --json` with Node.js and Z3 to read
 the latest release and verify the whole candidate against its own contract
 map. Keep the trusted store outside the project. The command checks for a

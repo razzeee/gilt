@@ -1855,6 +1855,86 @@ process.on('beforeExit', () => {
         self.assertNotIn("Private sentinel", result.stdout)
         self.assertFalse((self.work / ".gilt/docs").exists())
 
+    def docs_examples(self, *names):
+        source = self.docs_project()
+        source.write_text(source.read_text() +
+                          "test boundary { discount(50) == 50 }\n"
+                          "test stale { discount(30) == 29 }\n")
+        manifest = self.work / "gilt.json"
+        project = json.loads(manifest.read_text())
+        project["package"]["examples"] = {"prices.discount": [f"src/prices.gilt::{n}" for n in names]}
+        manifest.write_text(json.dumps(project))
+        return source
+
+    def test_docs_selected_example(self):
+        source = self.docs_examples("boundary")
+        env = dict(os.environ, GILT_Z3="missing-z3")
+        result = run(self.tool, "docs", self.work, "--json", env=env, check=True)
+        symbol = json.loads(result.stdout)["exports"]["prices.discount"]
+        self.assertEqual(symbol["proof"]["status"], "incomplete")
+        example, = symbol["examples"]
+        self.assertEqual(example["id"], "src/prices.gilt::boundary")
+        self.assertEqual(example["inputs"], ["50"])
+        self.assertEqual(example["expected"], "50")
+        self.assertEqual(example["status"], "passed")
+        self.assertEqual(example["file"], "src/prices.gilt")
+        self.assertEqual(source.read_bytes()[example["start"]:example["end"]], b"discount(50) == 50")
+        run(self.tool, "docs", self.work, env=env, check=True)
+        html = (self.work / ".gilt/docs/index.html").read_text()
+        for text in ("Proof incomplete", "Example passed", "discount(50)", "Expected: 50"):
+            self.assertIn(text, html)
+        self.assertNotIn("stale", html)
+        self.assertNotIn("Proof verified", html)
+
+    def test_docs_example_diagnostics(self):
+        source = self.docs_examples("stale", "bound")
+        failed = self.work / ".gilt/failed.json"
+        failed.parent.mkdir()
+        failed.write_text("[]")
+        before = source.read_bytes()
+        result = run(self.tool, "docs", self.work, "--json")
+        self.assertEqual(result.returncode, 1)
+        docs = json.loads(result.stdout)
+        example, = docs["exports"]["prices.discount"]["examples"]
+        self.assertEqual((example["status"], example["expected"]), ("failed", "29"))
+        issue, missing = docs["diagnostics"]
+        self.assertEqual(issue["file"], "src/prices.gilt")
+        self.assertEqual(before[issue["start"]:issue["end"]], b"discount(30) == 29")
+        self.assertEqual(missing["file"], "gilt.json")
+        self.assertEqual(missing["field"], "package.examples.prices.discount[1]")
+        self.assertIn("src/prices.gilt::bound", missing["message"])
+        preview = run(self.tool, "docs", self.work)
+        self.assertEqual(preview.returncode, 1)
+        self.assertIn("src/prices.gilt:", preview.stderr)
+        self.assertIn("discount(30) == 29", preview.stderr)
+        self.assertIn(missing["field"], preview.stderr)
+        html = (self.work / ".gilt/docs/index.html").read_text()
+        self.assertIn("Example failed", html)
+        self.assertIn("Expected: 29", html)
+        self.assertEqual(source.read_bytes(), before)
+        self.assertEqual(failed.read_text(), "[]")
+
+    def test_docs_require_a_public_call_and_literal_expectation(self):
+        source = self.docs_examples("other", "compound")
+        source.write_text(source.read_text() +
+                          "test other { secret(50) == 50 }\n"
+                          "test compound { discount(30) == 29 || true }\n")
+        result = run(self.tool, "docs", self.work, "--json")
+        self.assertEqual(result.returncode, 1)
+        docs = json.loads(result.stdout)
+        self.assertEqual(docs["exports"]["prices.discount"]["examples"], [])
+        self.assertEqual([d["code"] for d in docs["diagnostics"]], ["example-shape"] * 2)
+        manifest = self.work / "gilt.json"
+        project = json.loads(manifest.read_text())
+        for invalid in (None, [], {"prices.secret": []}, {"prices.discount": "boundary"}):
+            project["package"]["examples"] = invalid
+            manifest.write_text(json.dumps(project))
+            result = run(self.tool, "docs", self.work, "--json")
+            self.assertEqual(result.returncode, 1)
+            issue, = json.loads(result.stdout)["diagnostics"]
+            self.assertEqual(issue["file"], "gilt.json")
+            self.assertTrue(issue["field"].startswith("package.examples"))
+
     def test_docs_keep_module_boundaries(self):
         source = self.docs_project()
         other = source.with_name("offers.gilt")
