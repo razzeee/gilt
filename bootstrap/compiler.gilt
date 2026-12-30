@@ -1,6 +1,7 @@
 program {
     let rust = arg_is(2, "scanner");
-    assert(rust || arg_is(2, "c"));
+    let native = arg_is(2, "native");
+    assert(rust || native || arg_is(2, "c"));
     let kw_program = 31651020194079085;
     let kw_let = 7103860;
     let kw_if = 26982;
@@ -152,7 +153,7 @@ program {
                 declared = declared + 1;
                 found = pos;
             }
-            assert(found > 0);
+            assert(found > 0 || (native && kind[pos + 1] == 40));
             binding[pos] = found;
         }
         pos = pos + 1;
@@ -381,7 +382,30 @@ program {
                                 assert(reader > 0 && b == a + 1);
                                 write("length");
                             } else {
-                                if atom == identifier {
+                                if atom == identifier && binding[a] == 0 {
+                                    assert(native && close[a + 1] == stop);
+                                    write("((U)gilt_");
+                                    let j = begin[a];
+                                    while j < end[a] { emit(source[j]); j = j + 1; }
+                                    write("(");
+                                    j = a + 2;
+                                    while j < stop {
+                                        write("checked(");
+                                        if kind[j] == number { write(value[j]); write("ULL"); }
+                                        else {
+                                            assert(kind[j] == identifier && binding[j] && binding[j] != init && capacity[binding[j]] == 0);
+                                            write("v"); write(binding[j]);
+                                        }
+                                        write(",4294967296ULL)");
+                                        j = j + 1;
+                                        if j < stop {
+                                            assert(kind[j] == 44 && j + 1 < stop);
+                                            write(",");
+                                            j = j + 1;
+                                        }
+                                    }
+                                    write("))");
+                                } else { if atom == identifier {
                                     let id = binding[a];
                                     assert(id != init);
                                     write("v");
@@ -421,7 +445,7 @@ program {
                                             }
                                         }
                                     }
-                                }
+                                } }
                             }
                         }
                         if inner > 0 {

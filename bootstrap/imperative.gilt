@@ -1,6 +1,8 @@
 program {
     let direct = 0;
     let backend = 0;
+    let library = 0;
+    let absolute = 0;
     let destination = 0;
     let verify = 0;
     let baseline = 0;
@@ -13,8 +15,9 @@ program {
     lines(11) {
         let option = at+39;
         if valid && at < arg(3) {
-            if at == 2 || at == destination || at == baseline || at == backend {
+            if at == 2 || at == destination || at == baseline || at == backend || at == library {
                 if length == 0 || byte(0) == 45 { missing = at; valid = 0; }
+                if valid && at == library { absolute = byte(0) == 47; }
                 if valid && at == backend {
                     direct = arg_is(option,"direct");
                     if direct == 0 && arg_is(option,"c") == 0 { valid = 0; bad_backend = 1; }
@@ -24,6 +27,7 @@ program {
                 if arg_is(option,"--verify") && verify == 0 { verify = 1; accepted = 1; }
                 if arg_is(option,"--baseline") && baseline == 0 { baseline = at+1; accepted = 1; }
                 if arg_is(option,"--backend") && backend == 0 { backend = at+1; accepted = 1; }
+                if arg_is(option,"--library") && library == 0 { library = at+1; accepted = 1; }
                 if arg_is(option,"--out") && destination == 0 { destination = at+1; accepted = 1; }
                 if accepted == 0 {
                     valid = 0;
@@ -37,9 +41,14 @@ program {
     let empty = arg_is(1,"empty");
     let ok = (empty && arg_is(2,"1")) || (empty == 0 && arg_is(2,"0"));
     if arg_is(1,"start") {
-        if valid && (at == destination || at == backend || at == baseline) { missing = at; }
+        if valid && (at == destination || at == backend || at == baseline || at == library) { missing = at; }
         if valid && at == arg(3) && at > 2 && missing == 0 &&
-           (destination || (verify && backend == 0)) && (baseline == 0 || verify) { print("regular input"); }
+           (destination || (verify && backend == 0)) && (baseline == 0 || verify) {
+            if library && (direct || verify || absolute == 0) {
+                print("exit 2");
+                print("gilt: --library requires an absolute path and --backend c; source proofs cannot verify external calls");
+            } else { print("regular input"); }
+        }
         else { if valid == 0 && missing == 0 {
             if bad_backend { print("dispatch response badBackend"); }
             else { if bad_emit { print("dispatch response badEmit"); }
@@ -52,9 +61,10 @@ program {
                 if missing == 2 { print("SOURCE"); }
                 if missing == destination { print("--out"); }
                 if missing == backend { print("--backend"); }
+                if missing == library { print("--library"); }
                 if missing == baseline { print("--baseline"); }
             } else {
-                print("gilt: expected runtime SOURCE [--verify [--baseline FILE]] [--backend c|direct] [--out OUTPUT]");
+                print("gilt: expected runtime SOURCE [--verify [--baseline FILE] | --library FILE] [--backend c|direct] [--out OUTPUT]");
             }
         } }
     }
@@ -148,6 +158,7 @@ program {
         if arg_is(1,"events") { print("run text 2 0 project tokens $0 $1"); }
         if arg_is(1,"text") {
             write("run lowered 3 0 lower $2 $1 ");
+            if library { write("library "); }
             lines(16) {
                 let i = 0;
                 while i < length { emit(byte(i)); i = i+1; }
@@ -205,16 +216,35 @@ program {
         }
         if (arg_is(1,"lowered") && verify == 0) || arg_is(1,"checked") {
             if direct { print("run compiled 18 0 elf 0 $3"); }
-            else { print("run compact 10 0 project compact $0"); }
+            else {
+                if library { print("assign compact 10 3"); }
+                else { print("run compact 10 0 project compact $0"); }
+            }
         }
         if arg_is(1,"compact") { print("run expanded 11 0 lower $2 $1 expand $10"); }
-        if arg_is(1,"expanded") { print("run emitted 3 0 compiler $11 c"); }
+        if arg_is(1,"expanded") {
+            if library { print("run emitted 3 0 compiler $11 native"); }
+            else { print("run emitted 3 0 compiler $11 c"); }
+        }
         if arg_is(1,"emitted") { print("resource header 8 runtime.c"); }
         if arg_is(1,"header") { print("assign prelude 4 8"); }
-        if arg_is(1,"prelude") { print("extend compile 4 3"); }
+        if arg_is(1,"prelude") && library { print("extend prototypes 4 10"); }
+        if (arg_is(1,"prelude") && library == 0) || arg_is(1,"prototypes") { print("extend compile 4 3"); }
         if arg_is(1,"compile") {
-            print("execute compiled 4 9 30 18 CC gcc -std=c11 -O2 -s -DGILT_FILES -DGILT_TABLES -x c - -o @artifact");
+            if library {
+                print("store link 11");
+                let i = 2;
+                lines(11) {
+                    if i == library {
+                        let j = 0;
+                        while j < length { emit(byte(j)); j = j+1; }
+                        emit(10);
+                    }
+                    i = i+1;
+                }
+            } else { print("execute compiled 4 9 30 18 CC gcc -std=c11 -O2 -s -DGILT_FILES -DGILT_TABLES -x c - -o @artifact"); }
         }
+        if arg_is(1,"link") { print("execute compiled 4 9 30 18 CC gcc -std=c11 -O2 -s -DGILT_FILES -DGILT_TABLES -x c - -x none $11 -o @artifact"); }
         if arg_is(1,"compiled") { print("compare empty 18 6"); }
         if empty {
             if direct { print("store abi 9"); print("x86_64-linux"); }
@@ -389,7 +419,16 @@ program {
         if empty { print("compiler produced no executable"); detail = 1; }
         if (arg_is(1,"compiled") || arg_is(1,"abi")) && direct == 0 {
             if arg_is(2,"127") || arg_is(2,"126") { print("incomplete [missing-dependency]: missing C compiler: set CC or install gcc"); }
-            else { print("C compiler failed"); }
+            else {
+                if library && arg_is(1,"compiled") {
+                    print("C link failed: check --library and the declared symbols");
+                    lines(12) {
+                        let j = 0;
+                        while j < length { emit(byte(j)); j = j+1; }
+                        emit(10);
+                    }
+                } else { print("C compiler failed"); }
+            }
             detail = 1;
         }
         if arg_is(1,"proof") || arg_is(1,"components") || arg_is(1,"evidence") {

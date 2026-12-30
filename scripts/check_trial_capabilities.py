@@ -149,6 +149,7 @@ def check_guidance(data, response):
         "--version", "--help", "samples keep.gilt", "check keep.gilt --json", "check FILE",
         "test FILE", "check FILE --edition 1", "test PATH", "verify", "lsp",
         "prove FILE --baseline TRUSTED.json", "build --list-targets",
+        "runtime probe.gilt --backend c --library /absolute/path/libwgpu_native.so --out probe",
         "init counter --app counter",
         "replay counter increment increment",
         "init checklist --app checklist",
@@ -296,7 +297,8 @@ def check_limits(data):
         ),
         "runtime SOURCE --out OUTPUT": (
             "Choose --backend c or direct. Both accept fixed u64 arrays and exclude bytes, slice, "
-            "budget and task scopes. No module or library output. Successful builds are silent and write "
+            "budget and task scopes. No module or library output. Only C builds without --verify accept "
+            "--library FILE for external u32 calls. Successful builds are silent and write "
             "program and build.json. With --verify, build.json includes the proof in source_proof. "
             "Otherwise its status is not-run. Failures send human diagnostics to stderr and exit 2."
         ),

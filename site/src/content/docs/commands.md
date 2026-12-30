@@ -1362,6 +1362,44 @@ exits successfully, the two stages contain identical files. `diff` does
 not compare permissions. Both stages could share a compiler bug. Omit
 `--backend direct` for the independent GCC rebuild.
 
+## Call a prebuilt C library
+
+On Linux x86-64, unpack the
+[wgpu-native release](https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu-linux-x86_64-release.zip)
+in `wgpu`. Use the standalone compiler built above. The compiler and
+probe need neither Cargo nor rustc.
+
+Save this as `probe.gilt`:
+
+```gilt
+program {
+    extern wgpuGetVersion() u32;
+    let version = wgpuGetVersion();
+    print(version);
+}
+```
+
+```sh
+second/gilt-driver runtime probe.gilt --backend c \
+  --library "$PWD/wgpu/lib/libwgpu_native.so" --out probe
+./probe/program
+```
+
+Version `v29.0.1.1` prints `486539521`. This checks that the program can
+call the library without opening a window or selecting a GPU.
+
+Pass one absolute library path. Keep the shared library available when you
+run the program. Declare functions at the start of `program`. For example,
+`extern draw(u32, u32) u32;` declares the C signature
+`uint32_t draw(uint32_t, uint32_t)`. Assign each call to a scalar variable,
+as in `let status = draw(width, 480);`. Pass scalar variables or integer
+literals. The program checks that each argument fits in 32 bits.
+
+Check each declaration against the library header yourself. The linker
+checks symbol names only. A mismatched signature can crash the program.
+Only the standalone C backend supports these calls. The compiler rejects
+`--verify` because it cannot prove what an external function returns.
+
 ## Create an application with the installed compiler
 
 Use the standalone Linux x86-64 compiler. If you rebuilt it, use the path

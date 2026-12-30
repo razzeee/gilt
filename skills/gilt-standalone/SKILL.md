@@ -34,6 +34,15 @@ The first command runs one example. The second checks the contract for
 all 256 inputs. Change the body to `if n == 255 { 0 } else { n }` and
 repeat both commands. Both should fail at 255.
 
+## Call a native library
+
+Use `gilt runtime probe.gilt --backend c --library /absolute/path/libwgpu_native.so --out probe`
+with `program { extern wgpuGetVersion() u32; let v = wgpuGetVersion(); print(v); }`.
+Run `probe/program` to print the version. Declare functions first. Match the
+C header exactly. Only `uint32_t` results and `uint32_t` arguments are
+supported. Pass literals or scalar variables. Assign each result to a
+variable. External calls exclude `--verify` and the direct backend.
+
 ## Replay an application
 
 With Node.js 22 or later, run `gilt init counter --app counter` in an

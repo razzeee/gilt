@@ -38,6 +38,15 @@ program {
             print("all 256 inputs. Change the body to `if n == 255 { 0 } else { n }` and");
             print("repeat both commands. Both should fail at 255.");
             print("");
+            print("## Call a native library");
+            print("");
+            print("Use `gilt runtime probe.gilt --backend c --library /absolute/path/libwgpu_native.so --out probe`");
+            print("with `program { extern wgpuGetVersion() u32; let v = wgpuGetVersion(); print(v); }`.");
+            print("Run `probe/program` to print the version. Declare functions first. Match the");
+            print("C header exactly. Only `uint32_t` results and `uint32_t` arguments are");
+            print("supported. Pass literals or scalar variables. Assign each result to a");
+            print("variable. External calls exclude `--verify` and the direct backend.");
+            print("");
             print("## Replay an application");
             print("");
             print("With Node.js 22 or later, run `gilt init counter --app counter` in an");
@@ -161,7 +170,7 @@ program {
             if arg_is(4,"preview") { write("only static preview is supported; run gilt prove on the edited source"); }
             if arg_is(4,"obligation") { write("expected obligation SOURCE --function NAME --baseline FILE --replay FILE"); }
             if arg_is(4,"prove") { write("expected prove SOURCE [--baseline FILE] [--modular [--recheck SOURCE]] [--json]"); }
-            if arg_is(4,"runtime") { write("expected runtime SOURCE [--verify [--baseline FILE]] [--backend c|direct] [--out OUTPUT]"); }
+            if arg_is(4,"runtime") { write("expected runtime SOURCE [--verify [--baseline FILE] | --library FILE] [--backend c|direct] [--out OUTPUT]"); }
             if arg_is(4,"rebuild") { write("expected rebuild OUTPUT [--backend c|direct]"); }
             if arg_is(4,"fmt") { write("expected SOURCE [--check]"); }
             if arg_is(4,"samples") { write("expected SOURCE"); }

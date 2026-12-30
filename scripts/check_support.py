@@ -541,7 +541,7 @@ def matrix(compiler, tool, producer=None):
             yield from publish(compiler, tool, emit, runtime=True)
         else:
             yield rejected(compiler, tool, f"--emit {emit}",
-                           "expected runtime SOURCE [--verify [--baseline FILE]] "
+                           "expected runtime SOURCE [--verify [--baseline FILE] | --library FILE] "
                            "[--backend c|direct] [--out OUTPUT]", runtime=True, capability="emit")
     mixed = "--target web --target wasm"
     if compiler == "production":

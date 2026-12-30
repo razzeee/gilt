@@ -333,6 +333,10 @@ def command_cases():
         if not text.startswith(prefix):
             return False
         text = text.removeprefix(prefix)
+        library = "[--verify [--baseline FILE] | --library FILE]"
+        if text.count(library) != 1:
+            return False
+        text = text.replace(library, "[--verify [--baseline FILE]]")
         clause = "for a file or single-source project."
         return text.count(clause) == 1 and file_only_usage(text.replace(clause, "for file builds."))
 
@@ -568,7 +572,7 @@ def reviewed(producer=""):
         ("repeated option", "prove identity.gilt --json --json", prove_error),
         ("--recheck without --modular", "prove identity.gilt --recheck trusted.gilt", prove_error),
         ("runtime without output", "runtime identity.gilt",
-         "gilt: expected runtime SOURCE [--verify [--baseline FILE]] [--backend c|direct] [--out OUTPUT]\n"),
+         "gilt: expected runtime SOURCE [--verify [--baseline FILE] | --library FILE] [--backend c|direct] [--out OUTPUT]\n"),
     ):
         cases["reject " + entry] = ("standalone", [Step(command, inputs, 2, stderr=error, unchanged=True)])
     message = "invalid project arguments; use --edition 1 and see gilt --help for supported options"

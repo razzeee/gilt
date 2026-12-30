@@ -106,7 +106,7 @@ program {
         print("gilt build --list-targets");
         print("gilt build SOURCE --baseline FILE --out DIR [OPTIONS]");
         print("gilt build --source FILE [--trusted-ref REF] --out DIR [OPTIONS]");
-        print("gilt runtime SOURCE [--verify [--baseline FILE]] [--backend c|direct] --out OUTPUT");
+        print("gilt runtime SOURCE [--verify [--baseline FILE] | --library FILE] [--backend c|direct] --out OUTPUT");
         print("gilt runtime SOURCE --verify [--baseline FILE]");
         print("Build options: [--target native|web|wasm|all]... [--emit exe|object|module] [--backend c|direct] [--json]");
         print("Use --require-replay FILE [--replay-timeout-ms N] for a file or single-source project.");

@@ -13,7 +13,7 @@ import check_support
 class Support(unittest.TestCase):
     def test_installed_matrix_rejects_fallback_and_misclassified_diagnostics(self):
         module = "use --target web or --target wasm with --emit module and no native backend"
-        runtime = "expected runtime SOURCE [--verify [--baseline FILE]] [--backend c|direct] [--out OUTPUT]"
+        runtime = "expected runtime SOURCE [--verify [--baseline FILE] | --library FILE] [--backend c|direct] [--out OUTPUT]"
         build = ("expected build (SOURCE --baseline FILE | --source ID [--trusted-ref REF]) --out DIR "
                  "[--target native|web|wasm|all]... [--backend c|direct] [--emit exe|object|module] "
                  "[--require-replay FILE [--replay-timeout-ms N]] "

@@ -215,7 +215,7 @@
       "formats": ["human"],
       "requires": ["sha256sum", "CC or GCC with assembler and linker for C"],
       "proof": "runtime checks only",
-      "limits": "Choose --backend c or direct. Both accept fixed u64 arrays and exclude bytes, slice, budget and task scopes. No module or library output. Successful builds are silent and write program and build.json. With --verify, build.json includes the proof in source_proof. Otherwise its status is not-run. Failures send human diagnostics to stderr and exit 2."
+      "limits": "Choose --backend c or direct. Both accept fixed u64 arrays and exclude bytes, slice, budget and task scopes. No module or library output. Only C builds without --verify accept --library FILE for external u32 calls. Successful builds are silent and write program and build.json. With --verify, build.json includes the proof in source_proof. Otherwise its status is not-run. Failures send human diagnostics to stderr and exit 2."
     },
     "runtime SOURCE --verify": {
       "formats": ["human", "json"],

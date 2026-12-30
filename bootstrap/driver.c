@@ -571,6 +571,9 @@ static int external(char **args, int input, int output, unsigned timeout_ms, int
         else if (ready < 0 || !WIFEXITED(status) || WEXITSTATUS(status) ||
                  (produce ? lseek(output, 0, SEEK_END) <= 0 : lseek(errors, 0, SEEK_END) != 0)) rc = 1;
     } else rc = rc == ENOENT ? 127 : 126;
+    if (rc && artifact >= 0 && !produce &&
+        (lseek(errors, 0, SEEK_SET) < 0 || copy(errors, output)))
+        fail("cannot copy compiler diagnostics");
     close(errors);
     return rc;
 }

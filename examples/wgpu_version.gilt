@@ -1,0 +1,5 @@
+program {
+    extern wgpuGetVersion() u32;
+    let version = wgpuGetVersion();
+    print(version);
+}

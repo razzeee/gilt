@@ -7,6 +7,9 @@ set -- \
     scripts.test_trial_capabilities \
     scripts.test_solver_diagnostics \
     scripts.test_self_host.SelfHost.test_fixed_point_and_runtime \
+    scripts.test_self_host.SelfHost.test_runtime_library \
+    scripts.test_self_host.SelfHost.test_runtime_library_arguments \
+    scripts.test_self_host.SelfHost.test_runtime_library_rejections \
     scripts.test_self_host.SelfHost.test_trial_stage_inputs \
     scripts.test_self_host.SelfHost.test_scanner_rules_without_compiler \
     scripts.test_self_host.SelfHost.test_direct_stage \

@@ -21,10 +21,12 @@ program {
     let size = 0;
     let review = arg_is(3,"review");
     let expand = arg_is(3,"expand");
+    let library = arg_is(3,"library");
     let witness = arg_is(3,"witness");
     let prove = arg_is(3,"prove") || witness;
     let budget = 0;
-    if review == 0 && prove == 0 && expand == 0 { budget = arg(3); }
+    if library { budget = arg(4); }
+    if review == 0 && prove == 0 && expand == 0 && library == 0 { budget = arg(3); }
     let original[];
     let begin[];
     let end[];
@@ -124,6 +126,7 @@ program {
                             word = word*256+byte(j);
                             j = j+1;
                         }
+                        value[tokens] = word;
                         if word == kw_program || word == kw_let || word == kw_if || word == kw_else || word == kw_while || word == kw_lines || word == kw_length || word == kw_byte || word == kw_print || word == kw_write || word == kw_emit || word == kw_assert || word == kw_arg || word == kw_arg_is {
                             tag = word;
                         }
@@ -159,7 +162,66 @@ program {
         assert(size == length);
         assert(opening == 0 && kind[0] == kw_program && kind[1] == 123 && close[1]+1 == tokens);
         let declared = 0;
-        let pos = 1;
+        let pos = 2;
+        let kw_extern = 111568023286382;
+        let u32 = 7680818;
+        let external = 261;
+        let arity[];
+        while kind[pos] == identifier && value[pos] == kw_extern {
+            if library == 0 && expand == 0 {
+                print("unsupported external call: use runtime --backend c --library /path/to/library.so without --verify");
+                assert(0);
+            }
+            let name = pos+1;
+            let stop = close[pos+2];
+            let valid = kind[name] == identifier && kind[pos+2] == 40 &&
+                kind[stop+1] == identifier && value[stop+1] == u32 && kind[stop+2] == 59;
+            let previous = declared;
+            while previous {
+                let width = end[name]-begin[name];
+                if width == end[previous]-begin[previous] {
+                    let j = 0;
+                    while j < width && byte(begin[name]+j) == byte(begin[previous]+j) { j = j+1; }
+                    if j == width {
+                        write("unsupported duplicate external declaration at byte "); print(original[name]);
+                        assert(0);
+                    }
+                }
+                previous = value[previous];
+            }
+            let i = pos+3;
+            if library { write("extern uint32_t gilt_native_"); write(name); write("("); }
+            while valid && i < stop {
+                valid = kind[i] == identifier && value[i] == u32;
+                arity[name] = arity[name]+1;
+                if library { write("uint32_t"); }
+                i = i+1;
+                if i < stop {
+                    valid = valid && kind[i] == 44 && i+1 < stop;
+                    if library { write(","); }
+                    i = i+1;
+                }
+            }
+            if valid == 0 {
+                print("");
+                write("unsupported external signature at byte "); write(original[pos]); print(": expected extern NAME(u32, ...) u32;");
+                assert(0);
+            }
+            if library {
+                if arity[name] == 0 { write("void"); }
+                write(") __asm__("); emit(34);
+                i = begin[name];
+                while i < end[name] { emit(byte(i)); i = i+1; }
+                emit(34); print(");");
+            }
+            kind[name] = external;
+            value[name] = declared;
+            declared = name;
+            pos = stop+3;
+        }
+        let body = pos;
+        if library && body == 2 { print("unsupported --library: declare an external function first"); assert(0); }
+        if body > 2 { annotated = 1; }
         while pos < tokens {
             if kind[pos] == 123 { binding[close[pos]] = declared; }
             if kind[pos] == 125 { declared = binding[pos]; }
@@ -180,6 +242,13 @@ program {
                     value[pos] = declared;
                     declared = pos;
                     binding[pos] = pos;
+                }
+                if kind[binding[pos]] == external {
+                    kind[pos] = external;
+                    if kind[pos-1] != 61 || kind[pos+1] != 40 || kind[close[pos+1]+1] != 59 {
+                        print("unsupported external call: assign the result to a variable");
+                        assert(0);
+                    }
                 }
                 if binding[pos] == 0 && width == 9 {
                     let prefix = 0;
@@ -237,7 +306,7 @@ program {
         let expression = 0;
         let short_branch = 1;
         let short_result = 2;
-        pos = 2;
+        pos = body;
         while pos < tokens-1 {
             let statement = pos;
             let op = kind[pos];
@@ -406,6 +475,27 @@ program {
                                 while pos < tokens && kind[pos] != 59 { pos = pos+1; }
                                 assert(pos < tokens);
                                 right[1] = pos;
+                                if kind[left[1]] == external {
+                                    let call = left[1];
+                                    let i = call+2;
+                                    let n = 0;
+                                    let valid = top == 2;
+                                    while valid && i < pos-1 {
+                                        valid = kind[i] == number || (kind[i] == identifier && binding[i] != init && address[binding[i]] == 0);
+                                        n = n+1;
+                                        i = i+1;
+                                        if i < pos-1 {
+                                            valid = valid && kind[i] == 44 && i+1 < pos-1;
+                                            i = i+1;
+                                        }
+                                    }
+                                    if valid == 0 || n != arity[binding[call]] {
+                                        write("unsupported external call at byte "); write(original[call]);
+                                        write(": expected "); write(arity[binding[call]]); print(" u32 literals or scalar variables");
+                                        assert(0);
+                                    }
+                                    top = 0;
+                                }
                                 if review && init == 0 {
                                     let editable = 1;
                                     let j = left[1];
@@ -570,7 +660,8 @@ program {
         }
         assert(pos == tokens-1);
         if expand && annotated {
-            pos = 0;
+            write("program {");
+            pos = body;
             while pos < tokens {
                 let start = pos;
                 let tail = kind[pos] == 125;
@@ -616,6 +707,7 @@ program {
                 } else {
                     if kind[pos] == identifier { write("v"); }
                     let j = begin[pos];
+                    if kind[pos] == external { write("native_"); write(binding[pos]); j = end[pos]; }
                     while j < end[pos] { emit(byte(j)); j = j+1; }
                     write(" ");
                 }
@@ -809,7 +901,7 @@ program {
             }
             assert(witness || (depth == 0 && path == 0));
         }
-        if prove == 0 && review == 0 && expand == 0 {
+        if prove == 0 && review == 0 && expand == 0 && library == 0 {
             words[2] = slots;
             words[3] = (count-4)/2;
             words[1] = 200;

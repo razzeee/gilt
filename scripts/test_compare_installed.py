@@ -225,7 +225,7 @@ gilt prove SOURCE [--baseline REVIEWED_SOURCE_OR_JSON] [--modular [--recheck SOU
 gilt build --list-targets
 gilt build SOURCE --baseline FILE --out DIR [OPTIONS]
 gilt build --source FILE [--trusted-ref REF] --out DIR [OPTIONS]
-gilt runtime SOURCE [--verify [--baseline FILE]] [--backend c|direct] --out OUTPUT
+gilt runtime SOURCE [--verify [--baseline FILE] | --library FILE] [--backend c|direct] --out OUTPUT
 gilt runtime SOURCE --verify [--baseline FILE]
 Build options: [--target native|web|wasm|all]... [--emit exe|object|module] [--backend c|direct] [--json]
 Use --require-replay FILE [--replay-timeout-ms N] for a file or single-source project.

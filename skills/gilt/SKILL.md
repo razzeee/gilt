@@ -1322,6 +1322,12 @@ For the bootstrap language, run `second/gilt-driver runtime bootstrap/compiler.g
 --backend c --out compiler` or choose `--backend direct` on Linux x86-64.
 Run `compiler/program bootstrap/compiler.gilt c` to print the C translation.
 Both backends support fixed u64 arrays, file input and raw byte output.
+The standalone C backend can link one prebuilt native library. Run
+`second/gilt-driver runtime examples/wgpu_version.gilt --library /absolute/path/libwgpu_native.so --out probe`,
+then `probe/program`. Declare `extern wgpuGetVersion() u32;` first inside
+`program`, then assign `let version = wgpuGetVersion();`. Match the C header.
+Only `uint32_t` results and arguments are supported. Pass scalar variables
+or literals. External calls exclude `--verify` and the direct backend.
 With Z3, run `second/gilt-driver runtime main.gilt --verify --baseline reviewed.gilt`
 to check assignments, arithmetic, assertions and fixed array bounds.
 For a `while` loop, give at least one `invariant` and a `decreases` expression.
