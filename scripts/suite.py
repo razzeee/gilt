@@ -166,7 +166,12 @@ def save(directory, report):
             Path(summary.name).unlink(missing_ok=True)
 
 
-PROFILES = {"full": full}
+def standalone(log):
+    from scripts.suite_standalone import run
+    return run(log, run_tests)
+
+
+PROFILES = {"full": full, "standalone": standalone}
 
 
 def main():
