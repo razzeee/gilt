@@ -1014,6 +1014,16 @@ print({step.stdout!r}, end="")
         for suffix in (" --check", " --json --check", " --open", " --include PROJECT"):
             self.assertEqual(report["inventory"]["standalone"]["docs [PROJECT]" + suffix], "untested")
 
+    def test_installed_package_diff_requires_a_lost_input(self):
+        workflows = comparison.installed_workflows
+        step = workflows.reviewed()["package diff [PROJECT] --store DIR --json"][1][-1]
+        for value in (30, 31, 50, 51):
+            change = {"id": "main.identity", "witness": {"allowed_by": "old", "inputs": {"x": str(value)}}}
+            result = {"schema_version": 1, "bump": "major", "minimum_version": "2.0.0", "changes": [change]}
+            row = {"argv": ["gilt", "package", "diff", "shop", "--store", "store", "--json"],
+                   "exit": 0, "stdout": json.dumps(result), "stderr": "", "unchanged": True}
+            self.assertEqual(workflows.matches([row], [step]), value in (31, 50))
+
     def test_review_covers_each_inventory_entry_in_both_directions(self):
         report = comparison.audit({})
         for group, rows in report["inventory"].items():

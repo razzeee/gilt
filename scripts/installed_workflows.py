@@ -526,10 +526,125 @@ def shared_steps(build):
     return [refusal, missing, build]
 
 
+def package_cases():
+    def project(version, limit, name="shop"):
+        manifest = json.loads(installed_builds.PROJECT["gilt.json"])
+        manifest["package"] = {"name": name, "version": version,
+                               "exports": [{"module": "main", "symbols": ["identity"]}]}
+        contracts = json.loads(installed_builds.PROJECT["contracts.json"])
+        contracts["src/main.gilt"]["functions"]["identity"]["requires"] = [f"(x <= {limit})"]
+        source = "//! Quantities.\n\n/// Keep the input.\n" + installed_builds.IDENTITY.replace(
+            "    ensures", f"    requires (x <= {limit});\n    ensures")
+        return {f"{name}/gilt.json": json.dumps(manifest), f"{name}/src/main.gilt": source,
+                f"{name}/contracts.json": json.dumps(contracts),
+                f"{name}/expected.gilt": installed_builds.PROJECT["expected.gilt"]}
+
+    def check(predicate):
+        def valid(text):
+            try:
+                data = json.loads(text)
+                return data["schema_version"] == 1 and predicate(data)
+            except (ValueError, KeyError, TypeError, IndexError):
+                return False
+        return valid
+
+    original = project("1.0.0", 50)
+    source = original["shop/src/main.gilt"]
+    api = {"schema_version": 1, "name": "shop", "version": "1.0.0", "exports": {"main.identity": {
+        "id": "main.identity", "module": "main", "name": "identity", "file": "src/main.gilt",
+        "start": source.index("fn "), "end": len(source.rstrip()), "parameters": [["x", "u8"]],
+        "returns": "u8", "requires": ["(x <= 50)"], "ensures": ["(result == x)"], "dependencies": []}},
+        "types": {"u8": {"kind": "integer", "min": "0", "max": "255"}}, "definitions": {}}
+    empty = json.dumps({"schema_version": 1, "name": "shop", "releases": []})
+    inputs = {path.removeprefix("shop/"): text for path, text in original.items()}
+    approval = {"inputs": inputs, "compiler": "gilt " + (Path(__file__).parents[1] / "VERSION").read_text().strip(),
+                "api": api, "head": hashlib.sha256(empty.encode()).hexdigest()}
+    grant = hashlib.sha256(json.dumps(approval, separators=(",", ":")).encode()).hexdigest()
+    initial = original | {"store/shop/history.json": empty, "store/shop.publish": grant}
+    published = {"store/shop/docs/shop-1.0.0-source-main.gilt": source}
+    store = " --store store"
+    setup = Step("package publish shop" + store, initial, stdout="Published shop 1.0.0\n", written=published)
+    for suffix in ("", " --json"):
+        yield "package api [PROJECT]" + suffix, [Step("package api shop" + suffix, original, unchanged=True,
+            stdout=api if suffix else "shop 1.0.0\nmain.identity(x: u8) -> u8\n  requires (x <= 50)\n"
+                                      "  ensures (result == x)\nu8: 0..=255\n")]
+        for action in ("baseline", "publish", "diff", "bump", "consumer"):
+            label = f"package {action} [PROJECT] --store DIR"
+            command = f"package {action} shop" + store
+            if action == "baseline":
+                expected = check(lambda d: d["baseline"] is None and d["candidate"]["api"] == api and
+                                 d["candidate"]["inputs"] == inputs and d["candidate"]["proof"]["status"] == "passed"
+                                 and d["approval"] == grant) if suffix else "shop 1.0.0: verified candidate, first release\n"
+                steps = [Step(command + suffix, initial, stdout=expected, unchanged=True)]
+            elif action == "publish":
+                expected = check(lambda d: d["status"] == "published" and d["minimum_version"] == "1.0.0"
+                                 and d["bump"] == "initial") if suffix else setup.stdout
+                steps = [Step(command + suffix, initial, stdout=expected, written=published),
+                         Step(command, {}, 2, stderr="release 1.0.0 must be newer than 1.0.0\n", unchanged=True)]
+            elif action == "diff":
+                def breaking(d):
+                    change, = d["changes"]
+                    return (d["bump"] == "major" and d["minimum_version"] == "2.0.0"
+                            and change["id"] == "main.identity" and change["witness"]["allowed_by"] == "old"
+                            and 30 < int(change["witness"]["inputs"]["x"]) <= 50)
+                expected = check(breaking) if suffix else lambda text: (
+                    "shop: baseline 1.0.0, major 2.0.0" in text and "main.identity" in text and
+                    any(f"x={i} allowed by old" in text for i in range(31, 51)))
+                steps = [setup, Step(command + suffix, project("2.0.0", 30), stdout=expected, unchanged=True)]
+            elif action == "bump":
+                steps = [setup]
+                for updated in (True, False):
+                    expected = check(lambda d, flag=updated: d["updated"] is flag and d["version"] == "1.1.0"
+                                     and d["bump"] == "minor") if suffix else (
+                        lambda text, verb="set to" if updated else "remains": f"package.version {verb} 1.1.0" in text)
+                    steps.append(Step(command + suffix, project("1.0.0", 100) if updated else {}, stdout=expected,
+                                      written=project("1.1.0", 100), unchanged=not updated))
+            else:
+                label += " --workspace MODULES.json --locked VERSION --baseline TRUSTED.gilt"
+                command += " --workspace modules.json --locked 1.0.0 --baseline trusted.gilt"
+                steps = [setup]
+                for limit, status, code in ((30, "passed", 0), (31, "upgrade_failure", 1)):
+                    caller = f"fn run(x:u8)->u8 requires x <= {limit}; ensures result == x; {{identity(x)}}\n"
+                    files = project("2.0.0", 30) | {"locked.gilt": source, "app.gilt": caller, "trusted.gilt": caller,
+                        "modules.json": '[{"file":"locked.gilt"},{"file":"app.gilt","imports":[0]}]'}
+                    expected = check(lambda d, result=status: d["status"] == result and d["package"]["bump"] == "major"
+                                     and d["calls"][0]["callee"] == "main.identity") if suffix else (
+                        lambda text, result=status: f": {result} (inline and modular checks)" in text
+                        and "run calls main.identity" in text and "package major" in text)
+                    steps.append(Step(command + suffix, files, code, expected, unchanged=True))
+            yield label + suffix, steps
+    for history in (False, True):
+        for option in ("", " --open", " --include PROJECT", " --json", " --check", " --json --check"):
+            label = "docs [PROJECT]" + (" --store DIR" if history else "") + option
+            command = "docs shop" + (store if history else "") + option.replace("PROJECT", "market")
+            files = project("1.1.0", 100) if history else original
+            version = "1.1.0" if history else "1.0.0"
+            written = {}
+            if "--include" in option:
+                files = files | project("1.0.0", 50, "market")
+                written["shop/.gilt/docs/market-1.0.0-source-main.gilt"] = source
+            if "--json" in option:
+                expected = check(lambda d, v=version, past=history: d["version"] == v and d["diagnostics"] == []
+                                 and d["exports"]["main.identity"]["description"] == "Keep the input."
+                                 and d["exports"]["main.identity"]["proof"]["status"] == "verified"
+                                 and (not past or d["exports"]["main.identity"]["introduced"] == "1.0.0"))
+            elif "--check" in option:
+                expected = ""
+            else:
+                expected = lambda text: text.endswith("/shop/.gilt/docs/index.html\n")
+                written[f"shop/.gilt/docs/shop-{version}-source-main.gilt"] = files["shop/src/main.gilt"]
+                if "--open" in option:
+                    written["opened"] = "index.html\n"
+            steps = [setup] if history else []
+            steps.append(Step(command, files, stdout=expected, written=written, unchanged=not written))
+            yield label, steps
+
+
 def reviewed(producer=""):
     cases = {entry: ("production", steps) for entry, steps in project_cases()}
     cases.update(exhaustive_cases())
     cases.update(verification_cases())
+    cases.update((label, ("standalone", steps)) for label, steps in package_cases())
     cases.update(invalid_builds())
     cases.update(installed_proofs.cases(Step))
     for label, build in installed_builds.shared():
@@ -863,6 +978,12 @@ def observe(tool, steps, role="installed", production=None):
                 if "--trusted-ref HEAD^" in step.command and not (root / ".git").exists():
                     inputs["parent"] = installed_builds.PROJECT
                 prepare(root, step, env)
+                if step.command.startswith("docs ") and "--open" in step.command:
+                    opener = root / "xdg-open"
+                    opener.write_text('#!/bin/sh\ntest -f "$1" && basename "$1" > opened\n')
+                    opener.chmod(0o700)
+                    inputs["files"]["xdg-open"] = opener.read_text()
+                    inputs["env"]["PATH"] = work + os.pathsep + env["PATH"]
                 if build and not gate and role == "installed" and step.command.startswith("build "):
                     row["stage_sha256"] = installed_builds.stage_digest(Path(tool).parent)
                 if gate:
