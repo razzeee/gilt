@@ -73,15 +73,22 @@ class MatchingSource(unittest.TestCase):
         self.source, = self.work.glob("gilt-*-source")
 
     def test_incomplete_source_fails_before_bootstrap(self):
+        def rejected(reason):
+            result = subprocess.run([sys.executable, self.source / "scripts/rebuild_trial.py", self.trial],
+                                    env={"PATH": ""}, cwd=self.work, text=True, capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(reason, result.stderr)
+
         for name in ("bootstrap/compiler.in", "src/native_strings.h", "LICENSE", "trial.json"):
             with self.subTest(name=name):
                 path = self.source / name
                 missing = path.rename(self.work / "removed")
-                result = subprocess.run([sys.executable, self.source / "scripts/rebuild_trial.py", self.trial],
-                                        env={"PATH": ""}, cwd=self.work, text=True, capture_output=True)
-                self.assertNotEqual(result.returncode, 0)
-                self.assertIn(name, result.stderr)
+                rejected(name)
                 missing.rename(path)
+        table = self.source / "bootstrap/byte_classes.in"
+        table.write_bytes(b"[]\n")
+        rejected("bootstrap/byte_classes.in: trial input mismatch")
+        self.assertEqual(table.read_bytes(), b"[]\n")
 
     def test_conflicting_floor_fails_before_bootstrap(self):
         trial = self.work / self.trial.name
@@ -99,10 +106,15 @@ class MatchingSource(unittest.TestCase):
         for name in set(manifest["inputs"]) | {"LICENSE", "bootstrap/compiler.in", "src/runtime.c"}:
             self.assertEqual((self.source / name).read_bytes(), (ROOT / name).read_bytes())
         self.assertIn("rebuild_trial.py", (self.source / "REBUILD.md").read_text())
+        reports = []
         for root in (ROOT, self.source):
-            result = subprocess.run([sys.executable, root / "scripts/rebuild_trial.py", self.trial],
+            result = subprocess.run([sys.executable, "-E", "-S", root / "scripts/rebuild_trial.py", self.trial],
                                     cwd=self.work, text=True, stdout=subprocess.PIPE, check=True)
+            reports.append(result.stdout)
             self.assertIn(manifest["entries"]["gilt"]["sha256"], result.stdout)
             for route in ("c", "direct"):
                 self.assertIn(f"{route}: identical stages", result.stdout)
-                self.assertIn(f"{route}: 15 solver checks and debit counterexample", result.stdout)
+                for generation in ("first", "second"):
+                    self.assertIn(f"{route}-{generation}: 15 solver checks and debit counterexample",
+                                  result.stdout.splitlines())
+        self.assertEqual(reports[0], reports[1])
