@@ -1,0 +1,16 @@
+let enabled = 0;
+let toggle = 1;
+let title[6];
+title[0] = 84;
+title[1] = 79;
+title[2] = 71;
+title[3] = 71;
+title[4] = 76;
+title[5] = 69;
+let label[8];
+label[0] = 84;
+label[1] = 85;
+label[2] = 82;
+label[3] = 78;
+label[4] = 32;
+label[5] = 79;

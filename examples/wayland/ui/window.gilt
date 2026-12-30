@@ -1,3 +1,4 @@
+#include "events.h"
 program {
     #ifndef HEADLESS
     extern uiOpen() u32;
@@ -18,10 +19,11 @@ program {
     let index = 1;
     #endif
     let running = 1;
+    let focused = 0;
     let buttonHeight = 52;
     let action = 0;
     let display[20];
-    let digits = 0;
+    let displayLength = 0;
     let titleLength = 0;
     let labelLength = 0;
     while running {
@@ -30,41 +32,50 @@ program {
         let y = 0;
         #ifdef HEADLESS
         if arg_is(index,"end") == 0 {
-            event = 2;
-            if index == 1 { event = 1; }
+            event = UI_CLICK;
+            if index == 1 { event = UI_RESIZE; }
+            if arg_is(index,"tab") { event = UI_TAB; }
+            if arg_is(index,"space") { event = UI_SPACE; }
+            if arg_is(index,"enter") { event = UI_ENTER; }
+            if arg_is(index,"blur") { event = UI_BLUR; }
             if arg_is(index,"resize") {
-                event = 1;
+                event = UI_RESIZE;
                 index = index+1;
             }
-            x = arg(index);
-            y = arg(index+1);
-            index = index+2;
+            if event == UI_RESIZE || event == UI_CLICK {
+                x = arg(index);
+                y = arg(index+1);
+                index = index+1;
+            }
+            index = index+1;
         }
         #else
         event = uiNext();
         x = uiX();
         y = uiY();
         #endif
-        if event == 1 {
+        if event == UI_RESIZE {
             width = x;
             height = y;
         }
         if event == 0 { running = 0; }
+        if event == UI_TAB { focused = 1; }
+        if event == UI_BLUR || event == UI_CLICK { focused = 0; }
         if running && width >= 192 && height >= 192 {
+            let ringMargin = 7;
             let buttonWidth = 192;
+            if width < buttonWidth+2*ringMargin { buttonWidth = width-2*ringMargin; }
             let left = (width-buttonWidth)/2;
             let top = height/2+28;
-            if event == 2 {
-                let message = 0;
-                if x >= left && x < left+buttonWidth && y >= top && y < top+buttonHeight {
-                    message = action;
-                }
+            let hit = x >= left && x < left+buttonWidth && y >= top && y < top+buttonHeight;
+            if (event == UI_CLICK && hit) || (focused && (event == UI_SPACE || event == UI_ENTER)) {
+                let message = action;
                 #include "update.gilt"
             }
             #include "view.gilt"
             let scale = 9;
-            while (digits*6-1)*scale > width-24 { scale = scale-1; }
-            let origin = (width-(digits*6-1)*scale)/2;
+            while (displayLength*6-1)*scale > width-24 { scale = scale-1; }
+            let origin = (width-(displayLength*6-1)*scale)/2;
             let baseline = height/2-24-7*scale/2;
             let caption = (width-(titleLength*8-3)*2)/2;
             let heading = height/2-90;

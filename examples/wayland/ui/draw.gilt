@@ -18,13 +18,13 @@ i = 0;
 #ifdef HEADLESS
 write(" ");
 #endif
-while i < digits {
-    let digit = display[digits-i-1];
+while i < displayLength {
+    let symbol = display[i];
     let dx = origin+i*6*scale;
     #ifdef HEADLESS
-    emit(digit);
+    emit(symbol);
     #else
-    let shown = uiGlyph(dx,baseline,digit,scale,cream);
+    let shown = uiGlyph(dx,baseline,symbol,scale,cream);
     #endif
     i = i+1;
 }
@@ -32,6 +32,18 @@ let faceHeight = buttonHeight-4;
 #ifdef HEADLESS
 write(" ");
 #else
+if focused {
+    let ringLeft = left-ringMargin;
+    let ringTop = top-ringMargin;
+    let ringWidth = buttonWidth+2*ringMargin;
+    let ringHeight = buttonHeight+2*ringMargin;
+    let ring = uiRect(ringLeft,ringTop,ringWidth,ringHeight,lavender,17);
+    let gapLeft = left-4;
+    let gapTop = top-4;
+    let gapWidth = buttonWidth+8;
+    let gapHeight = buttonHeight+8;
+    let gap = uiRect(gapLeft,gapTop,gapWidth,gapHeight,ink,14);
+}
 let base = uiRect(left,top,buttonWidth,buttonHeight,amber,10);
 let face = uiRect(left,top,buttonWidth,faceHeight,gold,10);
 #endif
@@ -50,7 +62,9 @@ while i < labelLength {
 write(" "); write(left);
 write(" "); write(top);
 write(" "); write(buttonWidth);
-write(" "); print(buttonHeight);
+write(" "); write(buttonHeight);
+if focused { write(" focused"); }
+print("");
 #else
 let presented = uiPresent();
 #endif

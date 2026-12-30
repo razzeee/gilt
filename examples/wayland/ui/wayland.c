@@ -2,7 +2,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 #include <wayland-cursor.h>
+#include "events.h"
 #include "xdg-shell.h"
 #include "gpu.h"
 
@@ -13,6 +15,7 @@ static struct wl_shm *shm;
 static struct wl_cursor_theme *theme;
 static struct wl_seat *seat;
 static struct wl_pointer *pointer;
+static struct wl_keyboard *keyboard;
 static struct xdg_wm_base *shell;
 static struct xdg_surface *window;
 static struct xdg_toplevel *toplevel;
@@ -58,14 +61,52 @@ static void axis(void *data, struct wl_pointer *p, uint32_t t, uint32_t a, wl_fi
 static void button(void *data, struct wl_pointer *p, uint32_t serial, uint32_t time,
                    uint32_t code, uint32_t state) {
     if (code == BTN_LEFT && state == WL_POINTER_BUTTON_STATE_PRESSED)
-        enqueue(2, pointer_x, pointer_y);
+        enqueue(UI_CLICK, pointer_x, pointer_y);
 }
 
 static const struct wl_pointer_listener pointer_events = {
     .enter = enter, .leave = leave, .motion = motion, .button = button, .axis = axis
 };
 
+static void keymap(void *data, struct wl_keyboard *k, uint32_t format, int32_t fd, uint32_t size) {
+    close(fd);
+}
+
+static void keyboard_enter(void *data, struct wl_keyboard *k, uint32_t serial,
+                           struct wl_surface *s, struct wl_array *keys) {}
+
+static void keyboard_leave(void *data, struct wl_keyboard *k, uint32_t serial, struct wl_surface *s) {
+    enqueue(UI_BLUR, 0, 0);
+}
+
+static void key(void *data, struct wl_keyboard *k, uint32_t serial, uint32_t time,
+                uint32_t code, uint32_t state) {
+    if (state != WL_KEYBOARD_KEY_STATE_PRESSED) return;
+    switch (code) {
+    case KEY_TAB: enqueue(UI_TAB, 0, 0); break;
+    case KEY_SPACE: enqueue(UI_SPACE, 0, 0); break;
+    case KEY_ENTER:
+    case KEY_KPENTER: enqueue(UI_ENTER, 0, 0); break;
+    }
+}
+
+static void modifiers(void *data, struct wl_keyboard *k, uint32_t serial, uint32_t depressed,
+                      uint32_t latched, uint32_t locked, uint32_t group) {}
+
+static const struct wl_keyboard_listener keyboard_events = {
+    .keymap = keymap, .enter = keyboard_enter, .leave = keyboard_leave,
+    .key = key, .modifiers = modifiers
+};
+
 static void capabilities(void *data, struct wl_seat *s, uint32_t caps) {
+    if ((caps & WL_SEAT_CAPABILITY_KEYBOARD) && !keyboard) {
+        keyboard = wl_seat_get_keyboard(s);
+        wl_keyboard_add_listener(keyboard, &keyboard_events, NULL);
+    } else if (!(caps & WL_SEAT_CAPABILITY_KEYBOARD) && keyboard) {
+        wl_keyboard_destroy(keyboard);
+        keyboard = NULL;
+        enqueue(UI_BLUR, 0, 0);
+    }
     if ((caps & WL_SEAT_CAPABILITY_POINTER) && !pointer) {
         pointer = wl_seat_get_pointer(s);
         wl_pointer_add_listener(pointer, &pointer_events, NULL);
@@ -114,7 +155,7 @@ static const struct xdg_toplevel_listener top_events = {.configure = configure, 
 
 static void acknowledge(void *data, struct xdg_surface *s, uint32_t serial) {
     xdg_surface_ack_configure(s, serial);
-    if (!configured || resized) enqueue(1, width, height);
+    if (!configured || resized) enqueue(UI_RESIZE, width, height);
     configured = 1;
     resized = 0;
 }
@@ -162,7 +203,7 @@ uint32_t uiNext(void) {
     x = event->x;
     y = event->y;
     free(event);
-    if (kind == 1) gpu_resize(x, y);
+    if (kind == UI_RESIZE) gpu_resize(x, y);
     return kind;
 }
 
@@ -175,6 +216,7 @@ uint32_t uiClose(void) {
     xdg_surface_destroy(window);
     wl_surface_destroy(surface);
     if (pointer) wl_pointer_destroy(pointer);
+    if (keyboard) wl_keyboard_destroy(keyboard);
     if (seat) wl_seat_destroy(seat);
     if (theme) wl_cursor_theme_destroy(theme);
     wl_surface_destroy(cursor_surface);
