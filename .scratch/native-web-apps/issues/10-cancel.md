@@ -6,7 +6,7 @@
 
 **Blocked by:** 09: Fetch live catalog results
 
-**Status:** ready-for-agent
+**Status:** in-progress
 
 - [ ] Cancel while loading and supersede a request on each host. Check that work stops, request resources and timers are released and accepted results survive.
 - [ ] Close or unmount with work pending. Reopen or remount, deliver old successes and errors, and verify no changes and one request per new submission.
