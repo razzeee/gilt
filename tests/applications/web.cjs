@@ -59,6 +59,12 @@ async function run(browser) {
             await page.close();
             assert.deepEqual(errors, []);
             break;
+        case "advance":
+            await page.evaluate(() => {
+                const now = performance.now.bind(performance);
+                performance.now = () => now() + 5000;
+            });
+            break;
         case "shot":
             assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
             assert(await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize) >= 24));

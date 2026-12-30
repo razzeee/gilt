@@ -1,5 +1,7 @@
 import hashlib
 import json
+import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -33,8 +35,15 @@ def build(driver, root):
         if name != "checklist":
             targets.append("server")
         flags = [arg for target in targets for arg in ("--target", target)]
+        env = os.environ.copy()
+        if name == "live":
+            cc = root / "clock-cc"
+            command = shlex.join([env.get("CC", "gcc"), str(HERE / "clock.c"), "-Wl,--wrap=clock_gettime"])
+            cc.write_text(f'#!/bin/sh\nexec {command} "$@"\n')
+            cc.chmod(0o700)
+            env["CC"] = str(cc)
         raw = subprocess.check_output([driver, "build", project, *flags, "--out",
-                                       root / "build" / name, "--json"])
+                                       root / "build" / name, "--json"], env=env)
         (root / f"{name}.json").write_bytes(raw)
         report = json.loads(raw)
         assert report == json.loads((root / "build" / name / "build.json").read_text())

@@ -1,7 +1,7 @@
 import {createHash} from "node:crypto";
 import {writeFileSync} from "node:fs";
 import {join} from "node:path";
-import {fetchRows, mount, validateRows} from "./application.mjs";
+import {decoder, fetchRows, mount, valid, validateRows} from "./application-runtime.mjs";
 
 const html = interactive => `<!doctype html>
 <html lang="en">
@@ -484,6 +484,8 @@ function serveCatalog(model, api, template, version) {
 
 function runtime() {
     return `import * as api from "./application.mjs";
+${decoder}
+${valid}
 ${validateRows}
 ${fetchRows}
 ${mount}`;

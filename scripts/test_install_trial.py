@@ -15,7 +15,7 @@ baseline compiler driver editor elf gilt gilt-driver imperative lower modular pr
 pure rebuild report response rules samples scan tables
 """.split())
 DATA = set("""
-LICENSE application-native.mjs application-starters.json application-web.mjs application.mjs
+LICENSE application-native.mjs application-runtime.mjs application-starters.json application-web.mjs application.mjs json.js
 baseline.gilt byte_classes.in compiler.gilt compiler.in driver.c driver.gilt editor.gilt elf.gilt
 examples/eligibility.gilt examples/transfer.contracts.json examples/transfer.gilt identifier.gilt
 http.c imperative.gilt integer.gilt lexer.gilt lower.gilt modular.gilt native_io.c operator.gilt operator_pairs.in

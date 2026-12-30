@@ -22,6 +22,8 @@ const upstream = createServer((request, response) => {
     case "offline": return response.writeHead(503).end("private upstream error");
     case "redirect": return response.writeHead(302, {Location: "/other?query=blocked"}).end();
     case "invalid": return response.end(JSON.stringify({rows: [{...row, id: 1}]}));
+    case "blank": return response.end(JSON.stringify({rows: [{...row, title: "\u00a0"}]}));
+    case "extra": return response.end(JSON.stringify({rows: [], ignored: "\0"}));
     case "large": return response.end(JSON.stringify({rows: [{...row, title: "x".repeat(512)}]}));
     case "many": return response.end(JSON.stringify({rows: [row, {...row, id: "2"}]}));
     default: return response.end('{"rows":[]}');
@@ -74,7 +76,7 @@ try {
     assert.doesNotMatch(paris, /東京|First|<b>/);
     assert.deepEqual(state(tokyo), {query: first, rows: [row], failed: false});
     assert.deepEqual(state(paris), {query: second, rows: [book], failed: false});
-    const errors = ["invalid", "large", "many", "redirect"];
+    const errors = ["invalid", "large", "many", "redirect", "blank", "extra"];
     for (const query of errors) await failure(query, 502);
     await failure("slow", 504);
     assert.deepEqual(requests, [first, second, "offline", ...errors, "slow"].map(query => ["/search", query]));

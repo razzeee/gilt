@@ -10,8 +10,8 @@ EXTRAS = {"LICENSE", "examples/transfer.gilt", "examples/transfer.contracts.json
 RUNTIME = {"runtime.c", "native_io.c", "native_strings.c", "native_strings.h"}
 INPUTS = (EXTRAS | {"VERSION", "bootstrap/capabilities.json", "skills/gilt-standalone/SKILL.md"}
           | {f"src/{name}" for name in RUNTIME}
-          | {"src/runtime/http.c"}
-          | {f"bootstrap/{name}" for name in BOOTSTRAP_FILES if name not in RUNTIME | {"http.c"}})
+          | {"src/runtime/http.c", "src/web/json.js"}
+          | {f"bootstrap/{name}" for name in BOOTSTRAP_FILES if name not in RUNTIME | {"http.c", "json.js"}})
 
 
 def host_description(floor):

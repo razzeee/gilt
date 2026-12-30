@@ -84,6 +84,7 @@ def act(action, value=None, expected=None, published=None):
     global app, root
     if action == "open":
         events.clear()
+        Path("advance").unlink(missing_ok=True)
         app = subprocess.Popen([f"/build/{value}/native/program"])
         wait(1.5)
         send("activate", app.pid)
@@ -94,6 +95,8 @@ def act(action, value=None, expected=None, published=None):
         send("resize", 320, 600)
         wait(.4)
         assert send("frame")[2] == 320
+    elif action == "advance":
+        Path("advance").touch()
     elif action == "close":
         key(62, 56)
         assert app.wait(timeout=3) == 0

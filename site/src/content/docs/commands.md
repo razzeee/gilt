@@ -1503,7 +1503,9 @@ the matches. Return JSON with the same row format as the local catalog:
 {"rows":[{"id":"9007199254740993","title":"Tokyo","href":"https://example.org/books/1"}]}
 ```
 
-Use unique unsigned 64-bit decimal strings for IDs. Send `{"rows":[]}`
+Use unique unsigned 64-bit decimal strings for IDs. Send exactly the
+fields shown. Titles must contain a non-whitespace character. NUL
+characters and extra fields invalidate the response. Send `{"rows":[]}`
 to clear previous matches. When a request fails, the last accepted query
 and its rows stay together. Select **Retry** to repeat the failed search.
 Any edits in the query field stay there for your next search.

@@ -3,6 +3,7 @@ import select
 import subprocess
 import sys
 import threading
+from collections import namedtuple
 from functools import partial
 from http.server import BaseHTTPRequestHandler, SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -11,6 +12,7 @@ from urllib.parse import parse_qs, urlsplit
 
 HERE = Path(__file__).resolve().parent
 REQUESTS = Queue()
+Request = namedtuple("Request", "query reply closed")
 SWITCHES = ["Tests passed", "Docs updated", "Changes reviewed", "Build signed"]
 TERM = "東京 & e\u0301"
 TITLE = "東京 <Tokyo> & its gardens"
@@ -26,7 +28,7 @@ class Service(BaseHTTPRequestHandler):
         query = parse_qs(url.query)["query"][0]
         reply = Queue()
         closed = threading.Event()
-        REQUESTS.put((query, reply, closed))
+        REQUESTS.put(Request(query, reply, closed))
         code, body = reply.get(timeout=15)
         if select.select([self.connection], [], [], 2 if code is None else 0)[0]:
             if not self.connection.recv(1):
@@ -98,25 +100,23 @@ def scenario(act):
             step("click", "Retry")
         else:
             step("submit", term)
-        query, reply, closed = REQUESTS.get(timeout=4)
-        assert query == term, (query, term)
-        calls.append(query)
+        request = REQUESTS.get(timeout=4)
+        assert request.query == term, (request.query, term)
+        calls.append(request.query)
         suffix = " " + previous if previous else ""
         step("status", f"Searching for {term}." + suffix,
              [TITLE] if previous == accepted else [])
-        return reply, closed
+        return request
 
     def release(request, body):
-        reply, closed = request
-        reply.put((None, body))
-        assert closed.wait(3), "Canceled HTTP connection still open"
+        request.reply.put((None, body))
+        assert request.closed.wait(3), "Canceled HTTP connection still open"
 
     step("open", "live")
     for index, body in enumerate((empty, b"{")):
         previous = accepted if index else ""
         old = start(f"old{index}", previous)
-        current, _ = start(TERM, previous)
-        current.put((200, row))
+        start(TERM, previous).reply.put((200, row))
         step("status", accepted, [TITLE])
         release(old, body)
         step("unchanged", accepted, [TITLE])
@@ -126,31 +126,36 @@ def scenario(act):
     release(pending, empty)
     step("status", accepted, [TITLE])
     error = "Could not load books for bad. Try again. " + accepted
-    failures = ((503, empty), (200, b'{"rows":[{}]}'), (200, empty.ljust(513)), None)
+    blank = b'{"rows":[{"id":"1","title":"\\u00a0","href":"https://example.org/"}]}'
+    extra = b'{"rows":[],"ignored":"\\u0000"}'
+    failures = ((503, empty), (200, b'{"rows":[{}]}'), (200, empty.ljust(513)),
+                (200, blank), (200, extra), None)
     for index, response in enumerate(failures):
         request = start("bad", retry=index > 0)
         if response:
-            request[0].put(response)
+            request.reply.put(response)
         step("status", error, [TITLE])
         if response is None:
             release(request, empty)
         if index == 0:
             step("shot", "error")
             step("edit", "draft")
-    retry, _ = start("bad", retry=True)
-    retry.put((200, empty))
+    late = start("bad", retry=True)
+    step("advance")
+    late.reply.put((200, empty))
+    step("status", error, [TITLE])
+    start("bad", retry=True).reply.put((200, empty))
     step("status", "No books match bad.", [])
     step("draft", "draft")
     pending = start("close", "No books match bad.")
     step("close")
     release(pending, row)
     step("open", "live")
-    last, _ = start("again", "")
-    last.put((200, empty))
+    start("again", "").reply.put((200, empty))
     step("status", "No books match again.", [])
     step("close")
     assert REQUESTS.empty(), "Unexpected extra request"
-    assert len(calls) == 12
+    assert len(calls) == 15
     print(len(calls), "requests", calls)
 
 

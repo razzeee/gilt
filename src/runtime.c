@@ -1,3 +1,4 @@
+#ifndef GILT_APPLICATION_SCOPE
 #define _GNU_SOURCE
 #include <stdint.h>
 #include <inttypes.h>
@@ -400,12 +401,23 @@ static void drain_get(Task *task);
 static int get_ready(Task *task);
 static void check_get_failures(void);
 #endif
+#endif
+#endif
+#if defined(GILT_TASKS) || defined(GILT_APPLICATION_SCOPE)
 typedef struct TaskScope {
     struct TaskScope *parent;
     size_t base, depth;
     int timed;
     U deadline;
 } TaskScope;
+static TaskScope new_scope(TaskScope *parent,size_t base,int timed,U deadline) {
+    if(parent && parent->timed && parent->deadline<deadline)
+        deadline=parent->deadline;
+    return (TaskScope){parent,base,parent?parent->depth+1:1,timed,deadline};
+}
+#endif
+#ifndef GILT_APPLICATION_SCOPE
+#ifdef GILT_TASKS
 static _Thread_local TaskScope *task_scope;
 static _Thread_local Task tasks[64];
 static _Thread_local size_t task_count;
@@ -684,13 +696,10 @@ static void run_pool(Channel *receiving) {
 }
 #endif
 static void begin_scope(TaskScope *scope,int timed,U deadline) {
-    if(task_scope && task_scope->timed && task_scope->deadline<deadline)
-        deadline=task_scope->deadline;
-    size_t depth=task_scope?task_scope->depth+1:1;
-    if(depth>(GILT_TASK_DEPTH)) fail("task depth limit exceeded");
-    *scope=(TaskScope){task_scope,task_count,depth,timed,deadline};
+    *scope=new_scope(task_scope,task_count,timed,deadline);
+    if(scope->depth>(GILT_TASK_DEPTH)) fail("task depth limit exceeded");
     task_scope=scope;
-    if(timed) trace_event("deadline",deadline);
+    if(timed) trace_event("deadline",scope->deadline);
     check_deadline();
 }
 static int charge_inputs(const Task *task,U *remaining) {
@@ -1131,6 +1140,7 @@ static U *cell(Table *table,U i) {
 }
 #endif
 static U nonzero(U n) { if(!n) fail("division by zero"); return n; }
+#endif
 static U add(U a,U b) { U r; if(__builtin_add_overflow(a,b,&r)) fail("overflow"); return r; }
 static U sub(U a,U b) { if(a<b) fail("underflow"); return a-b; }
 static U mul(U a,U b) { U r; if(__builtin_mul_overflow(a,b,&r)) fail("overflow"); return r; }
@@ -1185,6 +1195,7 @@ static U remaining_ns(U end) {
     return now<end ? end-now : 0;
 }
 #endif
+#ifndef GILT_APPLICATION_SCOPE
 #ifdef GILT_TASKS
 static void check_deadline(void) {
 #ifdef GILT_MONOTONIC_CLOCK
@@ -1735,3 +1746,4 @@ int main(int argc,char **argv) {
     FILE *sink=stdout;
     args=argv;
     nargs=argc;
+#endif

@@ -48,8 +48,10 @@ program {
         print("copy|runtime.c");
         print("copy|native_io.c");
         print("copy|http.c");
+        print("copy|json.js");
         print("copy|driver.c");
         print("copy|application-native.mjs");
+        print("copy|application-runtime.mjs");
         print("copy|application-starters.json");
         print("copy|application.mjs");
         print("copy|application-web.mjs");

@@ -195,7 +195,7 @@ static void update_list(List *list, int spacing) {
         if (visible) count++;
     }
     unsigned status = list->status(state, count);
-    if (status >= list->count) g_error("unknown list status");
+    if (status >= list->count) g_error("unknown list status %u for state %llu and %llu rows", status, state, (U)count);
     char *text = format_query(list->statuses[status], submitted);
     ${service ? `gtk_widget_set_visible(retry, failed_query != NULL);
     if (notice) {
@@ -220,13 +220,17 @@ function liveList({url, maxBytes, maxRows, timeoutMs}, controls, submit) {
     const {loading, failure} = controls[index];
     return `
 #include <json-glib/json-glib.h>
+#define GILT_APPLICATION_SCOPE
+#define GILT_MONOTONIC_CLOCK
+static void fail(const char *message) { g_error("%s", message); }
+#include <runtime.c>
 #define GILT_APPLICATION_HTTP
 #include <http.c>
 
 typedef struct {
     U ticket, message;
     char *query;
-    gint64 deadline;
+    TaskScope scope;
 } Search;
 
 static U epoch;
@@ -302,7 +306,7 @@ static void fetch_rows(GTask *task, gpointer source, gpointer data, GCancellable
     HttpRequest request = {.data = bytes, .body = ${maxBytes}, .headers = 65536};
     CURL *curl = curl_easy_init();
     long status = 0;
-    long ms = (search->deadline - g_get_monotonic_time()) / 1000;
+    long ms = remaining_ns(search->scope.deadline) / 1000000;
     gboolean ok = ms > 0 && http_destination_allowed(url) &&
         configure_url(curl, &request, url, ms) &&
         !curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, ms) &&
@@ -327,9 +331,18 @@ static const char *string_member(JsonObject *object, const char *key) {
     return value && json_node_get_value_type(value) == G_TYPE_STRING ? json_node_get_string(value) : NULL;
 }
 
-static gboolean replace_rows(List *list, JsonParser *parser) {
+static gboolean nonblank(const char *text) {
+    for (; *text; text = g_utf8_next_char(text)) {
+        gunichar c = g_utf8_get_char(text);
+        if (c != 0xfeff && c != 11 && !g_unichar_isspace(c)) return TRUE;
+    }
+    return FALSE;
+}
+
+static gboolean replace_rows(List *list, JsonParser *parser, U deadline) {
     JsonNode *root = parser ? json_parser_get_root(parser) : NULL;
     if (!root || !JSON_NODE_HOLDS_OBJECT(root)) return FALSE;
+    if (json_object_get_size(json_node_get_object(root)) != 1) return FALSE;
     JsonNode *node = json_object_get_member(json_node_get_object(root), "rows");
     if (!node || !JSON_NODE_HOLDS_ARRAY(node)) return FALSE;
     JsonArray *rows = json_node_get_array(node);
@@ -340,18 +353,20 @@ static gboolean replace_rows(List *list, JsonParser *parser) {
         JsonNode *row = json_array_get_element(rows, i);
         if (!JSON_NODE_HOLDS_OBJECT(row)) return FALSE;
         JsonObject *object = json_node_get_object(row);
+        if (json_object_get_size(object) != 3) return FALSE;
         const char *id = string_member(object, "id");
         const char *title = string_member(object, "title");
         const char *href = string_member(object, "href");
         guint64 key;
         if (!id || (*id == '0' && id[1]) || !g_ascii_string_to_unsigned(id, 10, 0, G_MAXUINT64, &key, NULL)
-            || !title || !title[strspn(title, " \\t\\r\\n")] || !href ||
+            || !title || !nonblank(title) || !href || strpbrk(href, "\\\\ \\t\\n\\r\\v\\f") ||
             !(g_str_has_prefix(href, "https://") || g_str_has_prefix(href, "http://"))) return FALSE;
         g_autoptr(GUri) uri = g_uri_parse(href, G_URI_FLAGS_NONE, NULL);
         if (!uri || !g_uri_get_host(uri) || !*g_uri_get_host(uri)) return FALSE;
         for (guint j = 0; j < i; j++) if (items[j].key == key) return FALSE;
         items[i] = (Item){key, title, href};
     }
+    if (!remaining_ns(deadline)) return FALSE;
     for (size_t i = 0; i < list->length; i++) gtk_list_box_remove(list->box, list->items[i].row);
     if (accepted) g_free(list->items);
     g_set_object(&response, parser);
@@ -370,7 +385,7 @@ static void completed(GObject *source, GAsyncResult *result, gpointer data) {
     g_clear_object(&pending);
     g_autoptr(JsonParser) parser = g_task_propagate_pointer(G_TASK(result), NULL);
     g_clear_pointer(&notice, g_free);
-    if (g_get_monotonic_time() >= search->deadline || !replace_rows(&list${index}, parser)) {
+    if (!replace_rows(&list${index}, parser, search->scope.deadline)) {
         notice = format_query(${literal(failure)}, search->query);
         failed_query = g_steal_pointer(&search->query);
         render(state);
@@ -389,7 +404,7 @@ static void search_rows(const char *value) {
     epoch = gilt_start_epoch(epoch);
     Search *search = g_new(Search, 1);
     *search = (Search){epoch, gilt_${submit.fn}(state, !*value), g_strdup(value),
-                       g_get_monotonic_time() + ${timeoutMs} * 1000};
+                       new_scope(NULL, 0, 1, deadline_ns(${timeoutMs}ULL * 1000000))};
     g_free(notice);
     notice = format_query(${literal(loading)}, value);
     g_clear_pointer(&failed_query, g_free);
@@ -450,16 +465,14 @@ function application({model, native, title}) {
     return `
 #include <gtk/gtk.h>
 
-static void trap(void) {
-    g_error("application precondition failed");
-}
+static U state;
+#define trap() g_error("application precondition failed in %s for state %llu", __func__, state)
 
 ${native}
 
 static GtkWidget *widgets[${controls.length}];
 static GtkWidget *counts[${controls.length}];
 static U actions[${controls.length}];
-static U state;
 static gboolean rendering;
 ${submit ? `static char *submitted;
 static gboolean required;` : ""}
@@ -481,14 +494,14 @@ ${controls.map((item, index) => render(item, index) + style(item, index)).join("
 }
 
 static void dispatch(U message) {
-    for (unsigned i = 0; i < 65536; i++) {
+    for (unsigned i = 0; i < ${model.messageLimit}; i++) {
         U next = gilt_update(state, message);
         ${effect ? `${message === "u64" ? "WidePair" : "Pair"} completion = gilt_effect(state, message);` : ""}
         render(next);
         ${effect ? `if (!completion.tag) return;
         message = completion.payload;` : "return;"}
     }
-    g_error("application exceeded 65536 messages in one activation");
+    g_error("application exceeded ${model.messageLimit} messages in one activation");
 }
 
 ${service ? `${liveList(service, controls, submit)}

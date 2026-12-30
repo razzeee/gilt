@@ -736,11 +736,14 @@ The runner compares the installed starters with the checked-in sources
 and contracts before building them unchanged. A third build adds only
 the documented `service` setting to a copy of the catalog. Both hosts
 run the same [actions and expectations](../tests/applications/scenario.py).
-Each should send 12 requests. Two pairs test replacement, one request
-tests Cancel, five cover failure and retry, and two cover closing during
+Each should send 15 requests. Two pairs test replacement, one request
+tests Cancel, eight cover failure and retry, and two cover closing during
 a search and reopening. The loopback server checks for a disconnect
 before it attempts a late reply. The timeout uses the real five-second
-deadline. The browser also submits a GET form with scripts disabled.
+deadline. For a separate late success, the runner advances the browser
+clock and wraps `clock_gettime` at link time in the live test executable.
+Both hosts must reject the reply before their timers fire.
+The browser also submits a GET form with scripts disabled.
 Direct HTTP checks cover escaping and isolation between visitors.
 
 Read `source_proof` separately from the interaction logs. The live

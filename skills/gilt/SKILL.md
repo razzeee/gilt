@@ -94,6 +94,8 @@ a zero-based entry in `statuses`. Use `{query}` for the submitted text.
 To use a live list, add `"service":{"url":"http://127.0.0.1:8080/search",
 "maxBytes":65536,"maxRows":64,"timeoutMs":5000}` to `results.json`.
 The service receives `GET /search?query=...` and returns `{"rows":[...]}`.
+Send exactly `id`, `title` and `href` for each row. Omit extra fields.
+Use nonblank titles and no NUL characters.
 The service selects matches, so `contains` is true for each returned row.
 Keep `search.gilt` and its reviewed `search.contracts.json` in the project
 root. The standalone compiler pins the original baseline by SHA-256.

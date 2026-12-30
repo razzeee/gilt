@@ -2039,7 +2039,7 @@ process.on('beforeExit', () => {
         self.assertEqual(report["targets"][0]["limits"]["http"], data["service"])
         self.assertEqual(report["targets"][0]["limits"]["preference_bytes"], 1)
         self.assertEqual(report["targets"][0]["required_services"],
-                         ["dom", "localStorage", "std.v1.http", "json", "std.v1.clock"])
+                         ["dom", "localStorage", "fetch", "jsonDecoder", "performance.now", "AbortController", "setTimeout"])
         run("node", ROOT / "examples/catalog/check-search.mjs", self.out / "application.mjs", check=True)
 
     def test_live_catalog_rejects_bad_service_or_policy(self):
@@ -2190,6 +2190,11 @@ process.on('beforeExit', () => {
                 self.assertEqual(result.returncode, 2, result)
                 self.assertEqual(result.stdout, "")
                 self.assertIn(diagnostic, result.stderr)
+                self.assertIn(f"rows[1].{key}", result.stderr)
+                self.assertIn(value, result.stderr)
+        path.write_text(json.dumps(dict(json.loads(original), rows=[None])))
+        result = run(self.tool, "build", project, "--target", "web", "--out", self.out, "--json")
+        self.assertIn("rows[0]=null", json.loads(result.stdout)["diagnostics"][0]["message"])
 
     def test_application_commits_before_immediate_effect(self):
         project = shutil.copytree(ROOT / "examples/counter", self.work / "project")
@@ -3609,6 +3614,8 @@ fn button_play(state: u8) -> u8 { if (state == 3) { 9 } else { 7 } }
                 source = ROOT / "src" / name
             if name == "http.c":
                 source = ROOT / "src/runtime/http.c"
+            if name == "json.js":
+                source = ROOT / "src/web/json.js"
             shutil.copyfile(source, bootstrap / name)
             entries[f"bootstrap/{name}"] = {"sha256": digest(source)}
 

@@ -15,7 +15,7 @@ operator.gilt precedence.gilt punctuation.gilt lexer.gilt identifier.gilt
 compiler.in scan.in byte_classes.in operator_pairs.in precedence.in
 baseline.gilt samples.gilt elf.gilt integer.gilt lower.gilt response.gilt report.gilt
 driver.c driver.gilt projects.gilt imperative.gilt preview.gilt editor.gilt rebuild.gilt modular.gilt
-application-native.mjs application-starters.json application-web.mjs application.mjs
+application-native.mjs application-runtime.mjs application-starters.json application-web.mjs application.mjs json.js
 scalar.h scalar.mjs scalar.smt2 runtime.c native_io.c
 native_strings.h native_strings.c http.c
 """.split()

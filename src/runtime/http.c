@@ -64,9 +64,6 @@ static int configure_url(CURL *curl,HttpRequest *request,const char *url,U conne
        !curl_easy_setopt(curl,CURLOPT_WRITEDATA,request);
 }
 #ifndef GILT_APPLICATION_HTTP
-static int configure_get(CURL *curl,HttpRequest *request,U index,U connect_ms) {
-    return configure_url(curl,request,args[index],connect_ms);
-}
 static HttpResult http_get(U index,uint8_t *data,U capacity,U body,U headers,U connect_ms,U end) {
     if(index>=nargs) return (HttpResult){.t_missing=1};
     if(!http_destination_allowed(args[index])) return (HttpResult){.t_invalid_data=1};
@@ -82,7 +79,7 @@ static HttpResult http_get(U index,uint8_t *data,U capacity,U body,U headers,U c
     }
     CURL *curl=curl_easy_init();
     HttpResult *r=&request.result;
-    if(!configure_get(curl,&request,index,connect_ms)) {
+    if(!configure_url(curl,&request,args[index],connect_ms)) {
         r->t_host_error=1;
     } else {
         U ms=remaining_ns(end)/1000000;
@@ -406,7 +403,7 @@ static void start_get(TaskInput *input,U index,U body,U headers,U connect_ms,U e
     if(!curl_global_init(CURL_GLOBAL_DEFAULT)) {
         *get=(HostGet){.request={.data=input->data,.body=body,.headers=headers},
                        .cost=cost,.end=end,.curl=curl_easy_init()};
-        if(configure_get(get->curl,&get->request,index,connect_ms) &&
+        if(configure_url(get->curl,&get->request,args[index],connect_ms) &&
            !curl_easy_setopt(get->curl,CURLOPT_NOSIGNAL,1L) &&
            !curl_easy_setopt(get->curl,CURLOPT_NOPROGRESS,0L) &&
            !curl_easy_setopt(get->curl,CURLOPT_XFERINFOFUNCTION,get_progress) &&
