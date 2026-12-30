@@ -514,7 +514,7 @@ pub fn compile_runtime(c_path: &Path, binary: &Path, log: &Path) -> Result<(), S
         .lines()
         .take_while(|line| line.starts_with("#define "))
         .any(|line| line == "#define GILT_STREAM_HTTP");
-    compile_runtime_with_limits(c_path, binary, log, &Default::default(), http)
+    compile_runtime_with_limits(c_path, binary, log, &Default::default(), http, None)
 }
 
 pub fn compile_runtime_with_limits(
@@ -523,6 +523,7 @@ pub fn compile_runtime_with_limits(
     log: &Path,
     limits: &std::collections::BTreeMap<&str, u64>,
     http: bool,
+    binding: Option<&crate::runtime::NativeLibrary>,
 ) -> Result<(), String> {
     let defines = limits
         .iter()
@@ -530,11 +531,11 @@ pub fn compile_runtime_with_limits(
         .collect::<Vec<_>>();
     let mut flags = vec!["-O2"];
     flags.extend(defines.iter().map(String::as_str));
-    compile_linked(c_path, binary, log, &flags, http)
+    compile_linked(c_path, binary, log, &flags, http, binding)
 }
 
 fn compile_with(c_path: &Path, binary: &Path, log: &Path, flags: &[&str]) -> Result<(), String> {
-    compile_linked(c_path, binary, log, flags, false)
+    compile_linked(c_path, binary, log, flags, false, None)
 }
 
 fn compile_linked(
@@ -543,6 +544,7 @@ fn compile_linked(
     log: &Path,
     flags: &[&str],
     http: bool,
+    binding: Option<&crate::runtime::NativeLibrary>,
 ) -> Result<(), String> {
     let mut compile = Command::new("gcc");
     compile
@@ -551,6 +553,12 @@ fn compile_linked(
         .arg(c_path)
         .arg("-o")
         .arg(binary);
+    if let Some(binding) = binding {
+        binding.link(
+            binary.parent().ok_or("missing output directory")?,
+            &mut compile,
+        )?;
+    }
     if flags.contains(&"-O2") {
         let text = fs::read_to_string(c_path).map_err(|e| e.to_string())?;
         if http {

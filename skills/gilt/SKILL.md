@@ -1180,6 +1180,16 @@ After `let end = store.seal(b);`, use `stream.write(b,0,end.count)` as
 often as needed. Call `store.release(b)` to return the handle, allocation
 and byte budget. Use serial native C without proof or task tracing.
 
+For one trusted Linux C library, pin the dependency manifest SHA-256 in
+the application's `trusted_native` map. Review the `bytes-v1` adapter,
+library and `max_bytes` in `dependency_graph.packages` before building
+with `--review`. Only that package's serial runtime blocks can bind
+`native.open(size)`, `native.step(owner,op,input,start,n,output,offset,cap)`
+and `native.close(owner)`. Use distinct fixed byte arrays. Check `.ok`
+before reading `.count` and `.value` on a step. A failed step closes the
+owner. Keep the published library beside `program`. The adapter and
+library are trusted C code. Verification and task tracing reject these calls.
+
 For a bounded native C file read, declare `import std.v1.file;`. With
 `bytes data[64];`, bind `let r = file.read(1,data,64);`. Argument 1
 selects the path. The call closes the file before returning. Use the first

@@ -180,7 +180,7 @@ malformed:
 #endif
 static char **args;
 static U nargs;
-#if defined(GILT_STREAM_FILE_READ) || defined(GILT_FILE_OUTPUT) || defined(GILT_STREAM_HTTP) || defined(GILT_STREAM_STORE) || defined(GILT_STREAM_TCP)
+#if defined(GILT_STREAM_FILE_READ) || defined(GILT_FILE_OUTPUT) || defined(GILT_STREAM_HTTP) || defined(GILT_STREAM_STORE) || defined(GILT_STREAM_TCP) || defined(GILT_STREAM_NATIVE)
 #ifndef GILT_IO_HANDLES
 #define GILT_IO_HANDLES 2
 #endif
