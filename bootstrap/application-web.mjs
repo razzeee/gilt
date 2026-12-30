@@ -349,11 +349,11 @@ function escapeHtml(text) {
         .replaceAll('"', "&quot;").replaceAll("'", "&#39;");
 }
 
-function renderCatalog(view) {
+function renderCatalog(view, state) {
     const field = view.find(c => c.role === "field");
     const submit = view.find(c => c.role === "submit");
     const form = `<form method="get" action="/">
-<label>${escapeHtml(field.name)}<input name="q" value="${escapeHtml(field.value)}"${field.required ? " required" : ""}></label>
+<label>${escapeHtml(field.name)}<input name="q" value="${escapeHtml(state.query ?? field.value)}"${field.required ? " required" : ""}></label>
 <button type="submit">${escapeHtml(submit.name)}</button>
 </form>`;
     const lists = view.filter(c => c.role === "list").map(({name, status, rows}) => {
@@ -362,7 +362,8 @@ function renderCatalog(view) {
             `<li><a href="${escapeHtml(row.href)}">${escapeHtml(row.title)}</a></li>`).join("");
         return `<section><output aria-label="${label}">${escapeHtml(status)}</output><ul aria-label="${label}">${items}</ul></section>`;
     });
-    return [form, ...lists].join("\n");
+    const data = JSON.stringify(state).replaceAll("<", "\\u003c");
+    return [form, ...lists, `<script type="application/json" id="catalog-state">${data}</script>`].join("\n");
 }
 
 function serveCatalog(model, api, template) {
@@ -397,10 +398,23 @@ function serveCatalog(model, api, template) {
                 return send(status, `<p>${reason[status]}</p><a href="/">Search the catalog</a>`);
             }
             if (asset) return send(status, asset.bytes, asset.type);
-            let frame;
-            const activate = mount(model, api, next => { frame = next; });
+            let frame, rows, failureStatus = 502;
+            async function transport(...args) {
+                try {
+                    rows = await fetchRows(...args);
+                    return rows;
+                } catch (error) {
+                    if (error.name === "AbortError" || error.name === "TimeoutError") failureStatus = 504;
+                    throw error;
+                }
+            }
+            const activate = mount(model, api, next => { frame = next; }, transport);
+            response.once("close", activate.dispose);
             if (queries.length) await activate(submit.id, queries[0]);
-            send(status, renderCatalog(frame.view));
+            if (response.destroyed) return;
+            const failed = frame.view.some(item => item.role === "list" && item.failed);
+            const state = {query: queries[0] ?? null, rows, failed};
+            send(failed ? failureStatus : status, renderCatalog(frame.view, state));
         } catch {
             send(500, '<p>Could not display the catalog.</p><a href="/">Try again</a>');
         }

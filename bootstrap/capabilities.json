@@ -143,7 +143,7 @@
       "formats": ["human", "json"],
       "requires": ["Node.js", "Z3"],
       "proof": "project verification before server publication",
-      "limits": "Local catalog with an http_status handler. Run server.mjs on loopback."
+      "limits": "Local or live catalog with an http_status handler. Run server.mjs on loopback."
     },
     "samples SOURCE": {
       "formats": ["human"],

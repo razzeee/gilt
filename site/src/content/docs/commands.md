@@ -1529,6 +1529,18 @@ HTML contains the Tokyo link. Enter `Café de Flore` and press Enter. The
 browser requests `/?q=Caf%C3%A9+de+Flore` and displays the Paris link.
 Visit `/` for the initial form or `/?q=` for all books.
 
+For the [live catalog](#search-a-live-catalog), run:
+
+```sh
+gilt build live --target server --out live-site
+node live-site/server.mjs 8001
+```
+
+Open `http://127.0.0.1:8001/?q=Tokyo`. The server requests matches from
+the configured service and includes them in the HTML. If the service is
+unavailable or returns invalid data, the page returns HTTP 502. A timeout
+returns HTTP 504. In both cases the form keeps your query so you can retry.
+
 The server listens on loopback. Use port `0` to choose a free port and
 read the URL on stdout. Keep the output directory together. The server
 serves the generated stylesheet and browser modules. The catalog page
