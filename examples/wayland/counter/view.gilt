@@ -1,0 +1,10 @@
+action = increment;
+titleLength = 7;
+labelLength = 9;
+let remaining = count;
+digits = 0;
+while remaining || digits == 0 {
+    display[digits] = 48+remaining%10;
+    remaining = remaining/10;
+    digits = digits+1;
+}

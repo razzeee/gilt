@@ -1,0 +1,56 @@
+let ink = 1379881;
+let gold = 16767563;
+let amber = 12083487;
+let cream = 16775649;
+let lavender = 13212415;
+let i = 0;
+while i < titleLength {
+    let letter = title[i];
+    let tx = caption+i*16;
+    #ifdef HEADLESS
+    emit(letter);
+    #else
+    let drawn = uiGlyph(tx,heading,letter,2,lavender);
+    #endif
+    i = i+1;
+}
+i = 0;
+#ifdef HEADLESS
+write(" ");
+#endif
+while i < digits {
+    let digit = display[digits-i-1];
+    let dx = origin+i*6*scale;
+    #ifdef HEADLESS
+    emit(digit);
+    #else
+    let shown = uiGlyph(dx,baseline,digit,scale,cream);
+    #endif
+    i = i+1;
+}
+let faceHeight = buttonHeight-4;
+#ifdef HEADLESS
+write(" ");
+#else
+let base = uiRect(left,top,buttonWidth,buttonHeight,amber,10);
+let face = uiRect(left,top,buttonWidth,faceHeight,gold,10);
+#endif
+i = 0;
+while i < labelLength {
+    let glyph = label[i];
+    let lx = textLeft+i*18;
+    #ifdef HEADLESS
+    emit(glyph);
+    #else
+    let printed = uiGlyph(lx,textTop,glyph,3,ink);
+    #endif
+    i = i+1;
+}
+#ifdef HEADLESS
+write(" "); write(left);
+write(" "); write(top);
+write(" "); write(buttonWidth);
+write(" "); print(buttonHeight);
+#else
+let presented = uiPresent();
+#endif
