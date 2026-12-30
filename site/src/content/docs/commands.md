@@ -1273,6 +1273,29 @@ Search matches public names, descriptions, module overviews, types and
 guide text without regard to case. Results show the package name and
 version. Use `--json` on each project separately.
 
+#### Compare a symbol across releases
+
+Point the preview at the primary package's trusted release store. Set the
+project version to `1.0.0` for an empty history or a version newer than
+the latest release.
+
+```sh
+gilt docs --store ../releases --open
+gilt docs --store ../releases --json
+```
+
+Select a version beside the function name. A version marked "not exported"
+has no public entry for that symbol. Share the versioned link, for example
+`shop-1.0.0.html#prices.discount`. The source link downloads the complete
+module for that version, including private helpers.
+
+Expand a change to compare promises. An allowed result shows what the
+contract permits. The function can return a different value. In JSON,
+`exports["prices.discount"].introduced` gives the first public version.
+`history` lists changes through the selected version with the reasons and
+witnesses from `gilt package diff`. Without `--store`, the preview omits
+both fields.
+
 #### Show a test beside a function
 
 Append a test to `src/prices.gilt`:
@@ -1376,6 +1399,23 @@ means evidence is incomplete. For example, a timeout or a changed promise
 on a union signature blocks the recommendation. The report keeps known
 changes and leaves `minimum_version` null. A candidate that violates its
 own contract fails verification before comparison.
+
+### Apply the minimum package version
+
+```sh
+gilt package bump sample --store releases
+gilt package bump sample --store releases --json
+```
+
+Each run verifies the candidate and compares it with the latest release.
+The command replaces only `package.version` in `gilt.json`, even if you
+entered a higher version. For example, after `1.2.3`, a minor change sets
+`1.3.0` and a major change sets `2.0.0`. The store stays unchanged.
+
+The JSON report includes the resulting `version` and an `updated` flag.
+The second run above reports `updated: false` if the inputs stayed the
+same. Unchanged content, failed checks and incomplete comparisons leave
+the manifest untouched.
 
 ### Check a package upgrade in one workspace
 

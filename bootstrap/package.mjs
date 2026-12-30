@@ -3,7 +3,7 @@ import {existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, w
 import {tmpdir} from "node:os";
 import {basename, dirname, join, relative, resolve} from "node:path";
 import {fileURLToPath} from "node:url";
-import {baseline, consumer, diff} from "./release.mjs";
+import {baseline, comparePackage, consumer} from "./release.mjs";
 
 const runner = fileURLToPath(import.meta.url);
 const stage = dirname(runner);
@@ -194,8 +194,8 @@ if (process.argv[1] && resolve(process.argv[1]) === runner) {
             consumer(args, json);
         } else if (command === "baseline") {
             baseline(args, json);
-        } else if (command === "diff") {
-            diff(args, json);
+        } else if (command === "diff" || command === "bump") {
+            comparePackage(command, args, json);
         } else if (command !== "api" || args.length > 1 || args[0]?.startsWith("-")) {
             throw Error("usage: gilt package api [PROJECT] [--json]");
         } else {

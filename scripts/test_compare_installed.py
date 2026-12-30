@@ -205,12 +205,13 @@ gilt -V
 gilt skills
 gilt init DIR --app counter|checklist|catalog
 gilt replay PROJECT [BUTTON ...]
-gilt docs [PROJECT] [--include PROJECT ...] [--open]
-gilt docs [PROJECT] [--json]
+gilt docs [PROJECT] [--store DIR] [--include PROJECT ...] [--open]
+gilt docs [PROJECT] [--store DIR] [--json]
 gilt package consumer [PROJECT] --store DIR --workspace MODULES.json --locked VERSION --baseline TRUSTED.gilt [--json]
 gilt package api [PROJECT] [--json]
 gilt package baseline [PROJECT] --store DIR [--json]
 gilt package diff [PROJECT] --store DIR [--json]
+gilt package bump [PROJECT] --store DIR [--json]
 gilt build PROJECT --target native [--target web] --out DIR [--json]
 gilt build PROJECT --target web --out DIR [--json]
 gilt build PROJECT --target server --out DIR [--json]

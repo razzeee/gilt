@@ -16,6 +16,8 @@ Run `gilt docs` to write `.gilt/docs/index.html` or `gilt docs --open` to
 open it with xdg-open. Use `gilt docs --json` for the public API and prose.
 Add guides in `guides/*.md`. Repeat `--include PROJECT` for a shared HTML
 preview. Copy the whole `.gilt/docs` directory to search offline.
+Use `gilt docs --store DIR` to preview a new version with release history.
+Read `exports[id].introduced` and `exports[id].history` with `--json`.
 Check each export's proof status. Missing Z3 leaves proofs incomplete.
 Use `package.examples` to map exports to exact same-file test IDs.
 Write `test boundary { discount(50) == 50 }` with literal arguments and
@@ -31,6 +33,10 @@ Read `minimum_version` only on success. Exit 3 means the comparison or
 verification is incomplete, even if a known change requires a major bump.
 Inspect `witness.allowed_by` for the revision that permits a call or result.
 An `allowed_result` can break a guarantee even if the body never returns it.
+
+Run `gilt package bump --store DIR --json` to apply the minimum version.
+Check `updated` to see whether gilt changed `package.version` in `gilt.json`.
+Repeating the command against the same release and candidate writes nothing.
 
 For one locked module and its direct caller, run
 `gilt package consumer --store DIR --workspace modules.json --locked 1.0.0 --baseline trusted.gilt --json`.
