@@ -230,6 +230,16 @@ static void free_search(gpointer data) {
     g_free(search);
 }
 
+static gboolean has_nul_escape(const char *json) {
+    while ((json = strchr(json, '\\\\'))) {
+        json++;
+        if (g_str_has_prefix(json, "u0000")) return TRUE;
+        if (!*json) break;
+        json++;
+    }
+    return FALSE;
+}
+
 static void fetch_rows(GTask *task, gpointer source, gpointer data, GCancellable *cancel) {
     Search *search = data;
     g_autofree char *escaped = g_uri_escape_string(search->query, NULL, FALSE);
@@ -251,7 +261,7 @@ static void fetch_rows(GTask *task, gpointer source, gpointer data, GCancellable
     g_autoptr(JsonParser) parser = json_parser_new();
     json_parser_set_strict(parser, TRUE);
     if (ok && g_utf8_validate((char *)bytes, request.result.t_count, NULL) &&
-        !strstr((char *)bytes, "\\\\u0000") &&
+        !has_nul_escape((char *)bytes) &&
         json_parser_load_from_data(parser, (char *)bytes, request.result.t_count, NULL))
         g_task_return_pointer(task, g_steal_pointer(&parser), g_object_unref);
     else g_task_return_pointer(task, NULL, NULL);

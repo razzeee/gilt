@@ -65,13 +65,16 @@ async function check(compiler) {
             await done;
             await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
         }
-        const row = {id: "18446744073709551615", title: "<b> & 東京", href: "https://example.org/"};
+        const row = {id: "18446744073709551615", title: "<b> & 東京 \\u0000 \\\\u0000", href: "https://example.org/"};
         const first = await submit("first");
         const term = "東京 & e\u0301";
         const second = await submit(term, true);
         await finish(second, {rows: [row]});
         assert.equal(await status.innerText(), `Books matching ${term}`);
         await finish(first, {rows: []});
+        assert.deepEqual(await links.allTextContents(), [row.title]);
+        await finish(await submit("invalid"), {rows: [{...row, title: "prefix\\\0suffix"}]});
+        assert.equal(await status.innerText(), `Could not load books for invalid. Try again. Books matching ${term}`);
         assert.deepEqual(await links.allTextContents(), [row.title]);
         const old = await submit("old");
         const latest = await submit("missing");
@@ -88,7 +91,7 @@ async function check(compiler) {
         await finish(previous, {rows: [row]});
         assert.equal(await status.innerText(), "Enter a title or leave it blank to see all books.");
         assert.equal(await links.count(), 0);
-        assert.deepEqual(requests, ["first", term, "old", "missing", "previous"]);
+        assert.deepEqual(requests, ["first", term, "invalid", "old", "missing", "previous"]);
         assert.deepEqual(errors, []);
     } finally {
         await browser?.close();
