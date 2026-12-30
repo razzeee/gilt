@@ -30,7 +30,7 @@ program {
             print("Pixel coordinates overflow. Reduce the offsets.");
             assert(0);
         }
-        let frame = store.create(67108864);
+        let frame = store.memfd(67108864);
         if frame.ok == 0 { print("Cannot allocate the 64 MiB command buffer."); }
         assert(frame.ok);
         bytes rgba[65536];
