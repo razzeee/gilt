@@ -1,5 +1,7 @@
 #![cfg(target_os = "linux")]
 
+mod packages;
+
 use gilt::baseline::hash;
 use serde_json::{Value, json};
 use std::{fs, path::Path, process::Command};
@@ -78,14 +80,7 @@ void gilt_close(void *arena) { fputs("closed\n",stderr); }
 }
 
 fn invoke(root: &Path, args: &[&str], ok: bool) -> String {
-    let run = Command::new(env!("CARGO_BIN_EXE_gilt"))
-        .current_dir(root)
-        .args(["runtime", "main.gilt"])
-        .args(args)
-        .output()
-        .unwrap();
-    assert_eq!(run.status.success(), ok, "{run:?}");
-    String::from_utf8(if ok { run.stdout } else { run.stderr }).unwrap()
+    packages::runtime(root, "main.gilt", args, ok)
 }
 
 #[test]

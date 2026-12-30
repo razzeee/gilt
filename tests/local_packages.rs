@@ -1,5 +1,7 @@
 #![cfg(target_os = "linux")]
 
+mod packages;
+
 use serde_json::{Value, json};
 use std::{fs, path::Path, process::Command};
 
@@ -40,19 +42,7 @@ fn tree() -> tempfile::TempDir {
 }
 
 fn invoke(root: &Path, args: &[&str], success: bool) -> String {
-    let result = Command::new(env!("CARGO_BIN_EXE_gilt"))
-        .current_dir(root.join("app"))
-        .args(["runtime", "src/math.gilt"])
-        .args(args)
-        .output()
-        .unwrap();
-    assert_eq!(result.status.success(), success, "{result:?}");
-    String::from_utf8(if success {
-        result.stdout
-    } else {
-        result.stderr
-    })
-    .unwrap()
+    packages::runtime(&root.join("app"), "src/math.gilt", args, success)
 }
 
 fn report(root: &Path, args: &[&str]) -> Value {

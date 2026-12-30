@@ -60,26 +60,6 @@ class SelfHost(PackageRelease, unittest.TestCase):
         check_stage(installed)
         cls.tool = installed.rename(cls.root / "second") / "gilt-driver"
 
-    def test_runtime_rejects_memory_files_before_publication(self):
-        self.source.write_text("program { import std.v1.store; let frame=store.memfd(1); }")
-        for backend in ("c", "direct"):
-            result = run(self.tool, "runtime", self.source, "--backend", backend, "--out", self.out)
-            self.assertEqual(result.returncode, 2, result)
-            self.assertIn("std.v1.store", result.stderr)
-            self.assertFalse(self.out.exists())
-
-    def test_runtime_rejects_tcp_before_publication(self):
-        self.source.write_text("program { import std.v1.tcp; import std.v1.clock; "
-                               "import std.v1.store; let frame=store.create(1); "
-                               "let sealed=store.seal(frame); let end=clock.deadline_ns(10); "
-                               "let peer=tcp.connect(1,80,end); "
-                               "let sent=tcp.write(peer,frame,0,sealed.count,end); }")
-        for backend in ("c", "direct"):
-            result = run(self.tool, "runtime", self.source, "--backend", backend, "--out", self.out)
-            self.assertEqual(result.returncode, 2, result)
-            self.assertIn("std.v1.tcp", result.stderr)
-            self.assertFalse(self.out.exists())
-
     @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
                          "requires Linux x86-64")
     def test_packet_reader_reports_the_original_budget_range(self):
@@ -3765,10 +3745,18 @@ fn button_play(state: u8) -> u8 { if (state == 3) { 9 } else { 7 } }
                 self.assertFalse(self.out.exists())
 
     def test_runtime_rejects_native_services(self):
-        for service in ("store", "tcp"):
-            self.source.write_text(f"program {{ import std.v1.{service}; }}")
+        for service, body in [
+            ("store", ""),
+            ("tcp", ""),
+            ("store", "let frame=store.memfd(1);"),
+            ("tcp", "import std.v1.clock; import std.v1.store; let frame=store.create(1); "
+             "let sealed=store.seal(frame); let end=clock.deadline_ns(10); "
+             "let peer=tcp.connect(1,80,end); "
+             "let sent=tcp.write(peer,frame,0,sealed.count,end);"),
+        ]:
+            self.source.write_text(f"program {{ import std.v1.{service}; {body} }}")
             for backend in ("direct", "c"):
-                with self.subTest(service=service, backend=backend):
+                with self.subTest(service=service, body=body, backend=backend):
                     result = run(self.tool, "runtime", self.source, "--backend", backend, "--out", self.out)
                     self.assertEqual(result.returncode, 2, result)
                     self.assertIn(f"at bytes 17..{24+len(service)}: std.v1.{service}", result.stderr)
