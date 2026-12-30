@@ -50,6 +50,11 @@ program {
             print("in the repository. Run `./desktop/program` with the GTK 4 runtime in a");
             print("Wayland or X11 session. Tab to Increment and press Space. The count becomes 1.");
             print("");
+            print("Run `gilt build examples/counter --target web --out site-out` with a new");
+            print("output directory. Serve it with `python3 -m http.server --bind 127.0.0.1");
+            print("--directory site-out`. Open `http://127.0.0.1:8000/`. Tab to Increment and");
+            print("press Enter. Count should change from 0 to 1. Verify contracts separately.");
+            print("");
             print("## Choose the evidence");
             print("");
             print("Keep reviewed contracts and expected results separate from the edit.");

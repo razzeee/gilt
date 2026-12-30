@@ -204,6 +204,8 @@ class Coverage(unittest.TestCase):
 gilt -V
 gilt skills
 gilt replay PROJECT [BUTTON ...]
+gilt build PROJECT --target native --out DIR
+gilt build PROJECT --target web --out DIR
 gilt bootstrap [STAGE] OUTPUT
 gilt rebuild OUTPUT [--backend c|direct]
 gilt init [PATH]

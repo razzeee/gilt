@@ -1362,6 +1362,37 @@ exits successfully, the two stages contain identical files. `diff` does
 not compare permissions. Both stages could share a compiler bug. Omit
 `--backend direct` for the independent GCC rebuild.
 
+## Open an application on Linux
+
+On Linux x86-64, install Node.js, Z3, GCC, pkg-config and the GTK 4 development
+files. Use the standalone compiler in the gilt repository. Choose a new output
+directory.
+
+```sh
+gilt build examples/counter --target native --out desktop
+./desktop/program
+```
+
+The build verifies the project before compiling the executable. Run it with
+the GTK 4 runtime in a Wayland or X11 session. Tab to Increment and press
+Space. The count should change to 1. Resize the window and click Increment.
+The count should change to 2. These steps check the desktop controls.
+
+## Open an application in a browser
+
+With the standalone compiler and Node.js, run these commands in the gilt
+repository. Choose a new output directory.
+
+```sh
+gilt build examples/counter --target web --out site-out
+python3 -m http.server --bind 127.0.0.1 --directory site-out
+```
+
+Open `http://127.0.0.1:8000/`. Tab to Increment, press Enter, press Space
+and click the button. Count should start at 0 and advance once per action
+to 3. This checks those actions in the browser. Run `gilt verify examples/counter`
+separately to check the source contracts.
+
 ## Choose a build target
 
 Both compilers default to a native executable for the host. The production

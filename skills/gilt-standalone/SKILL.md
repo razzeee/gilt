@@ -46,6 +46,11 @@ development files. Run `gilt build examples/counter --target native --out deskto
 in the repository. Run `./desktop/program` with the GTK 4 runtime in a
 Wayland or X11 session. Tab to Increment and press Space. The count becomes 1.
 
+Run `gilt build examples/counter --target web --out site-out` with a new
+output directory. Serve it with `python3 -m http.server --bind 127.0.0.1
+--directory site-out`. Open `http://127.0.0.1:8000/`. Tab to Increment and
+press Enter. Count should change from 0 to 1. Verify contracts separately.
+
 ## Choose the evidence
 
 Keep reviewed contracts and expected results separate from the edit.

@@ -117,6 +117,8 @@ Exhaustive checks cover bool, u8, i8, u16, i16 with at most 65,536 combinations 
 | `test [PATH]` | human, json, jsonl | none | examples only | Use --edition 1 or --jsonl for a file. Choose one of --filter TEXT, --exact ID or --failed. Trusted examples still run for selected files. --list skips execution. --show-output adds details. |
 | `verify [PATH]` | human, json, jsonl | Z3, Git for --trusted-ref REF | format, types, lint, examples and inline proof against the contract map | Edition 1 only. A file or subdirectory verifies a selection. Require project scope for the whole project. No modular verification. The only supported verify.proof policy is required. |
 | `replay PROJECT [BUTTON ...]` | jsonl | Node.js | execution only | One application source. Emit the initial frame and each committed update. At most 65536 messages per activation. |
+| `build PROJECT --target native --out DIR` | human | Node.js, Z3, GCC, pkg-config, GTK 4 development files | project verification before native compilation | Linux x86-64. One application source with text and buttons. Run program in a graphical session. |
+| `build PROJECT --target web --out DIR` | human | Node.js | none | One application source with text and buttons. Serve the new output directory over HTTP. |
 | `samples SOURCE` | human | none | examples only | Check contracts only on calls the examples make. |
 | `fmt SOURCE` | human | none | none | Refuse comments. Use --check to avoid rewriting the file. |
 | `baseline SOURCE --out FILE` | human | Z3 | inline | Write new JSON contracts after proof. Review independently before use. |

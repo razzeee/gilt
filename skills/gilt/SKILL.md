@@ -40,6 +40,12 @@ in the repository. The driver prints one JSON line per committed state and
 view. Expect 0, 1 and 2. Use `second/gilt-driver verify examples/counter`
 to check the source contracts separately.
 
+Run `second/gilt-driver build examples/counter --target web --out site-out`
+with a new output directory. Serve it with
+`python3 -m http.server --bind 127.0.0.1 --directory site-out`.
+Open `http://127.0.0.1:8000/`. Tab to Increment and press Enter. Count
+should change from 0 to 1. This build does not verify the contracts.
+
 Set `application` in `gilt.json` to one project-relative `.gilt` source.
 `initial()` returns the state. `update(state, message)` returns the next
 state. The optional `effect(state, message)` takes the same inputs and

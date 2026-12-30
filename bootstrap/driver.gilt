@@ -83,6 +83,8 @@ program {
         print("gilt -V");
         print("gilt skills");
         print("gilt replay PROJECT [BUTTON ...]");
+        print("gilt build PROJECT --target native --out DIR");
+        print("gilt build PROJECT --target web --out DIR");
         print("gilt bootstrap [STAGE] OUTPUT");
         print("gilt rebuild OUTPUT [--backend c|direct]");
         print("gilt init [PATH]");
