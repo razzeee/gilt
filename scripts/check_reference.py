@@ -4,7 +4,7 @@ from pathlib import Path
 
 from compiler_version import reference_version
 import installed_workflows as workflows
-from installed_builds import OUTPUT, runtime_failure, stage_digest
+from installed_builds import OUTPUT, native_cases, runtime_failure, stage_digest
 from linux_manifest import digest
 from linux_notices import strict_json
 from release_policy import require_compatibility
@@ -42,6 +42,7 @@ def cases(producer=""):
                  "vacuous precondition", "exhaustive domain above 65536", "unsupported exhaustive domain"):
         yield name, exhaustive[name][1]
     yield from scalar_cases()
+    yield from native_cases()
     reviewed = workflows.reviewed(producer)
     for name in ("check [PATH] --json", "test [PATH] --failed --jsonl",
                  "verify [PATH] --trusted-ref REF --json", "prove FILE --baseline FILE --json",
@@ -86,7 +87,7 @@ def failure(role, step, row, contract):
     else:
         if step.command.startswith("runtime "):
             if not detail and "results" in row:
-                detail = runtime_failure(row["results"])
+                detail = runtime_failure(row["results"], step.runtime_outputs)
             if not detail:
                 detail = f"expected a successful runtime build and matching manifest, actual exit {row.get('exit')}"
             return f"{role}: {step.command}: {detail}; files: {step.files}"

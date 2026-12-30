@@ -80,6 +80,8 @@ test formatting_uses_the_first_supported_position_encoding ... ok
                          {"fault", "translation", "invalid", "replay"})
         for backend in ("c", "direct"):
             self.assertTrue(any(f"--emit exe --backend {backend}" in command for command in commands))
+            for mode in ("", " --verify --baseline reviewed.gilt"):
+                self.assertIn(f"runtime successor.gilt{mode} --backend {backend} --out app", commands)
         self.assertIn("runtime inc.gilt --backend c --out app", commands)
 
     def test_exact_tagged_identity_parity_needs_no_exception(self):

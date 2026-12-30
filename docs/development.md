@@ -59,6 +59,14 @@ For another comparison, pass named groups of reviewed steps to
 [`check_reference.py`](../scripts/check_reference.py). Keep the expected
 output fixed when you change the program.
 
+The comparison also builds a saturating `u64` increment with the C and
+direct backends, both with and without `--verify`. Run
+`scripts/dev python3 -m unittest -v scripts.test_self_host.SelfHost.test_native_successor_after_emitter_faults`
+to check the executables after changing the emitted maximum value.
+At `18446744073709551615`, a zero result must trigger the assertion and
+exit with status 2. A result one below the maximum passes the assertion.
+The comparison must still reject it.
+
 On Linux x86-64, record the verified builds and repeat the comparison with
 the same reference binary and standalone stage:
 

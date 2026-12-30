@@ -3897,6 +3897,40 @@ fn button_play(state: u8) -> u8 { if (state == 3) { 9 } else { 7 } }
                                      f"{expected}\n")
                 self.assertEqual(run(program, "256", "bad").returncode, 2)
 
+    def test_native_successor_after_emitter_faults(self):
+        with patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
+            import check_reference
+            import installed_workflows as workflows
+
+        stage = shutil.copytree(self.tool.parent, self.work / "stage", symlinks=True)
+        for _, (case,) in check_reference.native_cases():
+            if case.backend == "c":
+                emitter, source, args = "compiler", '"$1"', '"$fault" "$2"'
+            else:
+                emitter, source, args = "elf", '"$2"', '"$1" "$fault"'
+            tool = stage / emitter
+            if not (stage / f"{emitter}.real").exists():
+                tool.rename(stage / f"{emitter}.real")
+            for emitted in (0, MAX - 1, MAX):
+                with self.subTest(command=case.command, emitted=emitted):
+                    tool.write_text('#!/bin/sh\nset -eu\nfault="$0.input"\n'
+                                    f'sed "s/{MAX}/{emitted}/" {source} > "$fault"\n'
+                                    f'exec "$0.real" {args}\n')
+                    tool.chmod(0o755)
+                    rows = workflows.observe(stage / "gilt-driver", [case], "installed", None)
+                    row, = rows
+                    self.assertEqual(row["exit"], 0, row)
+                    self.assertTrue(row["unchanged"])
+                    proof = row["manifest"]["source_proof"]
+                    self.assertEqual(proof["status"], "passed" if "--verify" in case.command else "not-run")
+                    self.assertEqual(row["results"]["0"], [0, "1\n", ""])
+                    expected = [0, f"{emitted}\n"] if emitted else [2, ""]
+                    self.assertEqual(row["results"][str(MAX)][:2], expected)
+                    self.assertEqual(workflows.matches(rows, [case]), emitted == MAX)
+                    if emitted == MAX - 1:
+                        detail = check_reference.failure("installed", case, row, "installed")
+                        self.assertIn(f"input {MAX}: expected '{MAX}\\n', actual '{MAX-1}\\n'", detail)
+
     def test_verified_loop_guards_after_emitter_faults(self):
         reviewed = """program {
             let x = 10001;
