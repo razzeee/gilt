@@ -7,8 +7,8 @@ import stat
 import subprocess
 import tempfile
 
-from linux_manifest import check_archive, digest
-from trial_inputs import EXTRAS, INPUTS, TOOLS, check_runtime
+from linux_manifest import digest
+from trial_inputs import EXTRAS, INPUTS, TOOLS, check_trial, toolchain
 from trial_stages import HOST, installation_digest
 
 
@@ -29,11 +29,13 @@ def validate(trial):
         path = ROOT / name
         if not stat.S_ISREG(path.lstat().st_mode) or digest(path) != manifest["inputs"][name]:
             raise ValueError(f"{name}: trial input mismatch")
+    version = (ROOT / "VERSION").read_text().strip()
     data = json.loads((ROOT / "bootstrap/capabilities.json").read_bytes())
-    check_runtime(manifest["runtime"])
     if manifest["capabilities"] != data:
         raise ValueError("trial capabilities differ from inputs or runtime floor")
-    check_archive(trial, Path(trial.name.removesuffix(".tar.gz")), manifest["entries"])
+    check_trial(trial, manifest, version, HOST)
+    if manifest["toolchain"] != toolchain():
+        raise ValueError("local toolchain differs from trial manifest")
     return manifest["entries"]
 
 

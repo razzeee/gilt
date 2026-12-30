@@ -13,9 +13,11 @@ Rust reference and its Cargo dependencies play no part in this build.
 In a clean checkout of the trial commit, keep the private
 binary and its `.json` file together. Set `trial` to the absolute path
 of the binary archive and `work` to a private directory outside the
-checkout. Create the source archive and test the checkout:
+checkout. First compare the binary and manifest with a fresh C build.
+Then create the source archive and test the checkout:
 
 ```sh
+python3 scripts/package_trial.py check "$(dirname "$trial")"
 python3 scripts/trial_source.py "$trial" "$work/source.tar.gz"
 python3 scripts/rebuild_trial.py "$trial"
 ```
@@ -32,6 +34,9 @@ python3 scripts/rebuild_trial.py "$trial"
 ```
 
 The offline check needs the same binary archive and its `.json` file.
+It checks the archive inventory, permissions, examples and version.
+It uses `readelf` to compare linked libraries and glibc requirements
+with the manifest and checks the local GCC, assembler, linker and Z3 versions.
 It builds the C seed, then two successive C and two successive direct
 stages. It compares files and permissions within each route and checks
 the C output against the trial. Each stage must reproduce the scanner

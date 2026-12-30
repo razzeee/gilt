@@ -9,10 +9,10 @@ import re
 import subprocess
 import tarfile
 
-from linux_manifest import GPL3_SHA256, check_archive, digest
+from linux_manifest import GPL3_SHA256, digest
 from linux_notices import NOTICE_PREFIXES
 from package_trial import ROOT, encode
-from trial_inputs import INPUTS
+from trial_inputs import INPUTS, check_trial
 from trial_stages import HOST
 
 
@@ -32,20 +32,20 @@ def sources(trial):
     for name in os.fsdecode(notices).split("\0"):
         if name != "LICENSE" and Path(name).name.upper().startswith(NOTICE_PREFIXES):
             raise ValueError(f"{name}: additional notices require review")
-    files = {"trial.json": raw, "REBUILD.md": (ROOT / "docs/rebuild-trial.md").read_bytes()}
+    def committed(name):
+        return subprocess.check_output([*git, "show", f"{revision}:{name}"], cwd=ROOT)
+
+    files = {"trial.json": raw, "REBUILD.md": committed("docs/rebuild-trial.md")}
     for script in ("rebuild_trial", "trial_inputs", "trial_stages", "linux_manifest"):
         name = f"scripts/{script}.py"
-        files[name] = (ROOT / name).read_bytes()
+        files[name] = committed(name)
     for name in sorted(INPUTS):
-        data = subprocess.check_output([*git, "show", f"{revision}:{name}"], cwd=ROOT)
+        data = committed(name)
         if hashlib.sha256(data).hexdigest() != manifest["inputs"][name]:
             raise ValueError(f"{name}: differs from trial revision")
         files[name] = data
     version = files["VERSION"].decode().strip()
-    binary = f"gilt-{version}-{HOST}"
-    if manifest["version"] != version or trial.name != binary + ".tar.gz":
-        raise ValueError("trial version mismatch")
-    check_archive(trial, Path(binary), manifest["entries"])
+    check_trial(trial, manifest, version, HOST)
     return f"gilt-{version}-source", files
 
 

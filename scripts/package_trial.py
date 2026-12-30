@@ -12,20 +12,16 @@ import tempfile
 
 import check_trial_capabilities as capabilities
 from compiler_version import read_version
-from linux_manifest import ABSOLUTE_PATH, BOOTSTRAP_FILES, check_archive, digest, output, reject_path, runtime
+from linux_manifest import ABSOLUTE_PATH, check_archive, digest, output, reject_path, runtime
 from trial_stages import HOST
-from trial_inputs import EXTRAS, GLIBC_MIN, INPUTS, TOOLS, check_runtime
+from trial_inputs import EXTRAS, FILES, INPUTS, TOOLS, check_runtime, measured_runtime, toolchain
 
 
 ROOT = Path(__file__).resolve().parents[1]
-FILES = TOOLS | EXTRAS | (set(BOOTSTRAP_FILES) - {"native_strings.c", "native_strings.h"})
 
 
 def runtime_fields(data, requirements):
-    floor = max((item["glibc_min"] for item in requirements),
-                key=lambda v: tuple(map(int, v.split("."))))
-    runtime = {"glibc_min": GLIBC_MIN, "glibc_required": floor,
-               "libraries": sorted({lib for item in requirements for lib in item["libraries"]})}
+    runtime = measured_runtime(requirements)
     check_runtime(runtime)
     return {"capabilities": data, "runtime": runtime}
 
@@ -60,9 +56,7 @@ def build(work, root):
     return {
         "name": "gilt", "version": version, "host": HOST, "revision": revision,
         "route": "c", "inputs": inputs, **runtime_fields(data, requirements),
-        "toolchain": {tool: output(tool, "--version").splitlines()[0]
-                      for tool in ("gcc", "as", "ld")}
-                     | {"z3": output(env["GILT_Z3"], "--version")},
+        "toolchain": toolchain(),
     }
 
 

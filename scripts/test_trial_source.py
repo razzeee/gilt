@@ -90,14 +90,41 @@ class MatchingSource(unittest.TestCase):
         rejected("bootstrap/byte_classes.in: trial input mismatch")
         self.assertEqual(table.read_bytes(), b"[]\n")
 
-    def test_conflicting_floor_fails_before_bootstrap(self):
+    def changed_trial(self, change):
         trial = self.work / self.trial.name
         trial.write_bytes(self.trial.read_bytes())
         manifest = json.loads(Path(f"{self.trial}.json").read_bytes())
-        manifest["capabilities"]["host"] = "GNU/Linux x86-64, glibc 2.17 or later"
+        change(manifest)
         Path(f"{trial}.json").write_bytes(trial_source.encode(manifest))
+        return trial
+
+    def test_conflicting_floor_fails_before_bootstrap(self):
+        trial = self.changed_trial(lambda m: m["capabilities"].update(host="GNU/Linux x86-64, glibc 2.17 or later"))
         with self.assertRaisesRegex(ValueError, "runtime floor"):
             rebuild_trial.validate(trial)
+
+    def test_checkout_rejects_changed_version_before_bootstrap(self):
+        trial = self.changed_trial(lambda m: m.update(version="2000.1.0"))
+        with self.assertRaisesRegex(ValueError, "version"):
+            rebuild_trial.validate(trial)
+
+    def test_missing_linked_dependency_fails_before_bootstrap(self):
+        trial = self.changed_trial(lambda m: m["runtime"].update(libraries=[]))
+        for check in (rebuild_trial.validate, trial_source.sources):
+            with self.subTest(check=check), self.assertRaisesRegex(ValueError, "runtime"):
+                check(trial)
+
+    def test_rebuild_requires_declared_tools(self):
+        trial = self.changed_trial(lambda m: m["toolchain"].pop("as"))
+        with self.assertRaisesRegex(ValueError, "toolchain"):
+            rebuild_trial.validate(trial)
+
+    def test_source_includes_rebuild_files_from_trial_revision(self):
+        manifest = json.loads((self.source / "trial.json").read_bytes())
+        for path in [self.source / "REBUILD.md", *self.source.glob("scripts/*.py")]:
+            name = "docs/rebuild-trial.md" if path.name == "REBUILD.md" else path.relative_to(self.source)
+            expected = subprocess.check_output(["git", "show", f"{manifest['revision']}:{name}"], cwd=ROOT)
+            self.assertEqual(path.read_bytes(), expected, name)
 
     def test_offline_rebuild(self):
         raw = Path(f"{self.trial}.json").read_bytes()
