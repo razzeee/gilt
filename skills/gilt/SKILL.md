@@ -294,6 +294,10 @@ contracts and require Z3.
 Put guides in `guides/*.md`. Link to an export with
 `[discount](#prices.discount)`. Use `gilt docs --include ../market` to
 search both packages offline. Repeat `--include` for more packages.
+Use `gilt docs --store DIR` to preview a new version against the primary
+package's trusted releases. With `--json`, read `exports[id].introduced`
+and `exports[id].history`. Without a store, the preview omits both fields.
+Share the versioned HTML link. Source links download the full module.
 Copy the whole `.gilt/docs` directory. `--json` covers one package and
 returns the original guide text under `guides`, keyed by project path.
 
@@ -316,6 +320,10 @@ exits 0. Exit 3 blocks a version recommendation even if the report lists
 a breaking change. For integer and boolean promises, check `witness.inputs`
 and `witness.allowed_by`. An `allowed_result` shows what a contract permits.
 The function body may never return that value.
+
+Run `gilt package bump --store DIR --json` to apply the minimum version.
+Check `updated` to see whether gilt changed `package.version` in `gilt.json`.
+Repeating the command against the same release and candidate writes nothing.
 
 Use `second/gilt-driver prove examples/broken.gilt --json` to inspect a failure.
 Standalone `prove` and single-file `build` report source errors with `source`, `start`,

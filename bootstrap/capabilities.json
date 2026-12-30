@@ -145,6 +145,12 @@
       "proof": "candidate verification, public layouts and scalar contract comparison",
       "limits": "Unsupported promises and inconclusive proofs block a version recommendation."
     },
+    "package bump [PROJECT] --store DIR": {
+      "formats": ["human", "json"],
+      "requires": ["Node.js", "Z3"],
+      "proof": "candidate verification, public layouts and scalar contract comparison",
+      "limits": "Only changes package.version after a complete comparison."
+    },
     "replay PROJECT [BUTTON ...]": {
       "formats": ["jsonl"],
       "requires": ["Node.js", "Z3 and sha256sum for live search"],

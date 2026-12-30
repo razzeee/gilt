@@ -6,11 +6,12 @@ program {
         print("gilt skills");
         print("gilt init DIR --app counter|checklist|catalog");
         print("gilt replay PROJECT [BUTTON ...]");
-        print("gilt docs [PROJECT] [--include PROJECT ...] [--open]");
-        print("gilt docs [PROJECT] [--json]");
+        print("gilt docs [PROJECT] [--store DIR] [--include PROJECT ...] [--open]");
+        print("gilt docs [PROJECT] [--store DIR] [--json]");
         print("gilt package api [PROJECT] [--json]");
         print("gilt package baseline [PROJECT] --store DIR [--json]");
         print("gilt package diff [PROJECT] --store DIR [--json]");
+        print("gilt package bump [PROJECT] --store DIR [--json]");
         print("gilt build PROJECT --target native [--target web] --out DIR [--json]");
         print("gilt build PROJECT --target web --out DIR [--json]");
         print("gilt build PROJECT --target server --out DIR [--json]");
@@ -59,6 +60,8 @@ program {
             print("open it with xdg-open. Use `gilt docs --json` for the public API and prose.");
             print("Add guides in `guides/*.md`. Repeat `--include PROJECT` for a shared HTML");
             print("preview. Copy the whole `.gilt/docs` directory to search offline.");
+            print("Use `gilt docs --store DIR` to preview a new version with release history.");
+            print("Read `exports[id].introduced` and `exports[id].history` with `--json`.");
             print("Check each export's proof status. Missing Z3 leaves proofs incomplete.");
             print("Use `package.examples` to map exports to exact same-file test IDs.");
             print("Write `test boundary { discount(50) == 50 }` with literal arguments and");
@@ -74,6 +77,10 @@ program {
             print("verification is incomplete, even if a known change requires a major bump.");
             print("Inspect `witness.allowed_by` for the revision that permits a call or result.");
             print("An `allowed_result` can break a guarantee even if the body never returns it.");
+            print("");
+            print("Run `gilt package bump --store DIR --json` to apply the minimum version.");
+            print("Check `updated` to see whether gilt changed `package.version` in `gilt.json`.");
+            print("Repeating the command against the same release and candidate writes nothing.");
             print("");
             print("## Try a file offline");
             print("");

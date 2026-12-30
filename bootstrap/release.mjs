@@ -1,6 +1,7 @@
 import {execFileSync, spawnSync} from "node:child_process";
-import {createHash} from "node:crypto";
-import {existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync} from "node:fs";
+import {createHash, randomUUID} from "node:crypto";
+import {closeSync, existsSync, fchmodSync, fsyncSync, mkdirSync, mkdtempSync, openSync, readFileSync,
+    readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {dirname, isAbsolute, join, normalize} from "node:path";
 import {fileURLToPath} from "node:url";
@@ -99,7 +100,7 @@ export function verifyCandidate(path) {
         const compiler = execFileSync(driver, ["--version"], {encoding: "utf8"}).trim();
         const record = {schema_version: 1, api, inputs, files, compiler, proof};
         checkEvidence(record, api.name, api.version);
-        verified.set(record, digest(JSON.stringify(record)));
+        verified.set(record, {root: project.root, digest: digest(JSON.stringify(record))});
         return record;
     } finally {
         rmSync(root, {recursive: true, force: true});
@@ -158,7 +159,7 @@ export function readHistory(store, name) {
 
 export function stageRelease(store, stage, candidate, expectedPrevious) {
     const bytes = Buffer.from(JSON.stringify(candidate));
-    if (verified.get(candidate) !== digest(bytes)) throw Error("missing or stale candidate verification");
+    if (verified.get(candidate)?.digest !== digest(bytes)) throw Error("missing or stale candidate verification");
     const {name, version} = candidate.api;
     const history = loadHistory(store, name);
     const previous = history.at(-1)?.record ?? null;
@@ -382,14 +383,48 @@ export function compareReleases(previous, candidate) {
         status: incomplete ? "incomplete" : "complete", exit: incomplete ? 3 : 0};
 }
 
-export function diff(args, json) {
-    const {candidate, latest} = releaseInputs(args, "diff");
+function updateVersion(candidate, version) {
+    const {root} = verified.get(candidate);
+    const original = candidate.inputs["gilt.json"];
+    const file = join(root, "gilt.json");
+    const updated = withPackageVersion(original, version);
+    const temporary = join(root, `.gilt.json.${randomUUID()}`);
+    const fd = openSync(temporary, "wx", 0o600);
+    try {
+        try {
+            writeFileSync(fd, updated);
+            fchmodSync(fd, statSync(file).mode & 0o777);
+            fsyncSync(fd);
+        } finally {
+            closeSync(fd);
+        }
+        if (realpathSync(file) !== file || !readFileSync(file).equals(Buffer.from(original)))
+            throw Error("gilt.json changed during verification");
+        renameSync(temporary, file);
+    } catch (error) {
+        rmSync(temporary, {force: true});
+        throw error;
+    }
+}
+
+export function comparePackage(command, args, json) {
+    const {candidate, latest} = releaseInputs(args, command);
     const report = compareReleases(latest, candidate);
+    if (command === "bump") {
+        report.updated = false;
+        if (!report.exit && report.minimum_version && report.version !== report.minimum_version) {
+            updateVersion(candidate, report.minimum_version);
+            report.version = report.minimum_version;
+            report.updated = true;
+        }
+    }
     if (json) console.log(JSON.stringify(report));
     else {
         const result = report.exit ? `incomplete, known bump: ${report.bump ?? "none"}` :
             [report.bump, report.minimum_version].filter(Boolean).join(" ");
         console.log(`${report.name}: baseline ${report.baseline ?? "none"}, ${result}`);
+        if (command === "bump")
+            console.log(`gilt.json: package.version ${report.updated ? "set to" : "remains"} ${report.version}`);
         for (const change of report.changes) {
             console.log(`${change.id}: ${change.reason} (${change.bump ?? "incomplete"})`);
             for (const side of ["old", "new"]) {

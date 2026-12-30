@@ -88,12 +88,145 @@ class PackageRelease:
         self.manifest.write_text(json.dumps(manifest))
 
     def save_baseline(self):
-        record = json.dumps(self.inspect_release()["candidate"]).encode()
-        (self.history.parent / "1.0.0.json").write_bytes(record)
+        candidate = self.inspect_release()["candidate"]
+        version = candidate["api"]["version"]
+        record = json.dumps(candidate).encode()
+        (self.history.parent / f"{version}.json").write_bytes(record)
         history = json.loads(self.history.read_text())
-        history["releases"].append({"version": "1.0.0", "sha256": hashlib.sha256(record).hexdigest()})
+        history["releases"].append({"version": version, "sha256": hashlib.sha256(record).hexdigest()})
         self.history.write_text(json.dumps(history))
         self.command = (self.tool, "package", "diff", *self.command[3:])
+
+    def test_docs_contract_history(self):
+        source = self.release_project()
+        self.save_baseline()
+        self.set_release_version("2.0.0")
+        for path in (source, self.manifest.parent / "contracts.json"):
+            path.write_text(path.read_text().replace("== x", ">= x"))
+        change, = self.inspect_release()["changes"]
+        self.assertEqual(change["reason"], "weaker result guarantee")
+        self.command = (self.tool, "docs", *self.command[3:])
+        docs = self.inspect_release()
+        symbol = docs["exports"]["main.identity"]
+        self.assertEqual(symbol["introduced"], "1.0.0")
+        self.assertEqual(symbol["history"], [dict(change, baseline="1.0.0", version="2.0.0")])
+        self.assertFalse((self.manifest.parent / ".gilt/docs").exists())
+        subprocess.run(self.command, check=True, capture_output=True, timeout=60)
+        html = (self.manifest.parent / ".gilt/docs/index.html").read_text()
+        for text in ("Introduced in 1.0.0", "weaker result guarantee", "Allowed result",
+                     "ensures (result == x)", "ensures (result &gt;= x)", "major"):
+            self.assertIn(text, html)
+
+    def test_docs_versioned_pages(self):
+        source = self.release_project()
+        original = source.read_bytes()
+        docs = (self.tool, "docs", *self.command[3:])
+        subprocess.run(docs, check=True, capture_output=True, timeout=60)
+        site = self.manifest.parent / ".gilt/docs"
+        frozen = {p.name: p.read_bytes() for p in site.glob("shop-1.0.0*")}
+        self.assertIn("shop-1.0.0.html", frozen)
+        self.assertIn("shop-1.0.0.json", frozen)
+        catalog = (site / "search.js").read_bytes()
+        self.save_baseline()
+        self.set_release_version("1.1.0")
+        source.write_text(installed_builds.IDENTITY + "\n" + installed_builds.IDENTITY.replace("identity", "copy"))
+        self.export_symbols("identity", "copy")
+        subprocess.run(docs, check=True, capture_output=True, timeout=60)
+        offline = shutil.copytree(site, self.work / "offline")
+        for file, data in frozen.items():
+            self.assertEqual((offline / file).read_bytes(), data)
+        self.assertNotEqual(catalog, (offline / "search.js").read_bytes())
+        for version, data in [("1.0.0", original), ("1.1.0", source.read_bytes())]:
+            page = f"shop-{version}.html"
+            html = (offline / page).read_text()
+            record = json.loads((offline / f"shop-{version}.json").read_bytes())
+            entry = record["exports"]["main.identity"]
+            self.assertIn(f'href="{page}#main.identity"', html)
+            self.assertIn(f'href="{entry["source"]}"', html)
+            self.assertEqual((offline / entry["source"]).read_bytes(), data)
+        self.assertEqual(record["exports"]["main.copy"]["introduced"], "1.1.0")
+        self.assertEqual(record["exports"]["main.copy"]["history"][0]["reason"], "export added")
+        self.assertEqual(record, json.loads(subprocess.check_output([*docs, "--json"])))
+        switches = subprocess.check_output(["node", "-e",
+            "const code = require('fs').readFileSync('search.js', 'utf8');"
+            "const versions = require('vm').runInNewContext(code + '\\nversionsFor');"
+            "console.log(JSON.stringify(['main.identity','main.copy'].map(id => versions('shop',id))))"],
+            cwd=offline)
+        identity, copy = json.loads(switches)
+        self.assertEqual([v["href"] for v in identity],
+                         ["shop-1.0.0.html#main.identity", "shop-1.1.0.html#main.identity"])
+        self.assertEqual(copy[0], {"version": "1.0.0", "href": None})
+        self.assertEqual(copy[1]["href"], "shop-1.1.0.html#main.copy")
+
+    def release_bytes(self):
+        return {p: p.read_bytes() for p in self.work.rglob("*") if p.is_file()}
+
+    def test_package_bump_initial(self):
+        source = self.release_project()
+        self.command = (self.tool, "package", "bump", source.parent, *self.command[4:])
+        self.set_release_version("0.3.8")
+        self.manifest.write_bytes(self.manifest.read_bytes().replace(b'"version": ', b'"version" :\r\n  ') + b"\r\n")
+        self.manifest.chmod(0o640)
+        expected = self.release_bytes()
+        expected[self.manifest] = expected[self.manifest].replace(b'"0.3.8"', b'"1.0.0"')
+        report = self.inspect_release()
+        self.assertEqual((report["bump"], report["version"], report["updated"]), ("initial", "1.0.0", True))
+        self.assertEqual(expected, self.release_bytes())
+        self.assertEqual(self.manifest.stat().st_mode & 0o777, 0o640)
+
+    def test_package_bump_levels(self):
+        source = self.release_project()
+        baseline = self.command
+        self.save_baseline()
+        self.set_release_version("1.2.3")
+        self.command = baseline
+        self.save_baseline()
+        self.command = (self.tool, "package", "bump", *baseline[3:])
+        self.set_release_version("9.9.9")
+        before = self.release_bytes()
+        self.assertFalse(self.inspect_release()["updated"])
+        self.assertEqual(before, self.release_bytes())
+        source.write_text(installed_builds.IDENTITY + "\n" + installed_builds.IDENTITY.replace("identity", "copy"))
+        path = self.manifest.parent / "contracts.json"
+        contracts = json.loads(path.read_text())
+        functions = contracts["src/main.gilt"]["functions"]
+        functions["copy"] = functions["identity"]
+        path.write_text(json.dumps(contracts))
+        for symbols, version in [(("identity",), "1.2.4"), (("identity", "copy"), "1.3.0"), (("copy",), "2.0.0")]:
+            self.export_symbols(*symbols)
+            self.set_release_version("9.9.9")
+            expected = self.release_bytes()
+            expected[self.manifest] = expected[self.manifest].replace(b"9.9.9", version.encode())
+            self.assertIn(f"package.version set to {version}", subprocess.check_output(self.command, text=True))
+            self.assertEqual(expected, self.release_bytes())
+            stat = self.manifest.stat()
+            report = self.inspect_release()
+            self.assertEqual((report["minimum_version"], report["updated"]), (version, False))
+            self.assertEqual(self.manifest.stat().st_ino, stat.st_ino)
+            self.assertEqual(self.manifest.stat().st_mtime_ns, stat.st_mtime_ns)
+            self.assertEqual(expected, self.release_bytes())
+
+    def test_package_bump_failures(self):
+        source = self.release_project()
+        self.command = (self.tool, "package", "bump", *self.command[3:])
+        self.set_release_version("0.1.0")
+        source.write_text(installed_builds.IDENTITY.replace("    x\n", "    7\n"))
+        before = self.release_bytes()
+        self.assertEqual(self.inspect_release(1)["status"], "failed")
+        self.assertEqual(before, self.release_bytes())
+        source.write_text(installed_builds.IDENTITY)
+        before = self.release_bytes()
+        project = self.manifest.parent
+        mode = project.stat().st_mode
+        try:
+            project.chmod(0o555)
+            if os.access(project, os.W_OK):
+                self.skipTest("directory permissions do not prevent writes")
+            failure = self.inspect_release(2)
+            self.assertIn("gilt.json", failure["diagnostics"][0]["message"])
+            self.assertEqual(before, self.release_bytes())
+        finally:
+            project.chmod(mode)
 
     def test_package_diff_content(self):
         source = self.release_project()
@@ -341,6 +474,10 @@ class PackageRelease:
         self.assertEqual(human.returncode, 3)
         for text in ("incomplete", "main.copy", "main.identity", "result == x", "result >= x", "unsupported"):
             self.assertIn(text, human.stdout)
+        self.command = (self.tool, "package", "bump", *self.command[3:])
+        before = self.release_bytes()
+        self.assertEqual(self.inspect_release(3), report | {"updated": False})
+        self.assertEqual(before, self.release_bytes())
 
     def test_package_diff_contract_helper(self):
         source = self.release_project()
