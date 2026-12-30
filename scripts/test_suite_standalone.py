@@ -49,6 +49,8 @@ class Standalone(unittest.TestCase):
         self.assertIn("test_package_trial.TrialPackage.test_relocated_trial", report["excluded"])
         self.assertIn("reference", output)
         self.assertIn("qualification", output)
+        for tool in ("grep", "chmod", "sha256sum", "touch"):
+            self.assertIn(tool, output)
         self.assertEqual(report["skips"], [])
 
     def test_removed_group(self):

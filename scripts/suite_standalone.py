@@ -32,7 +32,8 @@ def command(log, name, *args):
 
 def run(log, run_tests):
     print("standalone: doctor test, smoke, scanner generation, bootstrap, workflow checks, release fixtures")
-    print("requires: Python 3, Bash, GCC, Z3, Node.js, Clang, wasm-ld, Git, gh, ssh-keygen")
+    print("requires: Linux x86_64, Python 3, Bash, GCC, Z3, Node.js, Clang, wasm-ld, Git, gh, "
+          "ssh-keygen, grep, chmod, sha256sum, touch and the shell tools in doctor test")
     excluded = {"reference": "Rust compiler comparisons", "qualification": "candidate checks",
                 "benchmark": "retained evidence", **release_fixtures.OPT_IN}
     for name, reason in excluded.items():
