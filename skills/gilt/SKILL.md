@@ -282,6 +282,13 @@ under exactly one source root. Read public functions from `exports` and
 contract helpers from `definitions`. Inspection checks types without proving
 the contracts.
 
+Use `gilt docs` to write `.gilt/docs/index.html` or `gilt docs --open`
+to preview it with xdg-open. `gilt docs --json` returns the public API,
+leading `//!` module prose and `///` lines attached to exported functions.
+Read `exports[id].proof.status` for each function. A successful preview
+can include failed or incomplete proofs. Inline proofs use the current
+contracts and require Z3.
+
 Use `gilt package baseline --store DIR --json` with Node.js and Z3 to read
 the latest release and verify the whole candidate against its own contract
 map. Keep the trusted store outside the project. The command checks for a

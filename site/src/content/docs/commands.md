@@ -1186,7 +1186,9 @@ With the installed self-hosted compiler and Node.js, try this in a fresh directo
 ```sh
 mkdir src
 cat > src/prices.gilt <<'EOF'
+//! Prices and discounts.
 fn valid(x: u8) -> bool { x <= 50 }
+/// Return the discount percentage unchanged.
 fn discount(x: u8) -> u8 requires valid(x); ensures result == x; { x }
 EOF
 cat > gilt.json <<'EOF'
@@ -1218,6 +1220,33 @@ integer ranges and the ordered variants of `Option` and `Result`. The
 `definitions` map includes `prices.valid` because the precondition calls it.
 Inspection checks project types. Run `gilt verify` with reviewed contracts
 to check the promises.
+
+### Preview package documentation
+
+Run these commands in the package above:
+
+```sh
+gilt docs
+gilt docs --open
+gilt docs --json
+```
+
+The first command writes `.gilt/docs/index.html`. Copy the file to read
+it offline. `--open` also launches `xdg-open`. `--json` prints schema
+version 1 without writing the page. Both formats show `prices.discount`,
+its `u8` range of 0 through 255 and its `valid(x)` precondition.
+Source offsets count bytes, with the end excluded.
+
+Write the module overview on leading `//!` lines and put `///` lines
+directly above each public function. These lines describe the API in the
+author's words. Only the declared contract determines the proof obligation.
+
+Check `exports["prices.discount"].proof.status` even when the command
+succeeds. `verified` means the inline proof covered the current contract
+for every input of the declared types that satisfies the preconditions.
+`failed` reports a violation. `incomplete` means the preview could not
+establish the claim, for example because Z3 was unavailable. The preview
+does not compare the contract with a reviewed baseline.
 
 ### Check a package release candidate
 

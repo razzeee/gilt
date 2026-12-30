@@ -61,7 +61,7 @@ function readModule(root, file, module) {
                 body: source.subarray(first, last).toString(), calls: calls.map(i => names[i]),
                 contractCalls: contractCalls.map(i => names[i])});
         }
-        return entries;
+        return {entries, source};
     } catch (cause) {
         throw Error(`${file}: cannot resolve package contracts: ${cause.stderr || cause.message}`, {cause});
     } finally {
@@ -127,7 +127,7 @@ export function resolvePackage(path = ".") {
     const {name, version, exports: declarations} = metadata(manifest?.package);
     const files = projectFiles(root);
     const exports = {}, definitions = {}, types = {};
-    const modules = new Set();
+    const inputs = Object.create(null);
     for (const [index, {module, symbols}] of declarations.entries()) {
         const field = `package.exports[${index}]`;
         const matches = files.filter(file => manifest.sources.some(dir =>
@@ -135,9 +135,9 @@ export function resolvePackage(path = ".") {
         if (!matches.length) invalid(`${field}.module`, `unresolved module ${module}`);
         if (matches.length > 1) invalid(`${field}.module`, `ambiguous module ${module}: ${matches.join(", ")}`);
         const [file] = matches;
-        if (modules.has(file)) invalid(`${field}.module`, `duplicate module ${module} resolves to ${file}`);
-        modules.add(file);
-        const entries = readModule(root, file, module);
+        if (Object.hasOwn(inputs, file)) invalid(`${field}.module`, `duplicate module ${module} resolves to ${file}`);
+        const {entries, source} = readModule(root, file, module);
+        inputs[file] = source.toString();
         for (const [i, symbol] of symbols.entries()) {
             if (!entries.has(symbol)) invalid(`${field}.symbols[${i}]`, `unresolved export ${module}.${symbol} in ${file}`);
             const {body, calls, contractCalls, ...signature} = entries.get(symbol);
@@ -154,7 +154,7 @@ export function resolvePackage(path = ".") {
             addType(types, signature.returns);
         }
     }
-    return {root, manifest, files, api: {schema_version: 1, name, version, exports, types, definitions}};
+    return {root, manifest, files, inputs, api: {schema_version: 1, name, version, exports, types, definitions}};
 }
 
 export function showPromise(entry, prefix = "") {

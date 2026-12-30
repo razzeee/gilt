@@ -153,6 +153,7 @@ def check_guidance(data, response):
         "init counter --app counter",
         "replay counter increment increment",
         "package api --json",
+        "docs", "docs --json", "docs --open",
         "package baseline --store DIR --json",
         "package diff --store DIR --json",
         "init checklist --app checklist",
@@ -184,7 +185,9 @@ def check_operations(data):
         if not row["proof"] or not row["limits"] or not isinstance(row["requires"], list):
             raise ValueError(f"{name}: missing proof scope, limits or dependencies")
         formats = ["human"]
-        if name in ("init [PATH]", "check [PATH]", "test [PATH]", "verify [PATH]"):
+        if name == "docs [PROJECT]":
+            formats += ["json"]
+        elif name in ("init [PATH]", "check [PATH]", "test [PATH]", "verify [PATH]"):
             formats += ["json", "jsonl"]
         elif name.startswith(("package ", "check ", "test ", "prove ", "obligation ", "build PROJECT", "build SOURCE", "build --source",
                               "runtime SOURCE --verify")):
@@ -203,6 +206,7 @@ def check_operations(data):
         "skills": "none",
         "init [PATH]": "none",
         "init DIR --app counter|checklist|catalog": "none",
+        "docs [PROJECT]": "inline proof of current source contracts",
         "package api [PROJECT]": "types only",
         "package baseline [PROJECT] --store DIR": "project verification against candidate contracts",
         "package diff [PROJECT] --store DIR": "candidate verification and structural comparison",
@@ -254,6 +258,7 @@ def check_limits(data):
         "init [PATH]": "Create an edition 1 project with sample contracts and trusted examples.",
         "init DIR --app counter|checklist|catalog":
             "Create a new directory with the selected application and reviewed contracts.",
+        "docs [PROJECT]": "Edition 1 package exports only. Preview generation can succeed with failed or incomplete proofs.",
         "package api [PROJECT]": "Inspect explicit function exports of an edition 1 package with a stable semantic version.",
         "package baseline [PROJECT] --store DIR": "Read a trusted local history and check a candidate without publishing.",
         "package diff [PROJECT] --store DIR": "Changed promises or contract helpers leave the comparison incomplete.",
@@ -357,6 +362,7 @@ def check_requirements(data):
     requirements = {
         "verify [PATH]": ["Z3", git],
         "init DIR --app counter|checklist|catalog": ["Node.js"],
+        "docs [PROJECT]": ["Node.js", "Z3 for proofs", "xdg-open for --open"],
         "package api [PROJECT]": ["Node.js"],
         "package baseline [PROJECT] --store DIR": ["Node.js", "Z3"],
         "package diff [PROJECT] --store DIR": ["Node.js", "Z3"],
@@ -395,7 +401,7 @@ def check_unsupported(data):
                 if entry != "(no arguments)"}
     commands.update(entry.split()[0] for entry in compare_installed.STANDALONE
                     if entry.startswith(("bootstrap ", "rebuild ")))
-    commands.update(("replay", "package"))
+    commands.update(("replay", "package", "docs"))
     supported = {entry.split()[0] for entry in data["operations"]}
     commands.update(f"--cli-version 2 {name}" for name in compare_installed.VERSIONED)
     exact("installed commands", [*supported, *data["unsupported"]["unsupported-command"]], commands)

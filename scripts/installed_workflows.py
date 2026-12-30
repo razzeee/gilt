@@ -327,6 +327,7 @@ def command_cases():
     def usage(text):
         prefix = "gilt --version\ngilt -V\ngilt skills\ngilt init DIR --app counter|checklist|catalog\n"
         prefix += "gilt replay PROJECT [BUTTON ...]\n"
+        prefix += "gilt docs [PROJECT] [--open | --json]\n"
         prefix += "gilt package api [PROJECT] [--json]\n"
         prefix += "gilt package baseline [PROJECT] --store DIR [--json]\n"
         prefix += "gilt package diff [PROJECT] --store DIR [--json]\n"

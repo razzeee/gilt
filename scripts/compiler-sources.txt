@@ -7,6 +7,7 @@ bootstrap/baseline.gilt
 bootstrap/byte_classes.in
 bootstrap/compiler.gilt
 bootstrap/compiler.in
+bootstrap/docs.mjs
 bootstrap/driver.c
 bootstrap/driver.gilt
 bootstrap/editor.gilt
