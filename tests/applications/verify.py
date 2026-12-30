@@ -37,6 +37,11 @@ def build(driver, root):
                                        root / "build" / name, "--json"])
         (root / f"{name}.json").write_bytes(raw)
         report = json.loads(raw)
+        assert report == json.loads((root / "build" / name / "build.json").read_text())
+        for path, sha in report["inputs"].items():
+            assert digest(project / path) == sha, path
+        for path, sha in report["compiler"]["components"].items():
+            assert digest(driver.parent / path) == sha, path
         assert report["compiler"]["sha256"] == digest(driver)
         assert report["source_sha256"] == digest(project / "src/main.gilt")
         assert report["source_proof"]["status"] == "passed"

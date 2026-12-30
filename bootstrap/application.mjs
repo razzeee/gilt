@@ -1,6 +1,6 @@
 import {execFileSync} from "node:child_process";
 import {createHash} from "node:crypto";
-import {accessSync, constants, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync} from "node:fs";
+import {accessSync, constants, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {basename, dirname, join, relative, resolve} from "node:path";
 import {fileURLToPath} from "node:url";
@@ -13,6 +13,28 @@ const sha256 = bytes => createHash("sha256").update(bytes).digest("hex");
 
 function run(tool, ...args) {
     return execFileSync(join(stage, tool), args, {stdio: ["ignore", "pipe", "pipe"], maxBuffer: 16777216});
+}
+
+function verify(args, root, tmp) {
+    try {
+        return JSON.parse(run("gilt-driver", ...args, "--json"));
+    } catch (error) {
+        if (!error.stdout?.length) throw error;
+        const report = JSON.parse(error.stdout, (key, value) =>
+            tmp && typeof value === "string" && value.startsWith(tmp + "/") ? root + value.slice(tmp.length) : value);
+        const diagnostics = report.diagnostics ?? report.results.flatMap(({id, diagnostic, detail, code}) => {
+            if (!diagnostic) return detail ? [{code, message: detail}] : [];
+            const file = join(root, id);
+            const {start, end} = diagnostic;
+            const expression = start != null ? readFileSync(file).subarray(start, end).toString() : undefined;
+            return [{file, expression, ...diagnostic}];
+        });
+        const message = diagnostics.map(({source, file, start, end, expression, message, counterexample}) =>
+            [source ?? file, start != null && `bytes ${start}..${end}`, expression, message,
+             Object.entries(counterexample ?? {}).map(([k, v]) => `${k}=${v}`).join(", ")].filter(Boolean).join(": ")
+        ).join("\n");
+        throw Object.assign(Error(message || report.status), {report: {...report, diagnostics, exit: error.status}});
+    }
 }
 
 function diagnostic(file, source, start, end, message, code = "application") {
@@ -59,10 +81,12 @@ export function validateRows(rows, file) {
     return rows.map(({id, title, href}) => ({id, title, href}));
 }
 
-function collection(root, id) {
+function collection(root, id, inputs) {
     const file = join(root, `${id}.json`);
     if (realpathSync(file) !== file) throw Error(`expected a project-local list: ${file}`);
-    const {rows, statuses, compact, preferences, service, loading, failure} = JSON.parse(readFileSync(file, "utf8"));
+    const bytes = readFileSync(file);
+    inputs[`${id}.json`] = sha256(bytes);
+    const {rows, statuses, compact, preferences, service, loading, failure} = JSON.parse(bytes);
     if (preferences !== undefined && (compact === undefined || typeof preferences !== "string"
         || !/^[a-z][a-z0-9_-]{0,62}$/.test(preferences)))
         throw Error(`${file}: preferences needs an app identifier and a compact switch`);
@@ -73,11 +97,11 @@ function collection(root, id) {
     const {url, maxBytes, maxRows, timeoutMs} = service ?? {};
     if (!valid(url) || !URL.canParse(url) || new URL(url).href !== url ||
         !/^(?:http:\/\/127\.0\.0\.1:\d+|https:\/\/[a-z0-9.-]+(?::\d+)?)\/[a-zA-Z0-9/_-]*$/.test(url) ||
-        new URL(url).port === "0") throw Error(`${file}: expected a fixed HTTPS or loopback HTTP service URL`);
+        new URL(url).port === "0") throw Error(`${file}: service.url=${JSON.stringify(url)}: expected a fixed HTTPS or loopback HTTP service URL`);
     for (const [key, value, limit] of [["maxBytes", maxBytes, 1048576], ["maxRows", maxRows, 1024],
                                       ["timeoutMs", timeoutMs, 60000]]) {
         if (!Number.isInteger(value) || value < 1 || value > limit)
-            throw Error(`${file}: expected ${key} between 1 and ${limit}`);
+            throw Error(`${file}: service.${key}=${JSON.stringify(value)}: expected ${key} between 1 and ${limit}`);
     }
     if (!valid(loading) || !valid(failure)) throw Error(`${file}: expected loading and failure strings`);
     return {rows: [], statuses, compact, preferences, loading, failure, service: {url, maxBytes, maxRows, timeoutMs}};
@@ -117,7 +141,7 @@ export async function fetchRows({url, maxBytes, maxRows, timeoutMs}, query, sign
     }
 }
 
-function bindings(functions, bodies, file, source, root, targets) {
+function bindings(functions, bodies, file, source, root, targets, inputs) {
     const spans = new Map(bodies.trim().split("\n").map(line => {
         const [name, start, end] = line.split(" ");
         return [name, [+start, +end]];
@@ -150,8 +174,8 @@ function bindings(functions, bodies, file, source, root, targets) {
         const match = /^(text|button|switch|progress|row|column|notice|field|submit|list)_(.+)$/.exec(fn);
         if (!match) continue;
         const [, role, id] = match;
-        const inputs = role === "list" ? [state, "u64", "bool"] : role === "submit" ? [state, "bool"] : [state];
-        const type = expect(fn, inputs, output[role] ?? ["u8"]);
+        const parameters = role === "list" ? [state, "u64", "bool"] : role === "submit" ? [state, "bool"] : [state];
+        const type = expect(fn, parameters, output[role] ?? ["u8"]);
         if (controls.some(control => control.id === id)) invalid(fn, `duplicate control ${id}`);
         const parts = id.split("__");
         const leaf = parts.pop();
@@ -170,7 +194,7 @@ function bindings(functions, bodies, file, source, root, targets) {
         if (role === "list") {
             control.status = `status_${id}`;
             expect(control.status, [state, "u64"], ["u8"]);
-            Object.assign(control, collection(root, id));
+            Object.assign(control, collection(root, id, inputs));
         }
         controls.push(control);
     }
@@ -218,53 +242,51 @@ export function compileApplication(project, targets = ["native"]) {
         }))
             throw Error(`${application} is outside the project sources`);
         const source = readFileSync(file);
+        const inputs = {"gilt.json": sha256(manifest), [application]: sha256(source)};
         function scan(bytes) {
             const input = save("source.gilt", bytes);
-            checkServices(file, bytes, input, targets);
             const events = save("events", run("scan", input, "0", "0"));
             const tokens = save("tokens", run("project", "tokens", input, events));
             return {events, tokens};
         }
+        checkServices(file, source, file, targets);
         let {events, tokens} = scan(source);
         const pure = mode => run("pure", tokens, events, mode, "0", process.env.GILT_TOKEN_BYTES || "0").toString();
-        let code;
-        try {
-            code = pure("module");
-        } catch {
+        function generate(mode, policy) {
+            try { return pure(mode); } catch {}
             let trace;
             try { trace = pure("diagnose-js"); } catch (error) { trace = error.stdout.toString(); }
             const detail = trace.trim().split("\n").at(-1);
             if (!/^\d+ \d+ /.test(detail)) throw Error(`${file}: ${detail || "invalid application source"}`);
             const [start, end, ...reason] = detail.split(" ");
+            const base = source.length + 1;
+            if (policy && +start >= base)
+                throw diagnostic(join(root, "search.gilt"), policy, start - base, end - base, reason.join(" "));
             throw diagnostic(file, source, +start, +end, reason.join(" "));
         }
+        let code = generate("module");
         const {functions} = JSON.parse(pure("contracts"));
-        const model = bindings(functions, pure("bodies"), file, source, root, targets);
-        let searchProof;
+        const model = bindings(functions, pure("bodies"), file, source, root, targets, inputs);
+        let searchProof, policy;
         if (model.service) {
-            const policy = readFileSync(join(root, "search.gilt"));
+            const path = join(root, "search.gilt");
+            policy = readFileSync(path);
+            checkServices(path, policy, path, targets);
             const baseline = readFileSync(join(root, "search.contracts.json"));
-            const reviewed = JSON.parse(baseline).functions;
-            for (const [name, ...types] of [
-                ["issue_search", "u64", "bool"], ["start_epoch", "u64", "u64"],
-                ["start_active", "u64", "bool", "bool"], ["cancel_active", "bool", "bool"],
-                ["publish", "u64", "bool", "u64", "bool"], ["keep_active", "u64", "bool", "u64", "bool"],
-            ]) {
-                const signature = reviewed?.[name];
-                if (!signature || signature.returns !== types.pop() || signature.parameters.length !== types.length ||
-                    signature.parameters.some(([, type], i) => type !== types[i]) || signature.requires.length)
-                    throw Error(`search.contracts.json: invalid search decision ${name}`);
-            }
-            run("gilt-driver", "prove", save("search.gilt", policy), "--baseline",
-                save("search.contracts.json", baseline));
+            inputs["search.gilt"] = sha256(policy);
+            inputs["search.contracts.json"] = sha256(baseline);
+            if (sha256(baseline) !== "1a76b4632941f694da3042ec0fafa9192a0898e12f9ff8ad9ba584006d2e36e1")
+                throw Error(`${root}/search.contracts.json: restore the reviewed search contract from the catalog starter`);
+            verify(["prove", save("search.gilt", policy), "--baseline",
+                save("search.contracts.json", baseline)], root, tmp);
             searchProof = {status: "passed", source: "search.gilt", source_sha256: sha256(policy),
                 baseline_sha256: sha256(baseline)};
             ({events, tokens} = scan(Buffer.concat([source, Buffer.from("\n"), policy])));
-            code = pure("module");
+            code = generate("module", policy);
         }
         const module = readFileSync(join(stage, "scalar.mjs"), "utf8") + "\n" + code;
-        const native = targets.includes("native") ? pure("application-c") : undefined;
-        return {model, module, source, native, title: basename(root), application, manifest, searchProof};
+        const native = targets.includes("native") ? generate("application-c", policy) : undefined;
+        return {model, module, source, native, title: basename(root), application, manifest, searchProof, inputs};
     } finally {
         rmSync(tmp, {recursive: true, force: true});
     }
@@ -442,22 +464,26 @@ function build(project, args) {
     const root = realpathSync(project);
     const compiled = compileApplication(root, targets);
     const {application, source, manifest} = compiled;
-    let verification;
-    try {
-        verification = JSON.parse(run("gilt-driver", "verify", root, "--json"));
-    } catch (error) {
-        throw Error(`application verification failed: ${error.stdout?.toString().trim() || error.message}`);
-    }
+    const {inputs} = compiled;
+    const contracts = JSON.parse(manifest).verify?.contracts;
+    if (contracts) inputs[contracts] = sha256(readFileSync(join(root, contracts)));
+    const verification = verify(["verify", root], root);
+    for (const {phase, id} of verification.results)
+        if (phase === "proof") inputs[id] ??= sha256(readFileSync(join(root, id)));
     const proof = verification.results.find(row => row.phase === "proof" && row.id === application);
     if (proof?.status !== "passed") throw Error(`incomplete source proof for ${application}`);
-    if (!source.equals(readFileSync(join(root, application))) || !manifest.equals(readFileSync(join(root, "gilt.json"))))
+    if (Object.entries(inputs).some(([path, hash]) => sha256(readFileSync(join(root, path))) !== hash))
         throw Error("application changed during verification");
     const http = compiled.model.service;
     const report = {
+        inputs, title: compiled.title,
         compiler: {version: run("gilt-driver", "--version").toString().trim(),
+            components: Object.fromEntries(readdirSync(stage).filter(name =>
+                /^(application.*\.mjs|scalar\.(h|mjs|smt2)|http\.c|scan|project|projects|pure|driver|baseline|report|response|samples)$/.test(name))
+                .map(name => [name, sha256(readFileSync(join(stage, name)))])),
             sha256: sha256(readFileSync(join(stage, "gilt-driver")))},
         source: application, source_sha256: sha256(source),
-        source_proof: {status: proof.status},
+        source_proof: {status: proof.status, baseline_sha256: inputs[contracts]},
         search_proof: compiled.searchProof,
         targets: targets.map(target => {
             const {service, storage} = hosts.get(target);
@@ -513,8 +539,8 @@ if (process.argv[1] === runner) {
     } catch (error) {
         if (command === "build" && args.includes("--json")) {
             const issue = error.diagnostic ?? {code: "application", message: error.message};
-            console.log(JSON.stringify({status: "failed", exit: 2, diagnostics: [issue]}));
+            console.log(JSON.stringify(error.report ?? {status: "failed", exit: 2, diagnostics: [issue]}));
         } else console.error(`gilt: ${error.message}`);
-        process.exitCode = 2;
+        process.exitCode = error.report?.exit ?? 2;
     }
 }

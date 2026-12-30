@@ -2054,14 +2054,78 @@ process.on('beforeExit', () => {
             result = run(self.tool, "build", project, "--target", "web", "--out", self.out)
             self.assertEqual(result.returncode, 2, result)
             self.assertIn("results.json", result.stderr)
+            self.assertIn("service." + next(iter(invalid)), result.stderr)
             self.assertFalse(self.out.exists())
         path.write_text(json.dumps(dict(data, service=service)))
         policy = project / "search.gilt"
-        policy.write_text(policy.read_text().replace("active && ticket == epoch", "ticket == epoch"))
-        result = run(self.tool, "build", project, "--target", "web", "--out", self.out)
-        self.assertEqual(result.returncode, 2, result)
-        self.assertIn("publish", result.stderr)
-        self.assertFalse(self.out.exists())
+        original = policy.read_text()
+        build = [self.tool, "build", project, "--target", "web", "--out", self.out]
+        run(*build, check=True)
+        before = {p.name: p.read_bytes() for p in self.out.iterdir()}
+
+        def rejected(status, code, **kwargs):
+            result = run(*build, "--json", **kwargs)
+            report = json.loads(result.stdout)
+            self.assertEqual((result.returncode, report["status"]), (code, status), report)
+            issue = report["diagnostics"][0]
+            human = run(*build, **kwargs)
+            self.assertEqual(human.returncode, code)
+            self.assertIn(issue["message"], human.stderr)
+            self.assertEqual({p.name: p.read_bytes() for p in self.out.iterdir()}, before)
+            return issue, human.stderr
+
+        policy.write_text("import std.v1.file;\n" + original)
+        issue, _ = rejected("failed", 2)
+        self.assertEqual((issue["file"], issue["start"]), (str(policy), 7))
+        policy.write_text(original.replace("active && ticket == epoch", "ticket == epoch"))
+        issue, human = rejected("failed", 1)
+        self.assertEqual(issue["source"], str(policy))
+        self.assertEqual(issue["counterexample"], {"active": "0", "epoch": "0", "ticket": "0"})
+        self.assertIn("active=0", human)
+        self.assertEqual(policy.read_bytes()[issue["start"]:issue["end"]].decode(), issue["expression"])
+        policy.write_text(original)
+        solver = self.work / "solver"
+        solver.write_text('#!/bin/sh\nif [ "$1" = -version ]; then echo "Z3 version fixture"; else exit 124; fi\n')
+        solver.chmod(0o700)
+        issue, _ = rejected("incomplete", 2, env=dict(os.environ, GILT_Z3=str(solver)))
+        self.assertIn("timeout", issue["message"])
+        policy.write_text(original.replace("active && ticket == epoch", "true")
+                          .replace("result == (active && (ticket == epoch))", "true")
+                          .replace("active && !publish(epoch, active, ticket)", "active && ticket != epoch"))
+        baseline = project / "search.contracts.json"
+        baseline.write_text(baseline.read_text().replace("(result == (active && (ticket == epoch)))", "true"))
+        issue, _ = rejected("failed", 2)
+        self.assertIn("reviewed", issue["message"])
+
+    def test_application_source_counterexample(self):
+        project = shutil.copytree(ROOT / "examples/counter", self.work / "project")
+        source = project / "src/main.gilt"
+        source.write_text(source.read_text().replace("    1\n", "    2\n"))
+        build = [self.tool, "build", project, "--target", "web", "--out", self.out]
+        result = run(*build, "--json")
+        self.assertEqual(result.returncode, 1)
+        issue, = json.loads(result.stdout)["diagnostics"]
+        self.assertEqual(issue["counterexample"], {"count": "0"})
+        self.assertEqual(issue["expression"], "(result == 1)")
+        self.assertIn("count=0", run(*build).stderr)
+
+    def test_application_receipt_tracks_data(self):
+        project = shutil.copytree(ROOT / "examples/catalog", self.work / "project")
+        data = project / "results.json"
+        receipts = []
+        for i in range(2):
+            out = self.work / str(i)
+            result = run(self.tool, "build", project, "--target", "web", "--out", out, "--json", check=True)
+            report = json.loads(result.stdout)
+            self.assertEqual(report, json.loads((out / "build.json").read_text()))
+            for name in ("gilt.json", "results.json", "contracts.json", "src/main.gilt"):
+                self.assertEqual(report["inputs"][name], hashlib.sha256((project / name).read_bytes()).hexdigest())
+            for name in ("application.mjs", "application-web.mjs", "pure", "scalar.mjs"):
+                self.assertEqual(report["compiler"]["components"][name],
+                                 hashlib.sha256((self.tool.parent / name).read_bytes()).hexdigest())
+            receipts.append(report)
+            data.write_text(data.read_text().replace("Café de Flore", "Montmartre"))
+        self.assertNotEqual(*receipts)
 
     def test_catalog_compact_view_preserves_search(self):
         project = ROOT / "examples/catalog"
