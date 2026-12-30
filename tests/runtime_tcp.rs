@@ -26,7 +26,10 @@ const SOURCE: &str = "program {
 fn build(source: &str, prefix: &str, suffix: &str) -> tempfile::TempDir {
     let program = gilt::runtime::compile(source, false, None).unwrap();
     let mut services = vec!["clock", "stdin", "stdout"];
-    if source.contains("store.create") {
+    if source.contains("store.memfd") {
+        services.insert(1, "memfd");
+    }
+    if source.contains("store.create") || source.contains("store.memfd") {
         services.push("store");
     }
     services.push("tcp");
@@ -76,6 +79,171 @@ const REPLAY: &str = "program {
     let done=tcp.close(peer);
     assert(done.ok);
 }";
+
+#[test]
+fn memory_file_replays_the_same_ranges_with_and_without_sendfile() {
+    let source = REPLAY.replace("store.create", "store.memfd").replace(
+        "output.print(first.count",
+        "output.print(first.sendfile_count+left.sendfile_count+right.sendfile_count+last.sendfile_count);
+         output.print(first.count",
+    );
+    for (flags, expected) in [
+        ("", "14\n14\n"),
+        ("#define GILT_DISABLE_SENDFILE\n", "0\n14\n"),
+    ] {
+        let dir = build(
+            &source,
+            &format!("{flags}#define GILT_IO_PENDING_BYTES 10\n"),
+            "",
+        );
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port().into();
+        assert_eq!(
+            run(&dir, "127.0.0.1", port, 1_000_000_000, 1_000_000_000),
+            expected
+        );
+        assert_eq!(receive_once(&listener), b"a\0\xffba\0\xff\0\xffba\0\xffb");
+    }
+}
+
+#[test]
+fn large_file_fallback_reuses_the_append_buffer() {
+    let source = REPLAY.split_once("let frame=").unwrap().0.to_owned()
+        + "
+        let frame=store.memfd(196608); assert(frame.ok);
+        let i=0;
+        while i<49152 {
+            let added=store.append(frame,data,1,input.count); assert(added.ok);
+            i=i+1;
+        }
+        let sealed=store.seal(frame); assert(sealed.ok);
+        let end=clock.deadline_ns(arg(3));
+        let peer=tcp.connect(1,arg(2),end); assert(peer.ok);
+        let pass=0;
+        while pass<2 {
+            let fresh=clock.deadline_ns(arg(4));
+            let sent=tcp.write(peer,frame,3,196603,fresh);
+            assert(sent.ok && sent.count==196603);
+            output.print(sent.sendfile_count);
+            pass=pass+1;
+        }
+    }";
+    let inject = r#"
+#define _GNU_SOURCE
+#define GILT_IO_PENDING_BYTES 262144
+#include <sys/sendfile.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <errno.h>
+#include <stdlib.h>
+static ssize_t unavailable(int out,int in,off_t *pos,size_t size) {
+    int required=F_SEAL_WRITE|F_SEAL_GROW|F_SEAL_SHRINK|F_SEAL_SEAL;
+    int seals=fcntl(in,F_GET_SEALS);
+    if(seals<0 || (seals&required)!=required) abort();
+    errno=ENOSYS;
+    return -1;
+}
+static ssize_t bounded_read(int fd,void *buf,size_t size,off_t offset) {
+    if(size>65536) abort();
+    return pread(fd,buf,size,offset);
+}
+static void *bounded_malloc(size_t size) {
+    if(size>65536+1024) abort();
+    return malloc(size);
+}
+#define malloc bounded_malloc
+#define pread bounded_read
+#define sendfile unavailable
+"#;
+    let frame = b"a\0\xffb".repeat(49152);
+    for (flags, expected) in [(inject, "0\n0\n"), ("", "196603\n196603\n")] {
+        let dir = build(&source, flags, "");
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port().into();
+        let receiver = std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            listener
+                .accept()
+                .unwrap()
+                .0
+                .read_to_end(&mut bytes)
+                .unwrap();
+            bytes
+        });
+        assert_eq!(
+            run(&dir, "127.0.0.1", port, 1_000_000_000, 1_000_000_000),
+            expected
+        );
+        assert_eq!(receiver.join().unwrap(), frame[3..196606].repeat(2));
+    }
+}
+
+#[test]
+fn partial_sendfile_preserves_progress_deadline_and_transport_errors() {
+    let source = format!(
+        "{}
+        let sent=tcp.write(peer,frame,1,3,until);
+        output.print(sent.count); output.print(sent.sendfile_count);
+        output.print(sent.timeout); output.print(sent.reset); output.print(sent.host_error);
+        if sent.reset==0 {{
+            let fresh=clock.deadline_ns(1000000000);
+            let again=tcp.write(peer,frame,0,4,fresh);
+            assert(again.ok && again.sendfile_count==4);
+        }}
+    }}",
+        REPLAY
+            .split_once("let first=")
+            .unwrap()
+            .0
+            .replace("store.create", "store.memfd")
+    );
+    let inject = r#"
+#define _GNU_SOURCE
+#include <sys/socket.h>
+#include <sys/sendfile.h>
+#include <time.h>
+#include <errno.h>
+static int calls,buffered;
+static int test_clock(clockid_t id,struct timespec *ts) {
+    int status=clock_gettime(id,ts);
+    if(id==CLOCK_MONOTONIC && ((MODE==1 && calls) || (MODE==2 && buffered))) ts->tv_sec+=2;
+    return status;
+}
+static ssize_t test_sendfile(int out,int in,off_t *pos,size_t size) {
+    if(++calls==1) return sendfile(out,in,pos,1);
+    if(calls==2 && MODE!=1) {
+        if(MODE==3) shutdown(out,SHUT_WR);
+        else { errno=MODE==4?EIO:EOPNOTSUPP; return -1; }
+    }
+    return sendfile(out,in,pos,size);
+}
+static ssize_t test_send(int fd,const void *data,size_t size,int flags) {
+    if(++buffered==1) return send(fd,data,1,flags);
+    if(MODE==5) { errno=ECONNRESET; return -1; }
+    return send(fd,data,size,flags);
+}
+#define clock_gettime test_clock
+#define sendfile test_sendfile
+#define send test_send
+"#;
+    for (mode, expected, bytes) in [
+        (0, "3\n1\n0\n0\n0\n", &b"\0\xffba\0\xffb"[..]),
+        (1, "1\n1\n1\n0\n0\n", b"\0a\0\xffb"),
+        (2, "2\n1\n1\n0\n0\n", b"\0\xffa\0\xffb"),
+        (3, "1\n1\n0\n1\n0\n", b"\0"),
+        (4, "1\n1\n0\n0\n1\n", b"\0a\0\xffb"),
+        (5, "2\n1\n0\n1\n0\n", b"\0\xff"),
+    ] {
+        let dir = build(&source, &format!("#define MODE {mode}\n{inject}"), "");
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port().into();
+        assert_eq!(
+            run(&dir, "127.0.0.1", port, 1_000_000_000, 1_000_000_000),
+            expected
+        );
+        assert_eq!(receive_once(&listener), bytes);
+    }
+}
 
 #[test]
 fn replays_sealed_ranges_with_only_one_frame_of_pending_bytes() {

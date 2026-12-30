@@ -3287,6 +3287,19 @@ means the size or budget refused the request. `host_error` means the host
 could not allocate the storage or register cleanup. Test `ok` before use.
 The owner cannot be copied or reassigned.
 
+On Linux, `store.memfd(capacity)` creates an anonymous memory file with
+the same owner and operations. It reserves one handle, one allocation and
+the capacity plus `min(capacity,65536)` pending bytes. The runtime uses
+the extra space to batch appends and read sealed ranges. The build report
+lists both `memfd` and `store`. A host that cannot create a sealable file
+returns `host_error`.
+
+An append that fails to flush the buffer returns `host_error` and keeps
+the previous bytes and count. `store.seal` flushes the remaining bytes and
+asks Linux to prevent writes and size changes. If this first seal fails,
+the runtime closes the file and releases the owner. Check `ok` before
+trying to replay the message.
+
 `store.append` copies a range of a fixed `bytes` array. The last two
 arguments give its offset and length. `store.decimal` appends an unsigned
 base-ten number. `store.hex` appends two lowercase digits for a value
@@ -3653,6 +3666,21 @@ succeeds. An unsealed or released store or a range outside the message
 returns `invalid_data` with `count` zero. A failed send leaves the message
 intact. To resume on a usable connection, advance the offset by `count`
 and subtract `count` from the requested length.
+
+To run the example with a memory file, change the declaration to
+`let frame = store.memfd(5);`. Expect the same bytes. Each `tcp.write`
+starts Linux `sendfile` at the requested offset. If the kernel reports
+an unsupported transfer, the runtime reads the unsent suffix in chunks
+of at most 64 KiB and sends them on the same connection. Both paths use
+the deadline you supplied. For a separate time limit per pass, call
+`clock.deadline_ns` inside the loop before each write.
+
+`sent.count` includes every byte the socket accepted locally.
+`sent.sendfile_count` counts only those accepted through `sendfile`.
+For a nonempty successful write, equal counts mean the entire range used
+`sendfile`. To measure the buffered path alone, compile the generated C
+with `-DGILT_DISABLE_SENDFILE` and check that `sent.sendfile_count` is zero.
+Transport errors stop the write immediately.
 
 ### Fetch a bounded loopback response
 

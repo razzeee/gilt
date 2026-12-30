@@ -2939,7 +2939,7 @@ if(refusal_{at}==STORAGE_OK) {{
                 }
                 _ if module == "store" => matches!(
                     field.as_str(),
-                    "ok" | "count" | "invalid_state" | "size_limit"
+                    "ok" | "count" | "invalid_state" | "size_limit" | "host_error"
                 ),
                 _ if matches!(module, "tcp" | "tcp connection") => tcp::field(&field),
                 _ if module == "http" => matches!(

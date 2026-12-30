@@ -2,11 +2,15 @@
 #include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
+#ifdef GILT_STREAM_MEMFD
+#include <signal.h>
+#include <sys/sendfile.h>
+#endif
 
 typedef struct {
     int fd;
     U t_ok,t_count,t_invalid_data,t_closed,t_refused,t_reset,t_timeout;
-    U t_zero_progress,t_host_error,t_size_limit;
+    U t_zero_progress,t_host_error,t_size_limit,t_sendfile_count;
 } TcpResult;
 
 static TcpResult tcp_failure(int error,U count) {
@@ -104,8 +108,52 @@ static TcpResult tcp_write_array(const TcpResult *peer,const uint8_t *data,U cap
 }
 
 #ifdef GILT_STREAM_STORE
+#ifdef GILT_STREAM_MEMFD
+static TcpResult tcp_send_file(int fd,StoreData *data,U start,U size,U end,U *fast) {
+    U sent=0;
+#ifndef GILT_DISABLE_SENDFILE
+    while(sent<size) {
+        if(!remaining_ns(end)) return tcp_failure(ETIMEDOUT,sent);
+        off_t offset=start+sent;
+        ssize_t n=sendfile(fd,data->fd,&offset,size-sent);
+        if(n>0) *fast=sent+=n;
+        else if(!n) return (TcpResult){.t_count=sent,.t_zero_progress=1};
+        else if(errno==EINVAL || errno==ENOSYS || errno==EOPNOTSUPP) break;
+        else if(errno==EAGAIN || errno==EWOULDBLOCK) {
+            int error=tcp_wait(fd,end);
+            if(error) return tcp_failure(error,sent);
+        } else if(errno!=EINTR) return tcp_failure(errno,sent);
+    }
+#endif
+    while(sent<size) {
+        if(!remaining_ns(end)) return tcp_failure(ETIMEDOUT,sent);
+        ssize_t n=store_read(data,start+sent,size-sent);
+        if(n<0 && errno==EINTR) continue;
+        if(n<=0) return (TcpResult){.t_count=sent,.t_host_error=1};
+        TcpResult part=tcp_send(fd,data->bytes,n,end);
+        sent+=part.t_count;
+        if(!part.t_ok) {
+            part.t_count=sent;
+            return part;
+        }
+    }
+    return (TcpResult){.t_count=sent,.t_ok=1};
+}
+#endif
 static TcpResult tcp_write_store(const TcpResult *peer,const Store *owner,U start,U size,U end) {
-    return tcp_write(peer,store_range(owner,start,size),size,end,(IoCost){0});
+    if(peer->fd<0) return (TcpResult){.t_closed=1};
+    if(!store_range(owner,start,size)) return (TcpResult){.t_invalid_data=1};
+#ifdef GILT_STREAM_MEMFD
+    if(owner->data->fd>=0) {
+        if(!reserve_io((IoCost){0})) return (TcpResult){.t_size_limit=1};
+        U fast=0;
+        TcpResult result=tcp_send_file(peer->fd,owner->data,start,size,end,&fast);
+        result.t_sendfile_count=fast;
+        release_io((IoCost){0});
+        return result;
+    }
+#endif
+    return tcp_write(peer,owner->data->bytes+start,size,end,(IoCost){0});
 }
 #endif
 

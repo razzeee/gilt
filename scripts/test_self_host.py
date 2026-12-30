@@ -60,6 +60,14 @@ class SelfHost(PackageRelease, unittest.TestCase):
         check_stage(installed)
         cls.tool = installed.rename(cls.root / "second") / "gilt-driver"
 
+    def test_runtime_rejects_memory_files_before_publication(self):
+        self.source.write_text("program { import std.v1.store; let frame=store.memfd(1); }")
+        for backend in ("c", "direct"):
+            result = run(self.tool, "runtime", self.source, "--backend", backend, "--out", self.out)
+            self.assertEqual(result.returncode, 2, result)
+            self.assertIn("std.v1.store", result.stderr)
+            self.assertFalse(self.out.exists())
+
     def test_runtime_rejects_tcp_before_publication(self):
         self.source.write_text("program { import std.v1.tcp; import std.v1.clock; "
                                "import std.v1.store; let frame=store.create(1); "

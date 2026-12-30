@@ -335,6 +335,12 @@ fn mismatched_soname_prevents_publication_even_with_valid_pins() {
 
 #[test]
 fn native_arena_and_destination_store_share_the_reviewed_budget() {
+    for constructor in ["create", "memfd"] {
+        check_store_budget(constructor);
+    }
+}
+
+fn check_store_budget(constructor: &str) {
     let temp = fixture();
     let root = temp.path();
     fs::write(
@@ -345,11 +351,13 @@ fn native_arena_and_destination_store_share_the_reviewed_budget() {
         transform(a,b,n,cap,op,space,status);
         assert(status==0);
         let saved=store.append(frame,b,1,2); assert(saved.ok);
-    }",
+    }"
+        .replace("store.create", &format!("store.{constructor}")),
     )
     .unwrap();
     let report: Value = serde_json::from_str(&invoke(root, &["--out", "first"], true)).unwrap();
     assert_eq!(report["io_limits"]["allocations"], 2);
+    assert_eq!(report["io_limits"]["handles"], 2);
     let run = Command::new(root.join("first/program")).output().unwrap();
     assert!(run.status.success(), "{run:?}");
 }

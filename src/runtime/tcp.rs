@@ -4,6 +4,7 @@ pub(super) fn field(name: &str) -> bool {
     matches!(
         name,
         "ok" | "count"
+            | "sendfile_count"
             | "invalid_data"
             | "closed"
             | "refused"
@@ -60,9 +61,7 @@ impl Parser<'_> {
                 } else {
                     let data = self.peek().to_owned();
                     if !self.bytes.contains(&data) {
-                        return Err(
-                            self.error("expected a fixed bytes array or store.create owner")
-                        );
+                        return Err(self.error("expected a fixed bytes array or store owner"));
                     }
                     self.access(&data, self.tokens[self.i].start, Access::Read)?;
                     self.i += 1;

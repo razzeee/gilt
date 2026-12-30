@@ -22,6 +22,104 @@ fn run(body: &str, flags: &[&str]) -> Vec<u8> {
 }
 
 #[test]
+fn memory_file_errors_preserve_committed_bytes_and_release_failed_seals() {
+    let c = gilt::runtime::emit(
+        "program { import std.v1.store; import std.v1.stream;
+         let bad=store.memfd(70000); assert(bad.host_error);
+         let b=store.memfd(70000); assert(b.ok);
+         let h=store.hex(b,255); assert(h.ok);
+         let n=store.decimal(b,123); assert(n.ok);
+         bytes block[65536];
+         let failed=store.append(b,block,0,65536);
+         assert(failed.host_error && failed.count==5);
+         let sealed=store.seal(b); assert(sealed.ok && sealed.count==5);
+         let out=stream.write(b,0,5); assert(out.ok);
+         let done=store.release(b); assert(done.ok);
+         let i=0;
+         while i<2 {
+             let lost=store.memfd(70000); assert(lost.ok);
+             let added=store.hex(lost,1); assert(added.ok);
+             let end=store.seal(lost); assert(end.host_error && end.count==2);
+             let retry=store.seal(lost); assert(retry.invalid_state);
+             let read=stream.write(lost,0,1); assert(read.invalid_state);
+             i=i+1;
+         }
+         let next=store.memfd(70000); assert(next.ok);
+         let end=store.seal(next); assert(end.ok); }",
+    )
+    .unwrap();
+    let prefix = r#"
+#define _GNU_SOURCE
+#include <sys/mman.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <errno.h>
+#include <stdlib.h>
+static int opens,writes,last=-1;
+static int open_file(const char *name,unsigned flags) {
+    if(!opens++) return -1;
+    if(last>=0 && fcntl(last,F_GETFD)!=-1) abort();
+    last=memfd_create(name,flags);
+    if(opens==4 && fcntl(last,F_ADD_SEALS,F_SEAL_SEAL)) abort();
+    return last;
+}
+static ssize_t put(int fd,const void *p,size_t size,off_t pos) {
+    switch(++writes) {
+        case 1: if(size!=5 || pos) abort(); return pwrite(fd,p,2,pos);
+        case 2: case 4: errno=ENOSPC; return -1;
+        case 3: if(size!=5 || pos) abort(); break;
+        case 5: break;
+        default: abort();
+    }
+    return pwrite(fd,p,size,pos);
+}
+#define memfd_create open_file
+#define pwrite put
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.c");
+    let exe = dir.path().join("app");
+    fs::write(&path, format!("{prefix}{c}")).unwrap();
+    gilt::native::compile_runtime(&path, &exe, &dir.path().join("log")).unwrap();
+    let output = Command::new(exe).output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout, b"ff123");
+}
+
+#[test]
+fn memory_file_reserves_buffer_and_transfer_space() {
+    run(
+        "let large=store.memfd(65537); assert(large.size_limit);
+         let b=store.memfd(65536); assert(b.ok);
+         let h=store.hex(b,10); assert(h.ok);
+         let end=store.seal(b); assert(end.size_limit);
+         let read=stream.write(b,0,1); assert(read.invalid_state);
+         let next=store.memfd(65536); assert(next.ok);",
+        &["-DGILT_IO_PENDING_BYTES=131072", "-DGILT_IO_TRANSFERS=0"],
+    );
+}
+
+#[test]
+fn memory_file_replays_ranges_across_buffer_boundaries() {
+    let bytes = run(
+        "let b=store.memfd(131080); assert(b.ok);
+         let i=0;
+         while i<65540 { let h=store.hex(b,i%256); assert(h.ok); i=i+1; }
+         let end=store.seal(b); assert(end.ok && end.count==131080);
+         let out=stream.write(b,1,131078);
+         assert(out.ok && out.count==131078 && out.offset==131079);
+         let again=stream.write(b,65534,6); assert(again.ok);",
+        &[],
+    );
+    let mut expected = (0..65540)
+        .map(|i| format!("{:02x}", i % 256))
+        .collect::<String>();
+    expected.pop();
+    expected.push_str("ff0001");
+    assert_eq!(bytes, &expected.as_bytes()[1..]);
+}
+
+#[test]
 fn sealed_message_replays_exact_bytes() {
     let bytes = run(
         "bytes input[4]; input[1]=255;
@@ -132,8 +230,14 @@ fn owners_cannot_be_forged_copied_or_written_as_scalars() {
 
 #[test]
 fn review_pins_store_use_and_rejects_unsupported_builds() {
+    check_review("create", serde_json::json!(["store"]));
+    check_review("memfd", serde_json::json!(["memfd", "store"]));
+}
+
+fn check_review(operation: &str, services: serde_json::Value) {
     let dir = tempfile::tempdir().unwrap();
-    let source = "program { import std.v1.store; let b=store.create(1); assert(b.ok); }";
+    let source =
+        &format!("program {{ import std.v1.store; let b=store.{operation}(1); assert(b.ok); }}");
     fs::write(dir.path().join("app.gilt"), source).unwrap();
     let build = |out: &str, flags: &[&str]| {
         Command::new(env!("CARGO_BIN_EXE_gilt"))
@@ -147,7 +251,7 @@ fn review_pins_store_use_and_rejects_unsupported_builds() {
     assert!(ok.status.success(), "{ok:?}");
     let mut report: serde_json::Value = serde_json::from_slice(&ok.stdout).unwrap();
     assert_eq!(report["imports"], serde_json::json!(["std.v1.store"]));
-    assert_eq!(report["required_services"], serde_json::json!(["store"]));
+    assert_eq!(report["required_services"], services);
     assert_eq!(report["io_limits"]["allocations"], 1);
     assert_eq!(report["io_limits"]["transfers"], 1);
     assert_eq!(report["io_limits"]["pending_bytes"], u64::MAX);
@@ -157,7 +261,10 @@ fn review_pins_store_use_and_rejects_unsupported_builds() {
             .status
             .success()
     );
-    report["required_services"] = serde_json::json!([]);
+    report["required_services"]
+        .as_array_mut()
+        .unwrap()
+        .remove(0);
     fs::write(dir.path().join("changed.json"), report.to_string()).unwrap();
     for (flags, reason) in [
         (&["--review", "changed.json"][..], "required_services"),

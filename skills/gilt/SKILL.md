@@ -1265,6 +1265,14 @@ the requested range without charging the store's bytes twice. Unsealed
 or released owners and out-of-bounds ranges return `invalid_data` before
 any write. Short writes share the original deadline.
 
+For a Linux memory file, use `let frame = store.memfd(capacity);` with the
+same append, seal, write and release calls. Budget the capacity plus up to
+65536 bytes for buffering. A failed initial seal releases the owner. TCP
+uses `sendfile` and continues at the first unsent byte if the kernel lacks
+support. `sent.sendfile_count` is the part of `sent.count` accepted through
+`sendfile`. Create a fresh deadline before each pass that needs its own
+time limit.
+
 For a bounded GET, import `std.v1.http` and `std.v1.clock`. With
 `bytes data[64];` and a deadline `end`, bind
 `let r = http.get(1,data,64,4096,250,end);`. Pass a trusted `https://` URL

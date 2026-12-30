@@ -49,10 +49,14 @@ const CONSUMER: &str = r#"program {
 }"#;
 
 fn build() -> tempfile::TempDir {
+    build_with_store(CONSUMER, json!(["stdin", "stdout", "store"]))
+}
+
+fn build_with_store(source: &str, services: Value) -> tempfile::TempDir {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
     fs::create_dir(root.join("src")).unwrap();
-    fs::write(root.join("src/main.gilt"), CONSUMER).unwrap();
+    fs::write(root.join("src/main.gilt"), source).unwrap();
     let manifest = json!({"edition":1,"sources":["src"],
         "verify":{"contracts":"contracts.json","proof":"required"},
         "dependencies":[{"name":"pixelflut","path":"pixelflut"}]});
@@ -70,10 +74,7 @@ fn build() -> tempfile::TempDir {
     assert!(result.status.success(), "{result:?}");
     let report: Value = serde_json::from_slice(&result.stdout).unwrap();
     assert_eq!(report["imports"], json!(["std.v1.store", "std.v1.stream"]));
-    assert_eq!(
-        report["required_services"],
-        json!(["stdin", "stdout", "store"])
-    );
+    assert_eq!(report["required_services"], services);
     let module = &report["dependency_graph"]["packages"]["pixelflut"]["modules"]["frame"];
     assert_eq!(module["interface"]["imports"], json!(["std.v1.store"]));
     assert!(module["interface"]["runtime"]["encode"].is_array());
@@ -139,6 +140,18 @@ fn run(app: &tempfile::TempDir, args: [u64; 7], input: &[u8]) -> Vec<u8> {
 const IMAGE: [u8; 16] = [
     18, 171, 3, 0, 18, 171, 3, 1, 18, 171, 3, 254, 18, 171, 3, 255,
 ];
+
+#[test]
+fn encode_into_a_memory_file() {
+    let app = build_with_store(
+        &CONSUMER.replace("store.create", "store.memfd"),
+        json!(["memfd", "stdin", "stdout", "store"]),
+    );
+    assert_eq!(
+        run(&app, [2, 2, 9, 99, 64, 8, 0], &IMAGE),
+        b"PX 10 99 12ab0301\nPX 9 100 12ab03fe\nPX 10 100 12ab03\n"
+    );
+}
 
 #[test]
 fn encode_across_rows_and_blocks() {

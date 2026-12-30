@@ -1746,7 +1746,7 @@ int main(int argc,char **argv) {
 #elif defined(GILT_LIST_STDIN)
     if(stream_unavailable(STDIN_FILENO)) fail("read_lists requires readable stdin");
 #endif
-#if defined(GILT_STREAM_OUTPUT) || defined(GILT_TASKS)
+#if defined(GILT_STREAM_OUTPUT) || defined(GILT_TASKS) || (defined(GILT_STREAM_MEMFD) && defined(GILT_STREAM_TCP))
     if(signal(SIGPIPE,SIG_IGN)==SIG_ERR) fail("cannot handle broken pipes");
 #endif
 #ifdef GILT_STREAM_STDOUT

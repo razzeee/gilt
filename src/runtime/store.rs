@@ -8,7 +8,7 @@ impl Parser<'_> {
 
     pub(super) fn store_owner(&mut self) -> Parsed<String> {
         if !self.is_store() {
-            return Err(self.error("expected a store.create owner"));
+            return Err(self.error("expected a store.create or store.memfd owner"));
         }
         let name = self.peek().to_owned();
         self.i += 1;
@@ -26,13 +26,21 @@ impl Parser<'_> {
         let op = self.peek().to_owned();
         if !matches!(
             op.as_str(),
-            "create" | "append" | "decimal" | "hex" | "seal" | "release"
+            "create" | "memfd" | "append" | "decimal" | "hex" | "seal" | "release"
         ) {
-            return Err(self.error("expected store.create, append, decimal, hex, seal or release"));
+            return Err(
+                self.error("expected store.create, memfd, append, decimal, hex, seal or release")
+            );
         }
         self.i += 1;
         self.expect("(")?;
-        let (ty, kind, args) = if op == "create" {
+        let (ty, kind, args) = if matches!(op.as_str(), "create" | "memfd") {
+            if op == "memfd" {
+                self.services
+                    .transfers
+                    .entry("memfd")
+                    .or_insert((at, "store"));
+            }
             (
                 "Store __attribute__((cleanup(store_cleanup)))",
                 "store owner",
