@@ -189,6 +189,128 @@ class Dev(unittest.TestCase):
             "import unittest\nclass Sample(unittest.TestCase):\n" + cases)
         return Path(self.dev(tree, "printenv", "CARGO_TARGET_DIR").stdout.strip()) / "verification"
 
+    def clean_run(self, tree, cases="    def test_ok(self): pass\n"):
+        output = self.suite_fixture(tree, cases)
+        (tree / ".gitignore").write_text("__pycache__/\nevidence/\n")
+
+        def git(*args):
+            subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=t@example.org",
+                            *args], cwd=tree, env=self.env, check=True, capture_output=True)
+
+        git("add", ".")
+        git("commit", "-m", "Discovery tests")
+        self.dev(tree, "suite", "full")
+        path, = output.glob("*/summary.json")
+        return path, git
+
+    def test_reuse_full_after_merge(self):
+        self.install_tools()
+        for tree in (self.main, self.linked):
+            path, git = self.clean_run(tree, """
+    def test_once(self):
+        from pathlib import Path
+        (Path.home() / 'ran').touch(exist_ok=False)
+""")
+            git("branch", tree.name.replace(" ", "-") + "-side")
+            git("commit", "--allow-empty", "-m", "History only")
+            git("checkout", tree.name.replace(" ", "-") + "-side")
+            git("merge", "--no-ff", "-", "-m", "Merge")
+            result = self.dev(tree, "suite", "full", "--reuse", path, check=False)
+            self.assertEqual(result.returncode, 0, result)
+            self.assertIn("reuse", result.stdout)
+            self.assertEqual(list(path.parents[1].glob("*/summary.json")), [path])
+            (self.root / "ran").unlink()
+
+    def test_comparison_does_not_import_discovered_tests(self):
+        self.install_tools()
+        path, _ = self.clean_run(self.main, """
+    from pathlib import Path
+    (Path.home() / "imported").touch()
+    def test_ok(self): pass
+""")
+        marker = self.root / "imported"
+        marker.unlink()
+        self.dev(self.main, "suite", "full", "--reuse", path)
+        self.assertFalse(marker.exists())
+        (self.main / ".git/info/exclude").write_text("scripts/test_extra.py\n")
+        (self.main / "scripts/test_extra.py").touch()
+        self.reject_reuse(path, "selection")
+
+    def reject_reuse(self, path, *reasons):
+        run = self.dev(self.main, "suite", "full", "--reuse", path, check=False)
+        self.assertEqual(run.returncode, 1, run)
+        for reason in reasons:
+            self.assertIn(reason, run.stderr)
+        self.assertNotIn("Traceback", run.stderr)
+
+    def test_reuse_requires_original_complete_local_record(self):
+        self.install_tools()
+        path, _ = self.clean_run(self.main)
+        original = path.read_bytes()
+        report = json.loads(original)
+        for key, value in (("coverage", "failed"), ("tests", "failed"), ("capture", "incomplete"),
+                           ("unexpected_skips", ["test_sample.Sample.test_ok"]),
+                           ("profile", "standalone"), ("selection", []), ("tools", {}),
+                           ("version", True), ("revision", None), ("failures", ["failed"]),
+                           ("counts", dict(report["counts"], run=0))):
+            with self.subTest(key=key):
+                path.write_text(json.dumps({**report, key: value}))
+                self.reject_reuse(path, key)
+        for raw in (b"{", b"[]", b"null", original + b" "):
+            path.write_bytes(raw)
+            self.reject_reuse(path)
+        path.write_bytes(original)
+        self.reject_reuse(shutil.copy(path, self.root), "worktree")
+        path.with_name("tests.log").write_bytes(b"")
+        self.reject_reuse(path, "log")
+
+    def test_reuse_checks_inputs_and_tree(self):
+        self.install_tools()
+        evidence = self.main / "evidence/assurance-routing-v1"
+        evidence.mkdir(parents=True)
+        (evidence / "progress.json").write_text("{}")
+        (evidence / "public.json").write_text("[]")
+        compiler = self.executable(self.root / "compiler", "exit 0")
+        self.env["GILT_REFERENCE"] = str(compiler)
+        path, git = self.clean_run(self.main)
+        for item, reason in ((self.root / "z3", "z3"), (compiler, "reference"),
+                             (evidence / "public.json", "benchmark"),
+                             (self.main / "scripts/suite.py", "runner"),
+                             (self.main / "scripts/dev", "policy")):
+            with self.subTest(item=item):
+                original = item.read_bytes()
+                item.write_bytes(original + b"\n")
+                self.reject_reuse(path, reason)
+                item.write_bytes(original)
+        self.env["GILT_REQUIRE_WASM"] = "1"
+        (self.main / "new").touch()
+        self.reject_reuse(path, "environment", "dirty")
+        del self.env["GILT_REQUIRE_WASM"]
+        git("add", "new")
+        git("commit", "-m", "New tree")
+        self.reject_reuse(path, "tree")
+
+    def test_reuse_rejects_hidden_changes_and_unidentified_builds(self):
+        self.install_tools()
+        self.env["GILT_TEST_REPRODUCE"] = str(self.root / "missing")
+        path, git = self.clean_run(self.main)
+        self.reject_reuse(path, "GILT_TEST_REPRODUCE")
+        git("update-index", "--assume-unchanged", ".gitignore")
+        (self.main / ".gitignore").write_text("__pycache__/\n")
+        self.reject_reuse(path, "index")
+
+    def test_reuse_rejects_unknown_and_unstable_inputs(self):
+        self.install_tools()
+        self.env["GILT_REFERENCE"] = str(self.root / "missing")
+        path, _ = self.clean_run(self.main, """
+    def test_change(self):
+        from pathlib import Path
+        (Path.home() / "node").write_text("changed")
+""")
+        self.reject_reuse(path, "reference", "node")
+        self.executable(self.root / "node", "exit 0")
+        self.reject_reuse(path, "reference", "during")
+
     def test_full_discovery(self):
         for tree in (self.main, self.linked):
             output = self.suite_fixture(tree, """

@@ -104,6 +104,32 @@ class Qualification(unittest.TestCase):
         self.assertEqual(report["selection"], [])
         self.assertEqual(report["counts"]["run"], 0)
 
+    def test_reuse_requires_exact_revision_and_builds(self):
+        (self.tree / ".gitignore").write_text("target/\n__pycache__/\n")
+        self.git("add", ".gitignore")
+        self.git("commit", "-qm", "Ignore build outputs")
+        record = self.candidate()
+        self.qualify(0)
+        path, = (self.tree / "target/verification").glob("*/summary.json")
+
+        def compare():
+            return self.dev("qualification", "--reuse", path, "--archive", self.archive,
+                            "--receipt", self.receipt, "--revision", record["revision"],
+                            "--receipt-sha256", digest(self.receipt))
+
+        result = compare()
+        self.assertEqual(result.returncode, 0, result)
+        self.assertIn("independent host", result.stdout)
+        (self.root / "direct/driver").write_text("changed")
+        result = compare()
+        self.assertEqual(result.returncode, 1, result)
+        self.assertIn("candidate", result.stderr)
+        (self.root / "direct/driver").write_text("direct")
+        self.git("commit", "--allow-empty", "-qm", "Same tree")
+        result = compare()
+        self.assertEqual(result.returncode, 1, result)
+        self.assertIn("revision", result.stderr)
+
     def test_missing_direct_build(self):
         self.candidate()
         shutil.rmtree(self.root / "direct")
