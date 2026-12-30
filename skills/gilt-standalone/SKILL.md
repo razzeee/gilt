@@ -158,7 +158,9 @@ Use `.gilt` for sources. Preserve comments when editing by hand.
 The standalone formatter refuses files with comments.
 
 - `gilt check FILE` enumerates up to 65,536 inputs before preconditions
-  for bool, u8, i8, u16 and i16. `gilt test FILE` also runs examples.
+  for bool, u8, i8, u16, i16 and `Option<u8>`. One optional byte has
+  257 inputs: `None` and `Some(0)` through `Some(255)`.
+  `gilt test FILE` also runs examples.
 - `gilt check FILE --json` runs the same exhaustive check as `gilt check FILE`.
   `gilt check FILE --jsonl` checks types only.
 - `gilt --cli-version 2 check PATH` checks types only. Read the selected

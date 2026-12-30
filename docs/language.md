@@ -588,20 +588,24 @@ fields from a value of the same type. The original value stays unchanged.
 Select a field with `item.count`. For records of the same type, `==` compares
 every field by name and `!=` negates that comparison.
 
-Run `gilt samples examples/inventory_item.gilt` with the production compiler.
+Run `gilt samples examples/inventory_item.gilt` with the production compiler
+or `stage/gilt-driver samples examples/inventory_item.gilt` with a standalone
+stage. Both run the `inventory` example.
 It checks both field orders, the new count, the preserved SKU and the original
 count. It makes no claim about other inputs. Project `check` and `test`, `fmt`
 and single-file editor navigation and rename support these records.
 
-Run `gilt prove examples/inventory_item.gilt` to see why `restock` needs
+With the production compiler, run `gilt prove examples/inventory_item.gilt` to see why `restock` needs
 a precondition. A count of 255 makes the increment overflow. Add
 `requires item.count < 255;` to both functions. In `restock`, add
 `ensures result.count == item.count + 1 && result.sku == item.sku;`
 after the precondition. Run `gilt prove` again to check the increment and the unchanged
 SKU for every admitted item. Exhaustive checks multiply field counts and
 add case counts before filtering inputs. This example exceeds the 65,536
-input limit because the SKU is a `u64`. The standalone compiler and ABI v1
-do not support records. The [native runtime ABI](#native-runtime-abi) accepts
+input limit because the SKU is a `u64`. The standalone compiler supports
+`fmt`, `samples`, project `check` and project `test` for records with integer,
+Boolean and nested record fields. Standalone proofs and ABI v1 do not
+support records. The [native runtime ABI](#native-runtime-abi) accepts
 records. Browser records use their own syntax.
 
 ### Direct tail calls
@@ -665,8 +669,14 @@ Match every case exactly once. Only the selected arm runs. The production
 interpreter supports examples and exhaustive checks. Run
 `gilt test examples/inventory-error.gilt` to check all 513 inputs per
 function and run the two examples. Use `gilt prove` for contracts over
-matched payloads, including nested records. Native ABI v1,
-workspace imports and the standalone compiler do not support named enums.
+matched payloads, including nested records. Native ABI v1 and workspace
+imports do not support named enums.
+
+Run `stage/gilt-driver samples examples/inventory-error.gilt` with the
+standalone compiler. The two examples distinguish cases with equal payloads
+and check that division in an unselected arm never runs. This command
+does not enumerate inputs. Use the production compiler for exhaustive
+checks and proofs over named enums.
 
 ### Nested values
 

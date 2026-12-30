@@ -2,7 +2,7 @@
   "schema_version": 1,
   "host": "GNU/Linux x86-64, glibc 2.44 or later, /proc/self/exe and /proc/self/fd. Solver and hash timeouts need pidfd_open.",
   "exhaustive": {
-    "types": ["bool", "u8", "i8", "u16", "i16"],
+    "types": ["bool", "u8", "i8", "u16", "i16", "Option<u8>"],
     "inputs_before_preconditions": 65536
   },
   "budgets": {

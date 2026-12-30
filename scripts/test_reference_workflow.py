@@ -83,8 +83,8 @@ test formatting_uses_the_first_supported_position_encoding ... ok
         self.assertIn("runtime inc.gilt --backend c --out app", commands)
 
     def test_exact_tagged_identity_parity_needs_no_exception(self):
-        name = "unsupported exhaustive domain"
-        steps = dict(check_reference.cases())[name]
+        name = "check Option<u8> identity"
+        steps = dict(check_reference.cases())[name][:1]
         with tempfile.TemporaryDirectory() as work, patch.object(check_reference, "cases", return_value=[(name, steps)]):
             reference = Path(work) / "reference"
             standalone = Path(work) / "standalone"
@@ -98,7 +98,18 @@ echo '{"schema_version":1,"evidence_kind":"exhaustive-verification","status":"pa
             with self.assertRaisesRegex(ValueError, r"stdout.functions\[0\].admitted_inputs: expected 257, actual 256"):
                 check_reference.compare(reference, standalone)
 
-    def test_alpha_difference_requires_the_recorded_refusal(self):
+    def test_optional_byte_witnesses_cover_each_input_once(self):
+        steps = dict(check_reference.cases())["check Option<u8> identity"]
+        rows = [issue["counterexample"]["x"] for step in steps[2:] for issue in step.stdout["diagnostics"]]
+        self.assertEqual(rows, [{"case": "None", "payload": None}] +
+                         [{"case": "Some", "payload": n} for n in range(256)])
+        self.assertEqual(steps[1].stdout["diagnostics"][0]["counterexample"]["x"], rows[-1])
+        reports = [{"argv": ["gilt", *s.command.split()], "exit": s.code, "stderr": "",
+                    "stdout": json.dumps(s.stdout)} for s in steps]
+        self.assertTrue(check_reference.workflows.matches(reports, steps))
+        self.assertFalse(check_reference.workflows.matches(reports[:-1], steps))
+
+    def test_comparison_requires_the_advertised_optional_byte_domain(self):
         with tempfile.TemporaryDirectory() as work:
             root = Path(work)
             script = Path(__file__).with_name("check_reference.py")
@@ -114,7 +125,7 @@ echo '{"schema_version":1,"evidence_kind":"exhaustive-verification","status":"pa
             result = subprocess.run(command, env=dict(os.environ, PYTHONPATH=str(script.parent)), cwd=root,
                                     capture_output=True, text=True)
             self.assertEqual(result.returncode, 1)
-            self.assertIn("unsupported exhaustive domain", result.stderr)
+            self.assertIn("Option<u8>", result.stderr)
 
     def test_shared_false_success_fails_the_reviewed_contract(self):
         with tempfile.TemporaryDirectory() as work:

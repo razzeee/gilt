@@ -457,7 +457,7 @@ def check_constraints(data):
         raise ValueError(f"expected host: {host}")
     constraints = {
         "exhaustive": {
-            "types": ["bool", "u8", "i8", "u16", "i16"],
+            "types": ["bool", "u8", "i8", "u16", "i16", "Option<u8>"],
             "inputs_before_preconditions": 65536,
         },
         "timeout_ms": {"minimum": 0, "maximum": 60000, "default": 10000},

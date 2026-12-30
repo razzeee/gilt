@@ -44,6 +44,7 @@ program {
     let text_length[];
     let strings = 0;
     let row[5];
+    let field_slot[];
     lines(2) {
         let i = 0;
         let j = 0;
@@ -56,6 +57,7 @@ program {
             j = j+1;
         }
         let code = row[0];
+        if code == 14 { field_slot[nodes] = row[1]; }
         if code == 13 {
             points[point_count] = row[1];
             point_count = point_count+1;
@@ -100,7 +102,7 @@ program {
                         next[root] = root+row[1];
                         lo[root] = row[2];
                         hi[root] = row[3];
-                    } else { if code != 11 && code != 12 && code != 13 {
+                    } else { if code != 11 && code != 12 && code != 13 && code != 14 {
                         op[nodes] = code;
                         owner[nodes] = f;
                         operand[nodes] = row[1];
@@ -110,7 +112,7 @@ program {
                             operand[nodes] = strings;
                             strings = strings+1;
                         }
-                        if code == 5 { operand[nodes] = root+row[1]; }
+                        if code == 5 || code == 284 { operand[nodes] = root+row[1]; }
                         child[nodes] = root+row[2];
                         degree[nodes] = row[3];
                         limit[nodes] = row[4];
@@ -122,6 +124,11 @@ program {
         }
     }
     let stack[];
+    let fields[];
+    let signs[];
+    let tags[];
+    let records[];
+    let allocated = 1;
     let cursor[];
     let clause[];
     let stepped[];
@@ -350,7 +357,8 @@ program {
                     }
                     if second[p] { radix = radix+second[p]+1; }
                 }
-                if second[p] { unsupported[test] = 1; }
+                let optional_byte = bound[p] == 0 && second[p] == 255;
+                if second[p] && optional_byte == 0 { unsupported[test] = 1; }
                 if radix == 0 || total > maximum/radix {
                     total = maximum;
                 } else {
@@ -363,8 +371,11 @@ program {
                         if input_minus[p] { input[p] = bound[p]+1-input[p]; }
                         else { input[p] = input[p]-(bound[p]+1); }
                     }
-                    arg_value[p] = input[p];
-                    value[nodes+1+(p-operand[test])] = input[p];
+                    arg_tag[p] = optional_byte && input[p] != 0;
+                    arg_value[p] = input[p]-arg_tag[p];
+                    let slot = nodes+1+(p-operand[test]);
+                    value[slot] = arg_value[p];
+                    tag[slot] = arg_tag[p];
                 }
                 p = p+1;
             }
@@ -459,7 +470,7 @@ program {
                     }
                 }
             } else {
-                let branch = code == 26982 || code == 4;
+                let branch = code == 26982 || code == 4 || code == 283;
                 let skip = 0;
                 if k == 1 {
                     skip = (code == 9766 && value[a] == 0) || (code == 31868 && value[a] == 1);
@@ -467,8 +478,15 @@ program {
                 if k < degree[n] && skip == 0 {
                     push = a+k+1;
                     if branch && k == 1 {
-                        if code == 4 { push = b+tag[a]+1; } else { push = b+(value[a] == 0)+1; }
-                        cursor[n] = 2;
+                        if code == 283 {
+                            let j = b;
+                            while j < a+degree[n] && field_slot[j] != tags[value[a]+1] { j = j+1; }
+                            assert(j < a+degree[n]);
+                            push = j+1;
+                        } else {
+                            if code == 4 { push = b+tag[a]+1; } else { push = b+(value[a] == 0)+1; }
+                        }
+                        cursor[n] = degree[n]-1;
                     }
                 } else {
                     big[n] = 0;
@@ -476,6 +494,60 @@ program {
                     tag[n] = 0;
                     let copy = 0;
                     if code == 256 || code == 257 { value[n] = id; }
+                    if code == 284 {
+                        value[n] = fields[value[id]+1];
+                        minus[n] = signs[value[id]+1];
+                    }
+                    if code == 280 || code == 282 {
+                        let base = allocated;
+                        if code == 282 {
+                            tags[base+1] = id;
+                            fields[base+1] = 0;
+                            signs[base+1] = 0;
+                            if degree[n] {
+                                fields[base+1] = value[a];
+                                signs[base+1] = minus[a];
+                            }
+                            id = 1;
+                        }
+                        allocated = allocated+id+1;
+                        let j = 0;
+                        if code == 280 && degree[n] && field_slot[a+degree[n]-1] == 0 {
+                            let original = value[a+degree[n]-1];
+                            while j < id {
+                                j = j+1;
+                                fields[base+j] = fields[original+j];
+                                signs[base+j] = signs[original+j];
+                                tags[base+j] = tags[original+j];
+                            }
+                        }
+                        j = 0;
+                        while code == 280 && j < degree[n] && field_slot[a+j] {
+                            let slot = base+field_slot[a+j];
+                            fields[slot] = value[a+j];
+                            signs[slot] = minus[a+j];
+                            tags[slot] = tag[a+j];
+                            j = j+1;
+                        }
+                        let prior = records[id];
+                        let same = 0;
+                        while prior && same == 0 {
+                            same = 1;
+                            j = 1;
+                            while j <= id && same {
+                                same = fields[base+j] == fields[prior+j] && signs[base+j] == signs[prior+j] && tags[base+j] == tags[prior+j];
+                                j = j+1;
+                            }
+                            if same == 0 { prior = fields[prior]; }
+                        }
+                        if same { value[n] = prior; allocated = base; }
+                        else { fields[base] = records[id]; records[id] = base; value[n] = base; }
+                    }
+                    if code == 281 {
+                        value[n] = fields[value[a]+id];
+                        minus[n] = signs[value[a]+id];
+                        tag[n] = tags[value[a]+id];
+                    }
                     if code == 273 {
                         let x = value[a]%2147483648;
                         let e = x/8388608;
@@ -713,7 +785,7 @@ program {
                         value[n] = value[a];
                         minus[n] = minus[a];
                     }
-                    if degree[n] == 2 && code != 2 && code != 9766 && code != 31868 && (code < 261 || code > 263) {
+                    if degree[n] == 2 && code != 2 && code != 280 && code != 283 && code != 9766 && code != 31868 && (code < 261 || code > 263) {
                         let x = value[a];
                         let y = value[b];
                         let arithmetic = code == 43 || code == 45 || code == 42 || code == 47 || code == 37;
@@ -1251,7 +1323,7 @@ program {
                     while i < stop[name_id] { emit(data[i]); i = i+1; }
                     emit(96);
                     if issue == 1 {
-                        if unsupported[id] { write(" has a tagged input; exhaustive check supports bool, u8, i8, u16 and i16 inputs"); }
+                        if unsupported[id] { write(" has an unsupported input; exhaustive check supports bool, u8, i8, u16, i16 and Option<u8> inputs"); }
                         else { write(" exceeds the 65536-input exhaustive verification limit; use `gilt prove` for symbolic verification"); }
                     }
                     if issue == 2 { write(" admits no inputs; refusing vacuous verification"); }
@@ -1268,9 +1340,15 @@ program {
                         let i = param_start[p];
                         while i < param_stop[p] { emit(data[i]); i = i+1; }
                         emit(34); write(":");
-                        if bound[p] == 1 {
+                        if second[p] {
+                            write("{"); emit(34); write("case"); emit(34); write(":"); emit(34);
+                            if input[p] { write("Some"); } else { write("None"); }
+                            emit(34); write(","); emit(34); write("payload"); emit(34); write(":");
+                            if input[p] { write(input[p]-1); } else { write("null"); }
+                            write("}");
+                        } else { if bound[p] == 1 {
                             if input[p] { write("true"); } else { write("false"); }
-                        } else { if input_minus[p] { write("-"); } write(input[p]); }
+                        } else { if input_minus[p] { write("-"); } write(input[p]); } }
                         p = p+1;
                     }
                     write("}");
