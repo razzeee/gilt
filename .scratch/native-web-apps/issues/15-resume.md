@@ -6,7 +6,7 @@
 
 **Blocked by:** 12: Navigate search history; 14: Serve live search results
 
-**Status:** ready-for-agent
+**Status:** in-progress
 
 - [ ] Delay startup, edit the field and verify focus, selection, text and server results survive activation without a second fetch.
 - [ ] Navigate back and forward, remount and submit. Confirm one request per action and no duplicate handlers.
