@@ -312,7 +312,7 @@ def verification_cases():
 
 
 BUILD_USAGE = ("gilt: expected build (SOURCE --baseline FILE | --source ID [--trusted-ref REF]) --out DIR "
-               "[--target native|web|wasm|all]... [--backend c|direct] [--emit exe|object|staticlib|module] "
+               "[--target native|web|wasm|all]... [--backend c|direct] [--emit exe|object|staticlib|sharedlib|module] "
                "[--require-replay FILE [--replay-timeout-ms N]] "
                "[--require-translation-validation [--translation-timeout-ms N]] [--json]\n")
 
@@ -421,11 +421,11 @@ def command_cases(producer):
         if text.count(library) != 1:
             return False
         text = text.replace(library, "[--verify [--baseline FILE]]")
-        emits = "[--emit exe|object|staticlib|module]"
+        emits = "[--emit exe|object|staticlib|sharedlib|module]"
         if text.count(emits) != 1:
             return False
         text = text.replace(emits, "[--emit exe|object|module]")
-        modules = "gilt runtime SOURCE --emit module --out DIR\n"
+        modules = "gilt runtime SOURCE --emit module --out DIR\ngilt runtime SOURCE --emit sharedlib --out DIR\n"
         if text.count(modules) != 1:
             return False
         text = text.replace(modules, "")
@@ -461,6 +461,7 @@ native module unsupported
 web module javascript missing node
 web exe unsupported
 wasm module c missing clang, missing wasm-ld, missing node
+native sharedlib direct missing ld
 wasm exe unsupported
 """
     production = """verification missing missing-z3

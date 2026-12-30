@@ -1,38 +1,83 @@
 program {
-    if arg_is(1,"targets") {
-        print("tools listed 9");
-        print("GILT_Z3 z3");
-        print("CC gcc");
-        print("- node");
-        print("- clang");
-        print("- wasm-ld");
-        print("- node");
-    }
-    if arg_is(1,"listed") {
-        print("exit 0");
-        let tool = 0;
-        lines(12) {
-            if tool == 0 { write("verification "); }
-            if tool == 1 {
-                print("translation validation native exe direct linux-x86-64-u8-v1");
-                print("JSON baseline available");
-                write("native exe c ");
+    let message[];
+    if arg_is(1,"translationError") {
+        print("exit 2");
+        write("gilt: ");
+        let arg_index = 0;
+        lines(5) {
+            if arg_index > 1 {
+                if arg_index > 2 { emit(10); }
+                let j = 0;
+                while j < length { emit(byte(j)); j = j+1; }
             }
-            if tool == 2 {
-                print("native object direct available x86_64-linux-sysv-gilt-v1");
-                print("native staticlib direct available x86_64-linux-sysv-gilt-v1");
-                print("native exe direct available x86_64-linux");
-                print("native module unsupported");
-                write("web module javascript ");
-            }
-            if tool == 3 { print("web exe unsupported"); write("wasm module c "); }
-            if byte(0) == 49 { write("available "); } else { write("missing "); }
-            let i = 1;
-            while i < length { emit(byte(i)); i = i+1; }
-            if tool == 3 || tool == 4 { write(", "); } else { emit(10); }
-            tool = tool+1;
+            arg_index = arg_index+1;
         }
-        print("wasm exe unsupported");
+        write(": ");
+        let count = 0;
+        lines(7) {
+            count = 0;
+            while count < length { message[count] = byte(count); count = count+1; }
+        }
+        let lo = 0;
+        let hi = 0;
+        let i = 0;
+        while i < count && message[i] != 32 { lo = lo*10+(message[i]-48); i = i+1; }
+        i = i+1;
+        while i < count && message[i] != 32 { hi = hi*10+(message[i]-48); i = i+1; }
+        i = i+1;
+        if i < count {
+            while i < count { emit(message[i]); i = i+1; }
+            write(" at bytes "); write(lo); write(".."); write(hi); write(": ");
+            let pos = 0;
+            lines(6) {
+                i = 0;
+                while i <= length && pos+i < hi {
+                    if pos+i >= lo {
+                        if i < length { emit(byte(i)); } else { emit(10); }
+                    }
+                    i = i+1;
+                }
+                pos = pos+length+1;
+            }
+        } else { write("translation failed"); }
+    }
+    if arg_is(1,"listing") || arg_is(1,"listed") {
+        if arg_is(1,"listing") {
+            print("tools listed 9");
+            print("GILT_Z3 z3");
+            print("CC gcc");
+            print("- node");
+            print("- clang");
+            print("- wasm-ld");
+            print("- node");
+            print("- ld");
+        } else {
+            print("exit 0");
+            let tool = 0;
+            lines(12) {
+                if tool == 0 { write("verification "); }
+                if tool == 1 {
+                    print("translation validation native exe direct linux-x86-64-u8-v1");
+                    print("JSON baseline available");
+                    write("native exe c ");
+                }
+                if tool == 2 {
+                    print("native object direct available x86_64-linux-sysv-gilt-v1");
+                    print("native staticlib direct available x86_64-linux-sysv-gilt-v1");
+                    print("native exe direct available x86_64-linux");
+                    print("native module unsupported");
+                    write("web module javascript ");
+                }
+                if tool == 3 { print("web exe unsupported"); write("wasm module c "); }
+                if tool == 6 { write("native sharedlib direct "); }
+                if byte(0) == 49 { write("available "); } else { write("missing "); }
+                let i = 1;
+                while i < length { emit(byte(i)); i = i+1; }
+                if tool == 3 || tool == 4 { write(", "); } else { emit(10); }
+                tool = tool+1;
+            }
+            print("wasm exe unsupported");
+        }
     }
     if arg_is(1,"help") {
         print("exit 0");
@@ -79,7 +124,8 @@ program {
         print("gilt runtime SOURCE [--verify [--baseline FILE] | --library FILE] [--backend c|direct] --out OUTPUT");
         print("gilt runtime SOURCE --verify [--baseline FILE]");
         print("gilt runtime SOURCE --emit module --out DIR");
-        print("Build options: [--target native|web|wasm|all]... [--emit exe|object|staticlib|module] [--backend c|direct] [--json]");
+        print("gilt runtime SOURCE --emit sharedlib --out DIR");
+        print("Build options: [--target native|web|wasm|all]... [--emit exe|object|staticlib|sharedlib|module] [--backend c|direct] [--json]");
         print("Use --require-replay FILE [--replay-timeout-ms N] for a file or single-source project.");
         print("Use --require-translation-validation [--translation-timeout-ms N] for native direct executables.");
         print("JSONL ends with a summary. For project file checks, use --edition 1 or --jsonl.");
@@ -287,6 +333,11 @@ program {
             print("- On Linux x86-64, use `--emit staticlib` for one or more functions");
             print("  that meet the direct object restrictions. Include `program.h` and");
             print("  link `libprogram.a` after the caller objects.");
+            print("- Use `build` with `--emit sharedlib` and `ld` for the same functions.");
+            print("  Load `libprogram.so` and check `gilt_abi_version() == 1` before calling");
+            print("  `gilt_v1_*`. For runtime checks alone, use `runtime --emit sharedlib`");
+            print("  with the C backend. This exports `gilt_v2_*` with input and output buffers");
+            print("  of 64-bit words. Check for version 2 and use the sizes in `program.h`.");
         } else {
             print("gilt 2026.12.0-alpha.1");
         }
@@ -294,7 +345,7 @@ program {
     let usage = arg_is(1,"usage");
     let exhausted = arg_is(1,"exhausted");
     let module = arg_is(1,"moduleBackend") || arg_is(1,"moduleEmit");
-    let backend = arg_is(1,"badBackend") || arg_is(1,"moduleBackend") || arg_is(1,"objectBackend") || arg_is(1,"staticBackend");
+    let backend = arg_is(1,"badBackend") || arg_is(1,"moduleBackend") || arg_is(1,"objectBackend") || arg_is(1,"staticBackend") || arg_is(1,"sharedBackend");
     let proof = arg_is(1,"badProof") || arg_is(1,"validationScope");
     if usage || exhausted || module || backend || proof || arg_is(1,"badCommand") ||
        arg_is(1,"badOption") || arg_is(1,"badTarget") || arg_is(1,"badEmit") || arg_is(1,"badLimit") {
@@ -332,9 +383,10 @@ program {
         if module { write("use --target web or --target wasm with --emit module and no native backend"); }
         if arg_is(1,"objectBackend") { write("--emit object requires --backend direct"); }
         if arg_is(1,"staticBackend") { write("--emit staticlib requires --backend direct"); }
+        if arg_is(1,"sharedBackend") { write("--emit sharedlib requires --backend direct"); }
         if (exhausted || module || arg_is(1,"badCommand") || arg_is(1,"badLimit") ||
-            arg_is(1,"validationScope") || arg_is(1,"objectBackend") || arg_is(1,"staticBackend")) == 0 {
-            if arg_is(4,"build") { write("expected build (SOURCE --baseline FILE | --source ID [--trusted-ref REF]) --out DIR [--target native|web|wasm|all]... [--backend c|direct] [--emit exe|object|staticlib|module] [--require-replay FILE [--replay-timeout-ms N]] [--require-translation-validation [--translation-timeout-ms N]] [--json]"); }
+            arg_is(1,"validationScope") || arg_is(1,"objectBackend") || arg_is(1,"staticBackend") || arg_is(1,"sharedBackend")) == 0 {
+            if arg_is(4,"build") { write("expected build (SOURCE --baseline FILE | --source ID [--trusted-ref REF]) --out DIR [--target native|web|wasm|all]... [--backend c|direct] [--emit exe|object|staticlib|sharedlib|module] [--require-replay FILE [--replay-timeout-ms N]] [--require-translation-validation [--translation-timeout-ms N]] [--json]"); }
             if arg_is(4,"baseline") { write("expected SOURCE --out FILE"); }
             if arg_is(4,"preview") { write("only static preview is supported; run gilt prove on the edited source"); }
             if arg_is(4,"obligation") { write("expected obligation SOURCE --function NAME --baseline FILE --replay FILE"); }

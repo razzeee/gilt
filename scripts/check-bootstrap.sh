@@ -27,6 +27,10 @@ set -- \
     scripts.test_self_host.SelfHost.test_driver_help_and_targets \
     scripts.test_self_host.SelfHost.test_native_staticlib \
     scripts.test_self_host.SelfHost.test_native_staticlib_tagged \
+    scripts.test_self_host.SelfHost.test_native_sharedlib \
+    scripts.test_self_host.SelfHost.test_runtime_shared_transfer \
+    scripts.test_self_host.SelfHost.test_runtime_shared_layout \
+    scripts.test_self_host.SelfHost.test_runtime_shared_rejections \
     scripts.test_self_host.SelfHost.test_installed_editor \
     scripts.test_self_host.SelfHost.test_standalone_skill_example \
     scripts.test_self_host.SelfHost.test_driver_bootstrap \

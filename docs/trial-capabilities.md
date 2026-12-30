@@ -151,6 +151,7 @@ Exhaustive checks cover bool, u8, i8, u16, i16, Option<u8> with at most 65,536 c
 | `build --source FILE --out DIR` | human, json | Z3, sha256sum, selected build tools, Git for --trusted-ref REF | whole project verification before building one source | Run at the project root with an exact project-relative source ID and a fresh directory. The project supplies the baseline. |
 | `runtime SOURCE --out OUTPUT` | human | sha256sum, CC or GCC with assembler and linker for C | runtime checks only | Choose --backend c or direct. Both accept fixed u64 arrays and exclude bytes, slice, budget and task scopes. No library output. Only C builds without --verify accept --library FILE for external u32 calls. Successful builds are silent and write program and build.json. With --verify, build.json includes the proof in source_proof. Otherwise its status is not-run. Failures send human diagnostics to stderr and exit 2. |
 | `runtime SOURCE --emit module --out DIR` | json | sha256sum, Clang with Wasm multivalue, wasm-ld, Node.js | runtime checks only | Export pure functions supported by both module targets. No contracts, generics, recursion, --verify or --backend. Success prints build.json and publishes program.mjs and program.wasm together. |
+| `runtime SOURCE --emit sharedlib --out DIR` | json | sha256sum, Linux x86-64 C compiler and linker | runtime checks only | Export pure functions over bool, u8, u64, records and variants of 1 to 1024 words. No contracts, generics, recursion, --verify or direct backend. Check gilt_abi_version() == 2 before calling gilt_v2_*. |
 | `runtime SOURCE --verify` | human, json | Z3, sha256sum | runtime source obligations | Optional --baseline FILE must be a separate source. Supply at least one obligation. Excludes growing tables, unannotated loops, quantified invariants, file input and string arguments. Without --out, success writes JSON to stdout automatically. Failures send human diagnostics to stderr and exit 2. Add --out OUTPUT for a silent checked build with the usual backend requirements. |
 | `bootstrap [STAGE] OUTPUT` | human | CC or GCC, binutils, libc headers, GNU sed, Z3 | scanner rules | Use a fresh directory and the bundled C seed or a previous compiler executable. |
 | `rebuild OUTPUT` | human | Z3, CC or GCC, binutils, libc headers and GNU sed for C | scanner rules | Use a fresh directory. --backend c compiles the launcher. --backend direct copies the installed launcher. |
@@ -159,7 +160,7 @@ Exhaustive checks cover bool, u8, i8, u16, i16, Option<u8> with at most 65,536 c
 
 - `--target`: native, web, wasm, all
 - `--backend`: c, direct
-- `--emit`: exe, object, staticlib, module
+- `--emit`: exe, object, staticlib, sharedlib, module
 
 | Target, output and backend | Extra tools | Limits |
 | --- | --- | --- |
@@ -167,6 +168,7 @@ Exhaustive checks cover bool, u8, i8, u16, i16, Option<u8> with at most 65,536 c
 | `native exe direct` | none | Up to 256 functions. Check startup with empty input. Run examples separately. |
 | `native object direct` | none | One bool or u8 identity or literal, or a tagged identity with bool, u8 or u64 payloads. Only u8 accepts requires x > N with N below 255. No execution. |
 | `native staticlib direct` | none | One or more functions with the same restrictions as native object direct. Link libprogram.a after the caller objects. No execution. |
+| `native sharedlib direct` | ld | Same functions as native staticlib direct. Load libprogram.so and check gilt_abi_version() == 1 before calling gilt_v1_*. No execution. |
 | `web module javascript` | Node.js | Load and run examples. Use scalar parameter returns for signed integers and u32. Tagged payloads support bool, u8 or u64. |
 | `wasm module c` | Clang with Wasm multivalue, wasm-ld, Node.js | No preconditions or string signatures. Validate the module without running it. |
 
@@ -175,6 +177,7 @@ Exhaustive checks cover bool, u8, i8, u16, i16, Option<u8> with at most 65,536 c
 - `--target all --emit module`: web module javascript, wasm module c
 - `--target all --emit object`: native object direct
 - `--target all --emit staticlib`: native staticlib direct
+- `--target all --emit sharedlib`: native sharedlib direct
 
 Timeouts accept 0 to 60,000 milliseconds. The default is 10,000 milliseconds.
 
@@ -190,8 +193,8 @@ Timeouts accept 0 to 60,000 milliseconds. The default is 10,000 milliseconds.
 | `unsupported-command` | `help`, `explain`, `bench`, `lint`, `doc`, `induction`, `contract-alternatives`, `contract-compare`, `contract-quality`, `chunk`, `merge`, `bench-workflow`, `native-check`, `validate-translation`, `store`, `audit`, `history` |
 | `unsupported-option` | `fmt --diff`, `build --view`, `test --examples`, `samples --json`, `baseline --json`, `runtime --json`, `obligation --out`, `verify --changed-since`, `verify --reviewed-comments` |
 | `unsupported-target` | `both`, `linux-x86_64`, `linux-arm64`, `macos-arm64`, `macos-x86_64`, `windows-arm64`, `windows-x86_64` |
-| `unsupported-backend` | `llvm`, `web with explicit backend`, `wasm with explicit backend`, `native object c`, `native staticlib c` |
-| `unsupported-emit` | `native module`, `web exe`, `wasm exe`, `web object`, `wasm object`, `sharedlib`, `web staticlib`, `wasm staticlib`, `runtime module with --verify or --backend`, `prove --emit` |
+| `unsupported-backend` | `llvm`, `web with explicit backend`, `wasm with explicit backend`, `native object c`, `native staticlib c`, `native sharedlib c` |
+| `unsupported-emit` | `native module`, `web exe`, `wasm exe`, `web object`, `wasm object`, `web sharedlib`, `wasm sharedlib`, `web staticlib`, `wasm staticlib`, `runtime module with --verify or --backend`, `prove --emit` |
 | `unsupported-proof` | `preview --prove`, `verify --modular`, `verify.proof other than required`, `unsupported runtime verification`, `runtime verification without obligations`, `baseline --modular`, `baseline --pin-dependencies`, `obligation --generate`, `obligation --check`, `build --modular`, `translation outside native exe direct`, `Boolean translation input`, `replay outside the Boolean fragment`, `string content reasoning` |
 | `unsupported-limit` | `multi-file replay`, `arithmetic budget exhausted` |
 

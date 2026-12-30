@@ -12,7 +12,7 @@
   "build_options": {
     "--target": ["native", "web", "wasm", "all"],
     "--backend": ["c", "direct"],
-    "--emit": ["exe", "object", "staticlib", "module"]
+    "--emit": ["exe", "object", "staticlib", "sharedlib", "module"]
   },
   "timeout_ms": {"minimum": 0, "maximum": 60000, "default": 10000},
   "outcomes": {
@@ -307,6 +307,12 @@
       "proof": "runtime checks only",
       "limits": "Export pure functions supported by both module targets. No contracts, generics, recursion, --verify or --backend. Success prints build.json and publishes program.mjs and program.wasm together."
     },
+    "runtime SOURCE --emit sharedlib --out DIR": {
+      "formats": ["json"],
+      "requires": ["sha256sum", "Linux x86-64 C compiler and linker"],
+      "proof": "runtime checks only",
+      "limits": "Export pure functions over bool, u8, u64, records and variants of 1 to 1024 words. No contracts, generics, recursion, --verify or direct backend. Check gilt_abi_version() == 2 before calling gilt_v2_*."
+    },
     "runtime SOURCE --verify": {
       "formats": ["human", "json"],
       "requires": ["Z3", "sha256sum"],
@@ -357,6 +363,10 @@
       "requires": [],
       "limits": "One or more functions with the same restrictions as native object direct. Link libprogram.a after the caller objects. No execution."
     },
+    "native sharedlib direct": {
+      "requires": ["ld"],
+      "limits": "Same functions as native staticlib direct. Load libprogram.so and check gilt_abi_version() == 1 before calling gilt_v1_*. No execution."
+    },
     "web module javascript": {
       "requires": ["Node.js"],
       "limits": "Load and run examples. Use scalar parameter returns for signed integers and u32. Tagged payloads support bool, u8 or u64."
@@ -371,14 +381,15 @@
     "all --emit exe": ["native exe c"],
     "all --emit module": ["web module javascript", "wasm module c"],
     "all --emit object": ["native object direct"],
-    "all --emit staticlib": ["native staticlib direct"]
+    "all --emit staticlib": ["native staticlib direct"],
+    "all --emit sharedlib": ["native sharedlib direct"]
   },
   "unsupported": {
     "unsupported-command": ["help", "explain", "bench", "lint", "doc", "induction", "contract-alternatives", "contract-compare", "contract-quality", "chunk", "merge", "bench-workflow", "native-check", "validate-translation", "store", "audit", "history"],
     "unsupported-option": ["fmt --diff", "build --view", "test --examples", "samples --json", "baseline --json", "runtime --json", "obligation --out", "verify --changed-since", "verify --reviewed-comments"],
     "unsupported-target": ["both", "linux-x86_64", "linux-arm64", "macos-arm64", "macos-x86_64", "windows-arm64", "windows-x86_64"],
-    "unsupported-backend": ["llvm", "web with explicit backend", "wasm with explicit backend", "native object c", "native staticlib c"],
-    "unsupported-emit": ["native module", "web exe", "wasm exe", "web object", "wasm object", "sharedlib", "web staticlib", "wasm staticlib", "runtime module with --verify or --backend", "prove --emit"],
+    "unsupported-backend": ["llvm", "web with explicit backend", "wasm with explicit backend", "native object c", "native staticlib c", "native sharedlib c"],
+    "unsupported-emit": ["native module", "web exe", "wasm exe", "web object", "wasm object", "web sharedlib", "wasm sharedlib", "web staticlib", "wasm staticlib", "runtime module with --verify or --backend", "prove --emit"],
     "unsupported-proof": ["preview --prove", "verify --modular", "verify.proof other than required", "unsupported runtime verification", "runtime verification without obligations", "baseline --modular", "baseline --pin-dependencies", "obligation --generate", "obligation --check", "build --modular", "translation outside native exe direct", "Boolean translation input", "replay outside the Boolean fragment", "string content reasoning"],
     "unsupported-limit": ["multi-file replay", "arithmetic budget exhausted"]
   },

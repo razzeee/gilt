@@ -198,3 +198,8 @@ The standalone formatter refuses files with comments.
 - On Linux x86-64, use `--emit staticlib` for one or more functions
   that meet the direct object restrictions. Include `program.h` and
   link `libprogram.a` after the caller objects.
+- Use `build` with `--emit sharedlib` and `ld` for the same functions.
+  Load `libprogram.so` and check `gilt_abi_version() == 1` before calling
+  `gilt_v1_*`. For runtime checks alone, use `runtime --emit sharedlib`
+  with the C backend. This exports `gilt_v2_*` with input and output buffers
+  of 64-bit words. Check for version 2 and use the sizes in `program.h`.

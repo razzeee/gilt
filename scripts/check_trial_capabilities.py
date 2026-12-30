@@ -202,7 +202,7 @@ def check_operations(data):
         elif name.startswith(("package ", "check ", "test ", "prove ", "obligation ", "build PROJECT", "build SOURCE", "build --source",
                               "runtime SOURCE --verify")):
             formats += ["json"]
-        elif name.startswith(("preview ", "runtime SOURCE --emit module")):
+        elif name.startswith(("preview ", "runtime SOURCE --emit ")):
             formats = ["json"]
         elif name == "lsp":
             formats = ["json-rpc"]
@@ -249,6 +249,7 @@ def check_operations(data):
         "build --source FILE --out DIR": "whole project verification before building one source",
         "runtime SOURCE --out OUTPUT": "runtime checks only",
         "runtime SOURCE --emit module --out DIR": "runtime checks only",
+        "runtime SOURCE --emit sharedlib --out DIR": "runtime checks only",
         "runtime SOURCE --verify": "runtime source obligations",
         "bootstrap [STAGE] OUTPUT": "scanner rules",
         "rebuild OUTPUT": "scanner rules",
@@ -360,6 +361,11 @@ def check_limits(data):
             "Export pure functions supported by both module targets. No contracts, generics, recursion, "
             "--verify or --backend. Success prints build.json and publishes program.mjs and program.wasm together."
         ),
+        "runtime SOURCE --emit sharedlib --out DIR": (
+            "Export pure functions over bool, u8, u64, records and variants of 1 to 1024 words. "
+            "No contracts, generics, recursion, --verify or direct backend. "
+            "Check gilt_abi_version() == 2 before calling gilt_v2_*."
+        ),
         "runtime SOURCE --verify": (
             "Optional --baseline FILE must be a separate source. Supply at least one obligation. "
             "Excludes growing tables, unannotated loops, quantified invariants, file input and string arguments. "
@@ -391,6 +397,10 @@ def check_limits(data):
         "native staticlib direct": (
             "One or more functions with the same restrictions as native object direct. "
             "Link libprogram.a after the caller objects. No execution."
+        ),
+        "native sharedlib direct": (
+            "Same functions as native staticlib direct. Load libprogram.so and check gilt_abi_version() == 1 "
+            "before calling gilt_v1_*. No execution."
         ),
         "web module javascript": (
             "Load and run examples. Use scalar parameter returns for signed integers and u32. "
@@ -436,6 +446,7 @@ def check_requirements(data):
         "build --source FILE --out DIR": [*build, git],
         "runtime SOURCE --out OUTPUT": ["sha256sum", "CC or GCC with assembler and linker for C"],
         "runtime SOURCE --emit module --out DIR": ["sha256sum", "Clang with Wasm multivalue", "wasm-ld", "Node.js"],
+        "runtime SOURCE --emit sharedlib --out DIR": ["sha256sum", "Linux x86-64 C compiler and linker"],
         "runtime SOURCE --verify": ["Z3", "sha256sum"],
         "bootstrap [STAGE] OUTPUT": ["CC or GCC", "binutils", "libc headers", "GNU sed", "Z3"],
         "rebuild OUTPUT": ["Z3", "CC or GCC, binutils, libc headers and GNU sed for C"],
@@ -443,6 +454,7 @@ def check_requirements(data):
         "--require-translation-validation":
             ["GILT_TRANSLATION_CHECKER pointing to an absolute path to an independent checker"],
         "native exe c": ["CC or GCC", "assembler", "linker"],
+        "native sharedlib direct": ["ld"],
         "web module javascript": ["Node.js"],
         "wasm module c": ["Clang with Wasm multivalue", "wasm-ld", "Node.js"],
     }
@@ -469,9 +481,10 @@ def check_unsupported(data):
         "unsupported-target": {"both", "linux-x86_64", "linux-arm64", "macos-arm64", "macos-x86_64",
                                "windows-arm64", "windows-x86_64"},
         "unsupported-backend": {"llvm", "web with explicit backend", "wasm with explicit backend",
-                                "native object c", "native staticlib c"},
+                                "native object c", "native staticlib c", "native sharedlib c"},
         "unsupported-emit": check_support.UNSUPPORTED | {
-            "web object", "wasm object", "sharedlib", "web staticlib", "wasm staticlib", "runtime module with --verify or --backend", "prove --emit",
+            "web object", "wasm object", "web sharedlib", "wasm sharedlib", "web staticlib", "wasm staticlib",
+            "runtime module with --verify or --backend", "prove --emit",
         },
         "unsupported-proof": {
             "preview --prove", "verify --modular", "baseline --modular", "build --modular",

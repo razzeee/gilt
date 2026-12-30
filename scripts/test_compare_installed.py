@@ -362,7 +362,8 @@ gilt build --source FILE [--trusted-ref REF] --out DIR [OPTIONS]
 gilt runtime SOURCE [--verify [--baseline FILE] | --library FILE] [--backend c|direct] --out OUTPUT
 gilt runtime SOURCE --verify [--baseline FILE]
 gilt runtime SOURCE --emit module --out DIR
-Build options: [--target native|web|wasm|all]... [--emit exe|object|staticlib|module] [--backend c|direct] [--json]
+gilt runtime SOURCE --emit sharedlib --out DIR
+Build options: [--target native|web|wasm|all]... [--emit exe|object|staticlib|sharedlib|module] [--backend c|direct] [--json]
 Use --require-replay FILE [--replay-timeout-ms N] for a file or single-source project.
 Use --require-translation-validation [--translation-timeout-ms N] for native direct executables.
 JSONL ends with a summary. For project file checks, use --edition 1 or --jsonl.
