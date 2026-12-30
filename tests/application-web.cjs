@@ -6,6 +6,29 @@ const {tmpdir} = require("node:os");
 const {join} = require("node:path");
 const {chromium} = require("playwright-core");
 
+async function liveStatus(cdp, text) {
+    const {nodes} = await cdp.send("Accessibility.getFullAXTree");
+    const byId = new Map(nodes.map(node => [node.nodeId, node]));
+    assert(nodes.some(node => !node.ignored && node.role.value === "status"
+        && node.properties.some(p => p.name === "live" && p.value.value === "polite")
+        && node.childIds.some(id => byId.get(id)?.name?.value === text)),
+        `Missing live status: ${text}`);
+}
+
+async function focusVisible(control) {
+    assert(await control.evaluate(e => {
+        const style = getComputedStyle(e);
+        const ring = parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset);
+        const box = e.getBoundingClientRect();
+        const list = e.closest("ul")?.getBoundingClientRect();
+        return e.matches(":focus-visible") && style.outlineStyle !== "none"
+            && box.left >= ring && box.right + ring <= innerWidth
+            && box.top >= ring && box.bottom + ring <= innerHeight
+            && (!list || (box.top >= list.top + ring && box.bottom + ring <= list.bottom
+                && box.left >= list.left + ring && box.right + ring <= list.right));
+    }), `Clipped or missing keyboard focus on ${control}`);
+}
+
 async function check(page, url) {
     const errors = [];
     page.on("pageerror", error => errors.push(error.message));
@@ -36,6 +59,7 @@ async function check(page, url) {
 
 async function checklist(page, url) {
     await page.goto(url);
+    const cdp = await page.context().newCDPSession(page);
     const switches = ["Tests passed", "Docs updated", "Changes reviewed", "Build signed"]
         .map(name => page.getByRole("switch", {name, exact: true}));
     const publish = page.getByRole("button", {name: "Publish", exact: true});
@@ -55,12 +79,16 @@ async function checklist(page, url) {
     for (const [i, control] of switches.entries()) {
         await page.keyboard.press("Tab");
         await page.keyboard.press("Space");
-        assert(await control.evaluate(e => e.matches(":focus-visible")));
+        await focusVisible(control);
         await expect((2 << i) - 1, i + 1);
+        await liveStatus(cdp, `${i + 1} of 4`);
+        assert(await progress.evaluate(p => p.getAnimations().length === 0));
     }
     await page.keyboard.press("Tab");
     await page.keyboard.press("Enter");
     await expect(15, 4, true);
+    await focusVisible(publish);
+    await liveStatus(cdp, "Published");
     let mask = 15;
     for (const next of [14, 10, 11, 9, 8, 12, 13, 5, 4, 6, 2, 3, 1, 0, 1, 3, 7, 15]) {
         await switches[Math.log2(mask ^ next)].click();
@@ -123,13 +151,15 @@ async function catalog(page, url) {
     const field = page.getByRole("textbox", {name: "Query"});
     const status = page.getByRole("status", {name: "Results"});
     const list = page.getByRole("list", {name: "Results"});
-    await field.focus();
+    await page.keyboard.press("Tab");
+    await focusVisible(field);
     const cdp = await page.context().newCDPSession(page);
     await cdp.send("Input.imeSetComposition", {text: "東", selectionStart: 1, selectionEnd: 1});
     await cdp.send("Input.insertText", {text: "東京"});
     await field.selectText();
     await field.press("Enter");
     assert.equal(await status.innerText(), "Books matching 東京");
+    await liveStatus(cdp, "Books matching 東京");
     assert.deepEqual(await field.evaluate(e => [e === document.activeElement, e.selectionStart, e.selectionEnd]),
         [true, 0, 2]);
     const link = list.getByRole("link", {name: "東京 <Tokyo> & its gardens"});
@@ -138,8 +168,16 @@ async function catalog(page, url) {
     await field.press("Backspace");
     await field.press("Enter");
     assert.equal(await status.innerText(), "All books");
+    await liveStatus(cdp, "All books");
     assert(await link.evaluate((e, old) => e === old, original));
-    await list.getByRole("link").last().scrollIntoViewIfNeeded();
+    await page.keyboard.press("Tab");
+    await focusVisible(page.getByRole("button", {name: "Search"}));
+    await page.keyboard.press("Tab");
+    await focusVisible(page.getByRole("switch", {name: "Compact view"}));
+    for (const result of await list.getByRole("link").all()) {
+        await page.keyboard.press("Tab");
+        await focusVisible(result);
+    }
     assert(await list.evaluate(e => e.scrollTop > 0 && e.scrollWidth <= e.clientWidth));
     await field.press("Control+v");
     await page.getByRole("button", {name: "Search"}).click();
@@ -149,6 +187,7 @@ async function catalog(page, url) {
     await field.fill("e\u0301 <img> $&");
     await field.press("Enter");
     assert.equal(await status.innerText(), "No books match e\u0301 <img> $&.");
+    await liveStatus(cdp, "No books match e\u0301 <img> $&.");
     assert.equal(await list.getByRole("link").count(), 0);
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
 }
@@ -221,11 +260,17 @@ async function run(compiler) {
         const page = await browser.newPage({viewport: {width: 320, height: 180}});
         page.setDefaultTimeout(5000);
         await check(page, `http://127.0.0.1:${port}`);
-        await checklist(page, `http://127.0.0.1:${port}/checklist/`);
         const report = JSON.parse(execFileSync(compiler, ["build", join(__dirname, "../examples/catalog"),
             "--target", "web", "--out", join(out, "catalog"), "--json"]));
         assert.deepEqual(report.targets[0].required_services, ["dom", "localStorage"]);
         assert.equal(report.targets[0].limits.preference_bytes, 1);
+        await checklist(page, `http://127.0.0.1:${port}/checklist/`);
+        await catalog(page, `http://127.0.0.1:${port}/catalog/`);
+        await page.emulateMedia({reducedMotion: "reduce"});
+        const cdp = await page.context().newCDPSession(page);
+        await cdp.send("Page.setFontSizes", {fontSizes: {standard: 24}});
+        await page.setViewportSize({width: 320, height: 320});
+        await checklist(page, `http://127.0.0.1:${port}/checklist/`);
         await catalog(page, `http://127.0.0.1:${port}/catalog/`);
         await preferences(page, `http://127.0.0.1:${port}/catalog/`);
         await navigation(page, `http://127.0.0.1:${port}/catalog/`);

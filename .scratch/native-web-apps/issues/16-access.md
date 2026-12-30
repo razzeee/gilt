@@ -6,8 +6,8 @@
 
 **Blocked by:** 06: Complete the release checklist; 07: Search a local catalog
 
-**Status:** in-progress
+**Status:** done
 
-- [ ] At 320 logical pixels and increased text scale, check readable wrapping, scrolling, visible focus, logical tab order and reachable actions.
-- [ ] Inspect platform names, roles, state and status announcements. Confirm progress honors reduced motion and focus survives updates.
-- [ ] Capture reproducible visual and accessibility evidence on Linux and in a real browser.
+- [x] At 320 logical pixels and increased text scale, check readable wrapping, scrolling, visible focus, logical tab order and reachable actions.
+- [x] Inspect platform names, roles, state and status announcements. Confirm progress honors reduced motion and focus survives updates.
+- [x] Capture reproducible visual and accessibility evidence on Linux and in a real browser.

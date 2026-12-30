@@ -79,8 +79,9 @@ function render({role, fn, type, enabled, checked, max, compact}, index) {
         GtkProgressBar *bar = GTK_PROGRESS_BAR(widgets[${index}]);
         g_snprintf(text, sizeof text, "%u of %u", count, limit);
 #if GTK_CHECK_VERSION(4, 14, 0)
-        if (gtk_widget_get_mapped(GTK_WIDGET(bar)) && g_strcmp0(gtk_label_get_text(GTK_LABEL(counts[${index}])), text))
-            gtk_accessible_announce(GTK_ACCESSIBLE(bar), text, GTK_ACCESSIBLE_ANNOUNCEMENT_PRIORITY_MEDIUM);
+        GtkRoot *root = gtk_widget_get_root(GTK_WIDGET(bar));
+        if (gtk_widget_get_mapped(GTK_WIDGET(root)) && g_strcmp0(gtk_label_get_text(GTK_LABEL(counts[${index}])), text))
+            gtk_accessible_announce(GTK_ACCESSIBLE(root), text, GTK_ACCESSIBLE_ANNOUNCEMENT_PRIORITY_MEDIUM);
 #endif
         gtk_progress_bar_set_fraction(bar, (double)count / limit);
         gtk_label_set_text(GTK_LABEL(counts[${index}]), text);
@@ -185,7 +186,9 @@ static void update_list(List *list, int spacing) {
     if (strcmp(gtk_label_get_text(list->output), text)) {
         gtk_label_set_text(list->output, text);
 #if GTK_CHECK_VERSION(4, 14, 0)
-        gtk_accessible_announce(GTK_ACCESSIBLE(list->output), text, GTK_ACCESSIBLE_ANNOUNCEMENT_PRIORITY_MEDIUM);
+        GtkRoot *root = gtk_widget_get_root(GTK_WIDGET(list->output));
+        if (gtk_widget_get_mapped(GTK_WIDGET(root)))
+            gtk_accessible_announce(GTK_ACCESSIBLE(root), text, GTK_ACCESSIBLE_ANNOUNCEMENT_PRIORITY_MEDIUM);
 #endif
     }
     g_free(text);
@@ -224,7 +227,7 @@ static void save_preference(void) {
         g_file_set_contents_full(path, value, 1, G_FILE_SET_CONTENTS_CONSISTENT, 0600, NULL);
     gtk_widget_set_visible(save_error, !saved);
 #if GTK_CHECK_VERSION(4, 14, 0)
-    if (!saved) gtk_accessible_announce(GTK_ACCESSIBLE(save_error), gtk_label_get_text(GTK_LABEL(save_error)),
+    if (!saved) gtk_accessible_announce(GTK_ACCESSIBLE(gtk_widget_get_root(save_error)), gtk_label_get_text(GTK_LABEL(save_error)),
         GTK_ACCESSIBLE_ANNOUNCEMENT_PRIORITY_MEDIUM);
 #endif
 }`;
