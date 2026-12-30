@@ -66,6 +66,43 @@ class PackageRelease:
         self.history.write_text(json.dumps(history))
         self.command = (self.tool, "package", "diff", *self.command[3:])
 
+    def consumer_upgrade(self):
+        source = self.release_project()
+        self.save_baseline()
+        self.set_release_version("2.0.0")
+        (self.work / "shop.gilt").write_bytes(source.read_bytes())
+        source.write_text(installed_builds.IDENTITY.replace("    ensures", "    requires (x <= 30);\n    ensures"))
+        path = self.manifest.parent / "contracts.json"
+        contracts = json.loads(path.read_text())
+        contracts["src/main.gilt"]["functions"]["identity"]["requires"] = ["(x <= 30)"]
+        path.write_text(json.dumps(contracts))
+        package = self.inspect_release()
+        (self.work / "modules.json").write_text('[{"file":"shop.gilt"},{"file":"app.gilt","imports":[0]}]')
+        self.command = (self.tool, "package", "consumer", *self.command[3:], "--workspace", "modules.json",
+                        "--locked", "1.0.0", "--baseline", "trusted.gilt")
+        return package
+
+    def caller(self, limit):
+        text = (f"fn run(x: u8) -> u8\n    requires (x <= {limit});\n"
+                "    ensures (result == x);\n{\n    identity(x)\n}\n"
+                "test edge { run(30) == 30 }\n")
+        for name in ("app.gilt", "trusted.gilt"):
+            (self.work / name).write_text(text)
+
+    def test_package_consumer_upgrade(self):
+        package = self.consumer_upgrade()
+        self.assertEqual(package["bump"], "major")
+        for limit, exit_code, status in [(30, 0, "passed"), (31, 1, "upgrade_failure")]:
+            self.caller(limit)
+            before = {p: p.read_bytes() for p in self.work.rglob("*") if p.is_file()}
+            report = self.inspect_release(exit_code)
+            self.assertEqual(report["package"], package)
+            self.assertEqual(report["status"], status)
+            self.assertEqual(report["locked"]["status"], "passed")
+            self.assertEqual(report["calls"], [{"file": "app.gilt", "caller": "run", "callee": "main.identity"}])
+            self.assertEqual({p: p.read_bytes() for p in self.work.rglob("*") if p.is_file()}, before)
+        self.assertEqual(int(report["proposed"]["diagnostics"][0]["counterexample"]["x"]), 31)
+
     def test_package_diff_content(self):
         source = self.release_project()
         baseline = self.command
