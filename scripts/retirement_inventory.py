@@ -110,7 +110,7 @@ DEPENDENCIES = {
 SCRIPTS = {
     "reference": """check_reference_version doctor full_suite reference_suite suite test_dev
                     test_reference_suite test_reference_workflow test_self_host test_suite_qualification
-                    test_suite_standalone retirement_inventory test_retirement_inventory""",
+                    test_suite_standalone retirement_inventory test_retirement_inventory retirement_windows""",
     "version": "compiler_version test_compiler_version",
     "browser": "browser_search_demo replay_browser_bindings compare_roc_search frontend_search_matrix",
     "distribution": """linux_manifest linux_notices release_inventory stage_source test_linux_manifest
