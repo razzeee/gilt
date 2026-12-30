@@ -1,5 +1,4 @@
-let count = 0;
-let increment = 1;
+#define appInitial() 0
 let title[7];
 title[0] = 67;
 title[1] = 79;

@@ -1,5 +1,4 @@
-let enabled = 0;
-let toggle = 1;
+#define appInitial() 0
 let title[6];
 title[0] = 84;
 title[1] = 79;

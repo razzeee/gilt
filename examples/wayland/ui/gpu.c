@@ -13,7 +13,7 @@ static WGPURenderPipeline pipeline;
 static WGPUBuffer buffer;
 
 struct rectangle {
-    float bounds[4], color[4], viewport[2];
+    float bounds[4], rgb_radius[4], viewport[2];
 };
 static struct rectangle rectangles[2048];
 static uint32_t used;
@@ -21,22 +21,22 @@ static uint32_t used;
 static const char shader[] =
     "struct Vertex {"
     "  @builtin(position) position: vec4f,"
-    "  @location(0) color: vec4f,"
+    "  @location(0) rgbRadius: vec4f,"
     "  @location(1) local: vec2f,"
     "  @location(2) halfSize: vec2f"
     "}"
     "@vertex fn vertex(@builtin(vertex_index) n: u32, @location(0) box: vec4f,"
-    "                  @location(1) color: vec4f, @location(2) viewport: vec2f) -> Vertex {"
+    "                  @location(1) rgbRadius: vec4f, @location(2) viewport: vec2f) -> Vertex {"
     "  let corner = vec2f(f32(n & 1u), f32(n >> 1u));"
     "  let p = (box.xy + corner * box.zw) / viewport;"
     "  let clip = p * vec2f(2, -2) + vec2f(-1, 1);"
-    "  return Vertex(vec4f(clip, 0, 1), color, (corner - 0.5) * box.zw, box.zw * 0.5);"
+    "  return Vertex(vec4f(clip, 0, 1), rgbRadius, (corner - 0.5) * box.zw, box.zw * 0.5);"
     "}"
     "@fragment fn fragment(v: Vertex) -> @location(0) vec4f {"
-    "  let radius = v.color.a;"
+    "  let radius = v.rgbRadius.w;"
     "  let d = max(abs(v.local) - v.halfSize + radius, vec2f(0));"
     "  if dot(d, d) > radius * radius { discard; }"
-    "  return vec4f(v.color.rgb, 1);"
+    "  return vec4f(v.rgbRadius.rgb, 1);"
     "}";
 
 static void fail(const char *reason) {
@@ -52,7 +52,7 @@ static void create_pipeline(void) {
     WGPUShaderModule module = wgpuDeviceCreateShaderModule(device, &desc);
     WGPUVertexAttribute attributes[] = {
         {.format = WGPUVertexFormat_Float32x4, .shaderLocation = 0},
-        {.format = WGPUVertexFormat_Float32x4, .shaderLocation = 1, .offset = offsetof(struct rectangle, color)},
+        {.format = WGPUVertexFormat_Float32x4, .shaderLocation = 1, .offset = offsetof(struct rectangle, rgb_radius)},
         {.format = WGPUVertexFormat_Float32x2, .shaderLocation = 2, .offset = offsetof(struct rectangle, viewport)}
     };
     WGPUVertexBufferLayout layout = WGPU_VERTEX_BUFFER_LAYOUT_INIT;

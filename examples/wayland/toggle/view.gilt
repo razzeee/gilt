@@ -1,16 +1,17 @@
-action = toggle;
-titleLength = 6;
-display[0] = 79;
-if enabled {
-    display[1] = 78;
-    displayLength = 2;
-    label[6] = 70;
-    label[7] = 70;
-    labelLength = 8;
-} else {
-    display[1] = 70;
-    display[2] = 70;
-    displayLength = 3;
-    label[6] = 78;
-    labelLength = 7;
+#define appView(enabled) \
+action = TOGGLE; \
+titleLength = 6; \
+display[0] = 79; \
+if enabled { \
+    display[1] = 78; \
+    displayLength = 2; \
+    label[6] = 70; \
+    label[7] = 70; \
+    labelLength = 8; \
+} else { \
+    display[1] = 70; \
+    display[2] = 70; \
+    displayLength = 3; \
+    label[6] = 78; \
+    labelLength = 7; \
 }

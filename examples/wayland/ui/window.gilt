@@ -13,6 +13,9 @@ program {
     assert(opened);
     #endif
     #include "initial.gilt"
+    #include "update.gilt"
+    #include "view.gilt"
+    let state = appInitial();
     let width = 0;
     let height = 0;
     #ifdef HEADLESS
@@ -69,10 +72,9 @@ program {
             let top = height/2+28;
             let hit = x >= left && x < left+buttonWidth && y >= top && y < top+buttonHeight;
             if (event == UI_CLICK && hit) || (focused && (event == UI_SPACE || event == UI_ENTER)) {
-                let message = action;
-                #include "update.gilt"
+                state = appUpdate(state, action);
             }
-            #include "view.gilt"
+            appView(state)
             let scale = 9;
             while (displayLength*6-1)*scale > width-24 { scale = scale-1; }
             let origin = (width-(displayLength*6-1)*scale)/2;

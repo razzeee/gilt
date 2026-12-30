@@ -67,12 +67,16 @@ and for software-only Vulkan.
 The standalone runtime compiles one `program`. The shared loop in
 `ui/window.gilt` includes three files from the selected app directory:
 
-* `initial.gilt` declares the app state, messages, title and button label.
-* `view.gilt` sets `action` to the button's message and fills the
-  `display` and `label` arrays for the current state. The view sets
+* `initial.gilt` defines `appInitial()` and declares the title and label.
+* `view.gilt` defines `appView(state)`. It sets `action` to the button's
+  message and fills the `display` and `label` arrays. The view sets
   `titleLength`, `displayLength` and `labelLength` in ASCII characters.
-* `update.gilt` receives `message` once per activation. The counter
-  increments its count. The toggle flips its state.
+* `update.gilt` defines the button message and `appUpdate(state, message)`.
+  The counter returns the next count. The toggle returns the opposite
+  state. Both leave the state unchanged for other messages.
+
+These are function-like `cpp` macros. The tests call each update in a
+separate gilt program without the window loop.
 
 The loop activates the button on a left press inside its bounds or
 on Space or Enter while focused. A pointer press or loss of keyboard
@@ -80,8 +84,9 @@ focus clears the outline. The native adapter passes events to gilt
 and submits the scene as instanced rectangles to a Vulkan render pass.
 
 The headless build reads the window size, pointer coordinates and
-keyboard events from arguments. It prints the glyphs and button bounds
-for each frame and appends `focused` when the outline is visible.
+keyboard events from arguments. It prints the glyphs and each rectangle
+in draw order as `[x y width height rgb radius]`. When the button has
+focus, the outline and gap precede the button base and face.
 
 ```sh
 examples/wayland/build.sh counter replay-out headless

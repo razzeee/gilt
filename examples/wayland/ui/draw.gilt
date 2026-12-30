@@ -1,3 +1,17 @@
+#ifdef HEADLESS
+#define drawGlyph(x,y,ch,scale,rgb) emit(ch);
+#define drawRect(x,y,w,h,rgb,radius) \
+    write("["); write(x); write(" "); write(y); write(" "); write(w); \
+    write(" "); write(h); write(" "); write(rgb); write(" "); write(radius); write("]");
+#define separate() write(" ");
+#define present() print("");
+#else
+#define drawGlyph(x,y,ch,scale,rgb) drawn = uiGlyph(x,y,ch,scale,rgb);
+#define drawRect(x,y,w,h,rgb,radius) drawn = uiRect(x,y,w,h,rgb,radius);
+#define separate()
+#define present() drawn = uiPresent();
+let drawn = 0;
+#endif
 let ink = 1379881;
 let gold = 16767563;
 let amber = 12083487;
@@ -7,64 +21,39 @@ let i = 0;
 while i < titleLength {
     let letter = title[i];
     let tx = caption+i*16;
-    #ifdef HEADLESS
-    emit(letter);
-    #else
-    let drawn = uiGlyph(tx,heading,letter,2,lavender);
-    #endif
+    drawGlyph(tx,heading,letter,2,lavender)
     i = i+1;
 }
 i = 0;
-#ifdef HEADLESS
-write(" ");
-#endif
+separate()
 while i < displayLength {
     let symbol = display[i];
     let dx = origin+i*6*scale;
-    #ifdef HEADLESS
-    emit(symbol);
-    #else
-    let shown = uiGlyph(dx,baseline,symbol,scale,cream);
-    #endif
+    drawGlyph(dx,baseline,symbol,scale,cream)
     i = i+1;
 }
 let faceHeight = buttonHeight-4;
-#ifdef HEADLESS
-write(" ");
-#else
+separate()
 if focused {
     let ringLeft = left-ringMargin;
     let ringTop = top-ringMargin;
     let ringWidth = buttonWidth+2*ringMargin;
     let ringHeight = buttonHeight+2*ringMargin;
-    let ring = uiRect(ringLeft,ringTop,ringWidth,ringHeight,lavender,17);
+    drawRect(ringLeft,ringTop,ringWidth,ringHeight,lavender,17)
     let gapLeft = left-4;
     let gapTop = top-4;
     let gapWidth = buttonWidth+8;
     let gapHeight = buttonHeight+8;
-    let gap = uiRect(gapLeft,gapTop,gapWidth,gapHeight,ink,14);
+    drawRect(gapLeft,gapTop,gapWidth,gapHeight,ink,14)
 }
-let base = uiRect(left,top,buttonWidth,buttonHeight,amber,10);
-let face = uiRect(left,top,buttonWidth,faceHeight,gold,10);
-#endif
+drawRect(left,top,buttonWidth,buttonHeight,amber,10)
+drawRect(left,top,buttonWidth,faceHeight,gold,10)
+separate()
 i = 0;
 while i < labelLength {
     let glyph = label[i];
     let lx = textLeft+i*18;
-    #ifdef HEADLESS
-    emit(glyph);
-    #else
-    let printed = uiGlyph(lx,textTop,glyph,3,ink);
-    #endif
+    drawGlyph(lx,textTop,glyph,3,ink)
     i = i+1;
 }
-#ifdef HEADLESS
-write(" "); write(left);
-write(" "); write(top);
-write(" "); write(buttonWidth);
-write(" "); write(buttonHeight);
-if focused { write(" focused"); }
-print("");
-#else
-let presented = uiPresent();
-#endif
+present()

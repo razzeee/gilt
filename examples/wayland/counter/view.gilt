@@ -1,16 +1,17 @@
-action = increment;
-titleLength = 7;
-labelLength = 9;
-let remaining = count;
-displayLength = 1;
-while remaining >= 10 {
-    remaining = remaining/10;
-    displayLength = displayLength+1;
-}
-remaining = count;
-let position = displayLength;
-while position {
-    position = position-1;
-    display[position] = 48+remaining%10;
-    remaining = remaining/10;
+#define appView(count) \
+action = INCREMENT; \
+titleLength = 7; \
+labelLength = 9; \
+let remaining = count; \
+displayLength = 1; \
+while remaining >= 10 { \
+    remaining = remaining/10; \
+    displayLength = displayLength+1; \
+} \
+remaining = count; \
+let position = displayLength; \
+while position { \
+    position = position-1; \
+    display[position] = 48+remaining%10; \
+    remaining = remaining/10; \
 }

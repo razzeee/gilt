@@ -1,3 +1,2 @@
-if message == toggle {
-    enabled = 1-enabled;
-}
+#define TOGGLE 1
+#define appUpdate(enabled, message) ((enabled) != ((message) == TOGGLE))
