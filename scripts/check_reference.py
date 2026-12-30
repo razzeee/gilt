@@ -45,6 +45,20 @@ test endpoints {offset(-128)==0 && offset(127)==255 && convert<uint16>(256)==256
     yield "signed byte offset at 127", [workflows.Step("check input.gilt --json", {"input.gilt": faulty}, 1, failed)]
 
 
+def enum_cases():
+    source = (ROOT / "examples/inventory-error.gilt").read_text()
+    expected = "passed; 2 tests passed\nExamples only: no universal verification was performed.\n"
+    sample = workflows.Step("samples error.gilt", {}, stdout="examples passed: 2\n",
+                            reference=(0, expected, ""), unchanged=True)
+    yield "named cases and inactive division", [
+        workflows.Step(sample.command, {"error.gilt": " ".join(source.split())},
+                       stdout=sample.stdout, reference=sample.reference, unchanged=True),
+        workflows.Step("fmt error.gilt", {}, written={"error.gilt": source}),
+        workflows.Step("fmt error.gilt --check", {}, unchanged=True),
+        sample,
+    ]
+
+
 def cases(producer=""):
     valid = "test FILE --json (repaired identity)"
     yield valid, [dict(workflows.file_cases())[valid]]
@@ -55,6 +69,7 @@ def cases(producer=""):
     yield "check Option<u8> identity", list(workflows.optional_byte_cases())
     yield from scalar_cases()
     yield from record_cases()
+    yield from enum_cases()
     reviewed = workflows.reviewed(producer)
     for name in ("check [PATH] --json", "test [PATH] --failed --jsonl",
                  "verify [PATH] --trusted-ref REF --json", "prove FILE --baseline FILE --json",

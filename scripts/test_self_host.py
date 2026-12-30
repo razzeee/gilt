@@ -43,6 +43,124 @@ def check_stage(stage):
 
 
 class SelfHost(PackageRelease, unittest.TestCase):
+    def test_enum_round_trip(self):
+        source = (ROOT / "examples/inventory-error.gilt").read_text()
+        self.source.write_text(" ".join(source.split()))
+        for flags in ((), ("--check",)):
+            result = run(self.tool, "samples", self.source, check=True)
+            self.assertEqual(result.stdout, "examples passed: 2\n")
+            run(self.tool, "fmt", self.source, *flags, check=True)
+            self.assertEqual(self.source.read_text(), source)
+        self.source.write_text(source.replace("Overflow(n) => 2", "Overflow(n) => 1"))
+        failed = run(self.tool, "samples", self.source)
+        self.assertEqual(failed.returncode, 1, failed)
+        self.assertIn("test distinguish failed", failed.stderr)
+
+    def test_enum_project(self):
+        run(self.tool, "init", cwd=self.work, check=True)
+        trusted = self.work / "expected.gilt"
+        trusted.write_text("test expected { code(Overflow(7)) == 2 }\n")
+        original = trusted.read_bytes()
+        source = (ROOT / "examples/inventory-error.gilt").read_text()
+        faulty = source.replace("Overflow(n) => 2", "Overflow(n) => 1").replace("== 2)", "== 1)")
+        for text, status in ((source, 0), (faulty, 1)):
+            (self.work / "src/main.gilt").write_text(text)
+            run(self.tool, "check", "--json", cwd=self.work, check=True)
+            result = run(self.tool, "test", "--jsonl", cwd=self.work)
+            self.assertEqual(result.returncode, status, result)
+            rows = [json.loads(line) for line in result.stdout.splitlines()]
+            self.assertEqual(rows[-1]["exit"], status)
+            self.assertIn("src/main.gilt::expected", result.stdout)
+            self.assertEqual(trusted.read_bytes(), original)
+
+    def test_enum_layouts(self):
+        source = """record Reply { outcome: Option<Result<Item, Failure>> }
+enum Failure { Missing, Full(Item) }
+record Item { count: uint16 }
+enum Spare { Full(bool) }
+fn wrap(x: Result<Item, Failure>) -> Reply { Reply { outcome: Some(x) } }
+fn count(r: Reply) -> u16 {
+    match r.outcome { None => 0, Some(x) => match x {
+        Err(e) => match e { Full(old) => old.count, Missing => 1 / 0 },
+        Ok(item) => item.count } }
+}
+test found { count(wrap(Ok(Item { count: 65535 }))) == 65535 }
+test full { count(wrap(Err(Full(Item { count: 500 })))) == 500 }
+test same { wrap(Err(Missing)).outcome == Some(Err(Missing)) }
+test distinct { wrap(Err(Missing)).outcome != None }
+"""
+        self.source.write_text(source)
+        stage = self.tool.parent
+        events = self.work / "events"
+        tokens = self.work / "tokens"
+        for flags in ((), ("--check",)):
+            events.write_text(run(stage / "scan", self.source, "0", "0", check=True).stdout)
+            tokens.write_text(run(stage / "project", "tokens", self.source, events, check=True).stdout)
+            result = run(stage / "named", tokens, events, "contracts", "0", "0", check=True)
+            wrap = json.loads(result.stdout)["functions"]["wrap"]
+            self.assertEqual(wrap["parameters"], [["x", "Result<Item, Failure>"]])
+            self.assertEqual(wrap["layouts"], {
+                "Reply": {"record": ["outcome: Option<Result<Item, Failure>>"]},
+                "Option<Result<Item, Failure>>": {"enum": ["None", "Some(Result<Item, Failure>)"]},
+                "Result<Item, Failure>": {"enum": ["Ok(Item)", "Err(Failure)"]},
+                "Failure": {"enum": ["Missing", "Full(Item)"]},
+                "Item": {"record": ["count: u16"]}})
+            self.assertEqual(run(self.tool, "samples", self.source, check=True).stdout, "examples passed: 4\n")
+            run(self.tool, "fmt", self.source, *flags, check=True)
+        self.source.write_text(source.replace("Full(old) => old.count", "Full(old) => 1 / 0"))
+        failed = run(self.tool, "samples", self.source)
+        self.assertEqual(failed.returncode, 1, failed)
+        self.assertIn("test full failed", failed.stderr)
+
+    def test_enum_diagnostics(self):
+        prefix = "enum E { Empty, Value(u8) } fn read(x: E) -> u8 { 0 } fn use(x: E) -> u8 { "
+        for expression, span, message in (
+                ("match x { Empty => 0 }", "x", "non-exhaustive match for E: missing `Value`"),
+                ("match x { Empty => 0, Empty => 1 }", "Empty", "duplicate arm `Empty`"),
+                ("match x { Empty => 0, Other => 1 }", "Other", "impossible arm `Other`"),
+                ("match x { Empty(n) => 0, Value(n) => n }", "Empty", "takes no payload"),
+                ("match x { Empty => 0, Value => 1 }", "Value", "requires a payload binding"),
+                ("match x { Empty => 0, Value(x) => 1 }", "1", "requires a fresh name"),
+                ("match x { Empty => 0, Value(_) => 1 }", "1", "requires a fresh name"),
+                ("match true { Empty => 0 }", "true", "match requires an enum"),
+                ("match x { Empty => 0, Value(n) => true }", "true", "incompatible"),
+                ("read(Value(false))", "false", "expected `u8` payload for `Value`"),
+                ("read(Value(256))", "256", "out of range"),
+                ("read(Empty(1))", "Empty(1)", "takes no payload"),
+                ("read(Value)", "Value", "requires a payload")):
+            with self.subTest(expression=expression):
+                source = prefix + expression + " }"
+                self.source.write_text(source)
+                result = run(self.tool, "samples", self.source)
+                self.assertEqual(result.returncode, 2, result)
+                start = source.rindex(span)
+                self.assertIn(f"at bytes {start}..{start+len(span)}: {span}", result.stderr)
+                self.assertIn(message, result.stderr)
+                self.assertNotEqual(run(self.tool, "fmt", self.source).returncode, 0)
+                self.assertEqual(self.source.read_text(), source)
+
+    def test_enum_scope(self):
+        source = """enum A { Empty, Value(i8) }
+enum B { Empty, Value(i8) }
+enum Box { Wrapped(A) }
+fn unwrap(x: Box) -> A { match x { Wrapped(a) => a } }
+fn other(x: B) -> B { x }
+fn delta(x: A) -> i8 { match x { Empty => 0, Value(n) => n } }
+test minimum { delta(unwrap(Wrapped(Value(-128)))) == -128 }
+test signed { unwrap(Wrapped(Value(-1))) != Value(1) }
+test separate { other(Empty) == Empty }
+"""
+        self.source.write_text(source)
+        self.assertEqual(run(self.tool, "samples", self.source, check=True).stdout, "examples passed: 3\n")
+        for invalid in (
+                source.replace("Empty => 0", "Empty => n"),
+                source.replace("Value(n) => n", "Value(n) => match x { Empty => 0, Value(n) => n }"),
+                source.replace("other(Empty) == Empty", "other(Empty) == unwrap(Wrapped(Empty))"),
+                source.replace("Wrapped(Value(-128))", "Wrapped(other(Value(-128)))"),
+                "enum Void {}", "enum Repeat { X, X }", "enum Loop { Next(Option<Loop>) }"):
+            self.source.write_text(invalid)
+            self.assertEqual(run(self.tool, "samples", self.source).returncode, 2, invalid)
+
     def test_record_examples(self):
         source = (ROOT / "examples/inventory_item.gilt").read_text()
         self.source.write_text(source)

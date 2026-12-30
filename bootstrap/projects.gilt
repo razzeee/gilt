@@ -593,7 +593,7 @@ program {
                     let i = 0;
                     let head = 0;
                     while i < 6 && i < length { head = head*256+byte(i); i = i+1; }
-                    named = head == 125779785511524;
+                    named = head == 125779785511524 || head/65536 == 1701737837;
                 }
             }
             if verify == 0 && (arg_is(1,"caseTokens") || arg_is(1,"caseId")) {
@@ -601,7 +601,7 @@ program {
                     let i = 0;
                     let head = 0;
                     while i < 6 && i < length { head = head*256+byte(i); i = i+1; }
-                    named = head == 125779785511524;
+                    named = head == 125779785511524 || head/65536 == 1701737837;
                 }
             }
             if exhaustive == 0 && (arg_is(1,"scanned") || arg_is(1,"tokens")) {

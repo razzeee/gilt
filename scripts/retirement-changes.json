@@ -44,6 +44,14 @@
       "test": "scripts/test_self_host.py:test_record_project",
       "before": "bb857e87f56ac3f56a839ff1c27785e21fdd951f61d057197f5f42b94c399c80",
       "after": "e66466261a99fade2e67a6235940e843400e461b3306c148fefa602894dc6fbd"
+    },
+    {
+      "kind": "feature",
+      "tool": "language",
+      "need": "Replace the Rust parser, formatter and interpreter for named enums. Resolve constructors in context, preserve nested payload layouts and evaluate only the selected match arm in file and project examples.",
+      "test": "scripts/test_self_host.py:test_enum_layouts",
+      "before": "e66466261a99fade2e67a6235940e843400e461b3306c148fefa602894dc6fbd",
+      "after": "eaae099bd3d22ff177902c826fa2b1f49af25b6e3265b9d64fb3952407009817"
     }
   ]
 }
