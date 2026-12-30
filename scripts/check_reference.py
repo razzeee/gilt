@@ -13,7 +13,18 @@ from release_policy import require_compatibility
 ROOT = Path(__file__).resolve().parents[1]
 
 
-TAGGED = "unsupported exhaustive domain"
+def record_cases():
+    source = (ROOT / "examples/inventory_item.gilt").read_text()
+    files = {"item.gilt": " ".join(source.split())}
+    expected = "passed; 1 tests passed\nExamples only: no universal verification was performed.\n"
+    sample = workflows.Step("samples item.gilt", {}, stdout="examples passed: 1\n",
+                            reference=(0, expected, ""), unchanged=True)
+    yield "record update and projection", [
+        workflows.Step(sample.command, files, stdout=sample.stdout, reference=sample.reference, unchanged=True),
+        workflows.Step("fmt item.gilt", {}, written={"item.gilt": source}),
+        workflows.Step("fmt item.gilt --check", {}, unchanged=True),
+        sample,
+    ]
 
 
 def scalar_cases():
@@ -34,16 +45,36 @@ test endpoints {offset(-128)==0 && offset(127)==255 && convert<uint16>(256)==256
     yield "signed byte offset at 127", [workflows.Step("check input.gilt --json", {"input.gilt": faulty}, 1, failed)]
 
 
+def enum_cases():
+    source = (ROOT / "examples/inventory-error.gilt").read_text()
+    expected = "passed; 2 tests passed\nExamples only: no universal verification was performed.\n"
+    sample = workflows.Step("samples error.gilt", {}, stdout="examples passed: 2\n",
+                            reference=(0, expected, ""), unchanged=True)
+    yield "named cases and inactive division", [
+        workflows.Step(sample.command, {"error.gilt": " ".join(source.split())},
+                       stdout=sample.stdout, reference=sample.reference, unchanged=True),
+        workflows.Step("fmt error.gilt", {}, written={"error.gilt": source}),
+        workflows.Step("fmt error.gilt --check", {}, unchanged=True),
+        sample,
+    ]
+
+
 def cases(producer=""):
     valid = "test FILE --json (repaired identity)"
     yield valid, [dict(workflows.file_cases())[valid]]
     exhaustive = dict(workflows.exhaustive_cases())
     for name in ("check FILE --json (byte witnesses)", "check FILE --json (arithmetic)",
-                 "vacuous precondition", "exhaustive domain above 65536", "unsupported exhaustive domain"):
+                 "vacuous precondition", "exhaustive domain above 65536"):
         yield name, exhaustive[name][1]
+    yield "check Option<u8> identity", list(workflows.optional_byte_cases())
     yield from scalar_cases()
+    yield from record_cases()
+    yield from enum_cases()
     reviewed = workflows.reviewed(producer)
-    for name in ("check [PATH] --json", "test [PATH] --failed --jsonl",
+    for name in ("check FILE", "test FILE", "unknown edition or CLI version",
+                 "conflicting test selectors", "--json with --jsonl", "--cli-version 2 check [PATH]",
+                 "--cli-version 2 check [PATH] --json", "--cli-version 2 check [PATH] --jsonl",
+                 "check [PATH] --json", "test [PATH] --failed --jsonl",
                  "verify [PATH] --trusted-ref REF --json", "prove FILE --baseline FILE --json",
                  "prove FILE --modular --baseline FILE --json", "build FILE --require-translation-validation",
                  "build FILE --require-replay FILE", "native exe c", "native exe direct", "runtime FILE --backend c"):
@@ -128,10 +159,8 @@ def check_record(gates, path):
 
 def compare(reference, standalone, gates=None):
     inventory = json.loads((ROOT / "bootstrap/capabilities.json").read_text())
-    if inventory["outcomes"].get(TAGGED) != {
-            "status": "failed", "function_status": "inconclusive", "exit": 1, "code": "unsupported-domain"
-    } or inventory["exhaustive"]["types"] != ["bool", "u8", "i8", "u16", "i16"]:
-        raise ValueError("unsupported exhaustive domain: trial limit changed, review the comparison")
+    if inventory.get("exhaustive", {}).get("types") != ["bool", "u8", "i8", "u16", "i16", "Option<u8>"]:
+        raise ValueError("Option<u8> exhaustive domain: trial limit changed, review the comparison")
     return compare_cases(reference, standalone, cases(digest(reference)), gates=gates)
 
 
@@ -147,9 +176,8 @@ def compare_cases(reference, standalone, reviewed, *, gates=None):
             rows = workflows.observe(tool, steps, role, reference)
             observations[role] = rows
             for step, row in zip(steps, rows):
-                contract = "production" if name == TAGGED and row.get("exit") == 0 else role
-                if not workflows.matches([row], [step], contract):
-                    failures.append(failure(role, step, row, contract))
+                if not workflows.matches([row], [step], role):
+                    failures.append(failure(role, step, row, role))
                     break
                 if gates is not None and getattr(step, "outcome", None) in ("translation", "replay"):
                     gates[role][step.outcome] = gate_result(step, row)
@@ -159,7 +187,7 @@ def compare_cases(reference, standalone, reviewed, *, gates=None):
         if failures:
             raise ValueError(f"{name}: unexpected result\n" + "\n".join(failures))
         shared = all(isinstance(step, workflows.Step) and not step.reference for step in steps)
-        if (shared or name == TAGGED) and workflows.differences(observations, steps):
+        if shared and workflows.differences(observations, steps):
             differences.append(name)
         count += len(steps)
     if not count:

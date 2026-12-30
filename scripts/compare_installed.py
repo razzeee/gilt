@@ -330,7 +330,7 @@ def audit(cases, workflows=None, producer=""):
     for group, rows in tasks.items():
         for entry, task in rows.items():
             name = f"{group}: {entry}"
-            checks[name] = installed_coverage.check_for(group, entry, task)
+            checks[name] = installed_coverage.current_check(group, entry, task)
             rows[entry] = name
     return {"inventory": scope, "promotion": promotion, "reviewed_tests": tests, "blocking": blockers(scope, promotion),
             "follow_up": tasks, "checks": checks}

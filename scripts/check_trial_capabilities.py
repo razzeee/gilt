@@ -55,8 +55,10 @@ The transfer functions take `u64` inputs, so that check stays inconclusive.
 Where supported, use `--json` for a single document and `--jsonl` for
 project events. Omit `--json` for `runtime`. Adding it returns an `invalid`
 JSON report with `unsupported-option` and exits 2.
-Require a final summary with exit 0 and check the reported scope. A schema
-version in a report does not imply support for `--cli-version 2`.
+Require a final summary with exit 0 and check the reported scope.
+`gilt check FILE --json` enumerates inputs. `gilt check FILE --jsonl`
+checks types only. Use `gilt --cli-version 2 check PATH` to list selected
+files and skipped checks. Other CLI version 2 commands are unsupported.
 
 An unsupported request normally reports `invalid` and exits 2. Unsupported
 replay functions exit 1. An exhaustive check exits 1 with status `failed`
@@ -148,6 +150,7 @@ def check_guidance(data, response):
     reviewed = {
         "--version", "--help", "samples keep.gilt", "check keep.gilt --json", "check FILE",
         "test FILE", "check FILE --edition 1", "test PATH", "verify", "lsp",
+        "check FILE --json", "check FILE --jsonl", "--cli-version 2 check PATH",
         "prove FILE --baseline TRUSTED.json", "build --list-targets",
         "runtime probe.gilt --backend c --library ABSOLUTE_PATH --out probe",
         "init counter --app counter",
@@ -190,7 +193,7 @@ def check_operations(data):
         formats = ["human"]
         if name == "docs [PROJECT]":
             formats += ["json"]
-        elif name in ("init [PATH]", "check [PATH]", "test [PATH]", "verify [PATH]"):
+        elif name in ("init [PATH]", "check [PATH]", "--cli-version 2 check [PATH]", "test [PATH]", "verify [PATH]"):
             formats += ["json", "jsonl"]
         elif name.startswith(("package ", "check ", "test ", "prove ", "obligation ", "build PROJECT", "build SOURCE", "build --source",
                               "runtime SOURCE --verify")):
@@ -217,6 +220,7 @@ def check_operations(data):
         "package bump [PROJECT] --store DIR": "candidate verification, public layouts and scalar contract comparison",
         "package publish [PROJECT] --store DIR": "candidate verification, public layouts and scalar contract comparison",
         "test [PATH]": "examples only",
+        "--cli-version 2 check [PATH]": "types only",
         "verify [PATH]": "format, types, lint, examples and inline proof against the contract map",
         "samples SOURCE": "examples only",
         "replay PROJECT [BUTTON ...]": "execution only for local data. Live search first proves the ticket policy",
@@ -274,6 +278,9 @@ def check_limits(data):
         "check FILE": "Put the file first. Skip named examples.",
         "test FILE": "Put the file first. Passing examples cannot complete an inconclusive check.",
         "check [PATH]": "Select an edition 1 project or part of it. For one file use --edition 1, --jsonl or check --json FILE.",
+        "--cli-version 2 check [PATH]": (
+            "Report the selected file, selection or project and list the skipped checks. Only check supports CLI version 2."
+        ),
         "test [PATH]": (
             "Use --edition 1 or --jsonl for a file. Choose one of --filter TEXT, --exact ID or --failed. "
             "Trusted examples still run for selected files. --list skips execution. --show-output adds details."
@@ -414,7 +421,8 @@ def check_unsupported(data):
     commands.update(entry.split()[0] for entry in compare_installed.STANDALONE
                     if entry.startswith(("bootstrap ", "rebuild ")))
     commands.update(("replay", "package", "docs"))
-    supported = {entry.split()[0] for entry in data["operations"]}
+    supported = {entry.removesuffix(" [PATH]") if entry.startswith("--cli-version ") else entry.split()[0]
+                 for entry in data["operations"]}
     commands.update(f"--cli-version 2 {name}" for name in compare_installed.VERSIONED)
     exact("installed commands", [*supported, *data["unsupported"]["unsupported-command"]], commands)
     expected = {
@@ -449,7 +457,7 @@ def check_constraints(data):
         raise ValueError(f"expected host: {host}")
     constraints = {
         "exhaustive": {
-            "types": ["bool", "u8", "i8", "u16", "i16"],
+            "types": ["bool", "u8", "i8", "u16", "i16", "Option<u8>"],
             "inputs_before_preconditions": 65536,
         },
         "timeout_ms": {"minimum": 0, "maximum": 60000, "default": 10000},

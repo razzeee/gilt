@@ -107,8 +107,7 @@ error[postcondition]: postcondition of `identity` does not hold
     help_line = "  help: Trace the returned value for this input and compare it with the `ensures` expression.\n"
     for count, command in enumerate(("check", "test")):
         summary = f"failed; {count} tests passed\n"
-        yield command+" FILE", Step(command+" boundary.gilt", boundary, 1, failure+summary,
-                                    reference=(1, failure+help_line+summary, ""))
+        yield command+" FILE", Step(command+" boundary.gilt", boundary, 1, failure+help_line+summary)
     yield "samples FILE", Step("samples boundary.gilt", boundary, stdout="examples passed: 1\n", reference=(
         0, "passed; 1 tests passed\nExamples only: no universal verification was performed.\n", ""))
     yield "check --json FILE", Step("check --json src/main.gilt", project, stdout=types)
@@ -121,21 +120,50 @@ error[postcondition]: postcondition of `identity` does not hold
         "test example.gilt --json", example, stdout=checked | {"functions": [], "tests_passed": 1})
 
 
+def exhaustive_report(functions, diagnostics):
+    return {
+        "schema_version": 1, "evidence_kind": "exhaustive-verification",
+        "status": "failed" if diagnostics else "passed", "tests_passed": 0, "diagnostics": diagnostics,
+        "functions": [{"name": name, "status": status, "admitted_inputs": admitted, "total_inputs": total}
+                      for name, status, admitted, total in functions]}
+
+
+def check(source, functions, diagnostics, reference=None):
+    return Step("check input.gilt --json", {"input.gilt": source}, int(bool(diagnostics)),
+                exhaustive_report(functions, diagnostics), reference=reference)
+
+
+def optional_byte_cases():
+    signature = "(x:Option<u8>)->Option<u8> ensures "
+    identity = ("match x {None=>match result {None=>true,Some(v)=>false},"
+                "Some(n)=>match result {None=>false,Some(v)=>n==v}}")
+    prefix = "fn opt" + signature
+    contract = prefix + identity + "; "
+    yield check(contract + "{x}\n", [("opt", "verified", 257, 257)], [])
+
+    def failure(name, start, expression, payload):
+        return {"start": start, "end": start+len(expression), "code": "postcondition",
+                "message": f"postcondition of `{name}` does not hold",
+                "counterexample": {"x": {"case": "None" if payload is None else "Some", "payload": payload}}}
+
+    yield check(contract + "{match x {None=>None,Some(n)=>if n==255 {None} else {x}}}\n",
+                [("opt", "failed", 257, 257)], [failure("opt", len(prefix), identity, 255)])
+    for first in range(0, 257, 16):
+        source = ""
+        functions = []
+        diagnostics = []
+        for index in range(first, min(first+16, 257)):
+            name = f"except{index}"
+            source += f"fn {name}" + signature
+            expression = ("match result {None=>false,Some(v)=>true}" if index == 0 else
+                          f"match result {{None=>true,Some(v)=>v!={index-1}}}")
+            diagnostics.append(failure(name, len(source), expression, index-1 if index else None))
+            functions.append((name, "failed", index+1, 257))
+            source += expression + "; {x}\n"
+        yield check(source, functions, diagnostics)
+
+
 def exhaustive_cases():
-    def check(source, functions, diagnostics):
-        expected = {
-            "schema_version": 1, "evidence_kind": "exhaustive-verification", "status": "failed",
-            "tests_passed": 0, "diagnostics": diagnostics, "functions": [
-                {"name": name, "status": status, "admitted_inputs": admitted, "total_inputs": total}
-                for name, status, admitted, total in functions]}
-        reference = None
-        if diagnostics[-1]["code"] == "unsupported-domain":
-            other = expected | {"diagnostics": diagnostics[:-1], "functions": [*expected["functions"][:-1],
-                                {"name": "opt", "status": "verified", "admitted_inputs": 257, "total_inputs": 257}]}
-            if not other["diagnostics"]:
-                other["status"] = "passed"
-            reference = (int(bool(other["diagnostics"])), other, "")
-        return Step("check input.gilt --json", {"input.gilt": source}, 1, expected, reference=reference)
 
     witnesses = []
     for i in range(256):
@@ -160,8 +188,6 @@ def exhaustive_cases():
          "vacuous-contract", "admits no inputs; refusing vacuous verification"),
         ("exhaustive domain above 65536", "big", "(x:u8,y:u8,b:bool)->u8 {x}", 131072, "verification-limit", limit),
         (None, "wide", "(x:u64)->u64 {x}", 2**64-1, "verification-limit", limit),
-        ("unsupported exhaustive domain", "opt", "(x:Option<u8>)->Option<u8> {x}", 257, "unsupported-domain",
-         "has a tagged input; exhaustive check supports bool, u8, i8, u16 and i16 inputs"),
     ):
         line = f"fn {name}{signature}\n"
         start = line.index("{")+1
@@ -172,7 +198,16 @@ def exhaustive_cases():
         diagnostics.append(diagnostic | {"start": len(source)+start, "end": len(source)+start+1})
         functions.append(function)
         source += line
-    yield "check FILE --json (domains)", ("production", [check(source, functions, diagnostics)])
+    source += "fn opt(x:Option<u8>)->Option<u8> {x}\n"
+    functions.append(("opt", "verified", 257, 257))
+    yield "check FILE --json (domains)", ("production", [check(source, functions, diagnostics), *optional_byte_cases()])
+    line = "fn opt(x:Option<bool>)->Option<bool> {x}\n"
+    start = line.index("{")+1
+    yield "unsupported exhaustive domain", ("rejections", [check(
+        line, [("opt", "inconclusive", 0, 3)], [
+            {"start": start, "end": start+1, "code": "unsupported-domain",
+             "message": "`opt` has an unsupported input; exhaustive check supports bool, u8, i8, u16, i16 and Option<u8> inputs"}],
+        reference=(0, exhaustive_report([("opt", "verified", 3, 3)], []), ""))])
 
 
 def project_cases():
@@ -372,6 +407,7 @@ def command_cases(producer):
         prefix += "gilt build PROJECT --target native [--target web] --out DIR [--json]\n"
         prefix += "gilt build PROJECT --target web --out DIR [--json]\n"
         prefix += "gilt build PROJECT --target server --out DIR [--json]\n"
+        prefix += "gilt --cli-version 2 check [PATH] [--edition 1] [--json | --jsonl]\n"
         if not text.startswith(prefix):
             return False
         text = text.removeprefix(prefix)
@@ -452,8 +488,7 @@ wasm exe unsupported
         def invalid(message):
             return project_output(command, [{"phase": "command", "id": command.split()[0],
                                              "status": "error", "detail": message}], 2)
-        yield label, ("rejections", [Step(command, files, 2, invalid("invalid project arguments"),
-                                         reference=(2, invalid(detail), ""), unchanged=True)])
+        yield label, ("rejections", [Step(command, files, 2, invalid(detail), unchanged=True)])
     yield "empty test selection", ("rejections", [Step(
         "test . --exact tests/a.gilt::absent", files, 1, "failed  test  no matching workloads\n"
         "counted  selection  test\n0 selected, 1 filtered out\ntest: failed\n", unchanged=True)])
@@ -745,12 +780,8 @@ def reviewed(producer=""):
         for path, (option, value) in product((".", "boundary.gilt"), (("--edition", 1), ("--cli-version", 2))):
             command = f"check {path} {option} 99{suffix}"
             error = {"phase": "command", "id": "check", "status": "error", "detail": f"expected {option} {value}"}
-            versions.append(Step(command, files, 2, project_output(command, [result], 2), unchanged=True,
-                                 reference=(2, project_output(command, [error], 2), "")))
+            versions.append(Step(command, files, 2, project_output(command, [error], 2), unchanged=True))
         checks = []
-        message = "expected a command. Run gilt --help for usage."
-        structured = suffix == " --json"
-        refusal = {"status": "invalid", "diagnostics": [{"code": "unsupported-command", "message": message}]}
         for path, scope in (("boundary.gilt", "file"), (".", "project")):
             command = f"--cli-version 2 check {path}{suffix}"
             rows = [{"phase": "scope", "id": scope, "status": "selected"},
@@ -759,9 +790,7 @@ def reviewed(producer=""):
                       for phase in ("examples", "exhaustive", "proof", "baseline")),
                     {"phase": "source", "id": "boundary.gilt", "status": "selected"},
                     {"phase": "types", "id": "boundary.gilt", "status": "passed"}]
-            checks.append(Step(command, files, 2, refusal if structured else "",
-                               "" if structured else unsupported("command", message + "\n"),
-                               unchanged=True, reference=(0, project_output(command, rows), "")))
+            checks.append(Step(command, files, stdout=project_output(command, rows), unchanged=True))
         cases["--cli-version 2 check [PATH]" + suffix] = ("production", checks)
     cases["unknown edition or CLI version"] = ("rejections", versions)
     return cases | {

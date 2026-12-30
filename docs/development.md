@@ -663,10 +663,10 @@ For a single file, `gilt-driver check FILE --edition 1` and
 `gilt-driver check FILE --jsonl` check types only. Use
 `gilt-driver check FILE --json` for exhaustive verification. The boundary
 example passes the type check and fails exhaustive verification at 255.
-The installed driver rejects
-`--cli-version 2 check` with `unsupported-command`. It also reports
-`unsupported-option` for unknown editions and CLI versions. The comparison
-records these differences as promotion blockers.
+Run `gilt-driver --cli-version 2 check PATH` for a types-only report that
+lists the scope, selected files and skipped checks. Unknown editions and
+CLI versions exit 2 and report the supported value. The installed driver
+still rejects other CLI version 2 commands with `unsupported-command`.
 
 Add `--builds` to include the build matrix. The comparison checks the
 published files against the requested targets and runs byte identity on
