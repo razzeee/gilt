@@ -131,6 +131,15 @@ class Redistribution(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "approval"):
                 authenticate(data, identity, self.signers, self.signature)
 
+    def test_temporary_upload_requires_an_exact_human_principal(self):
+        scope = INVENTORY.read_bytes()
+        self.sign(scope)
+        self.signers.write_text("* " + self.key.with_suffix(".pub").read_text())
+        with self.assertRaisesRegex(ValueError, "approval"):
+            authenticate(scope, "fixture", self.signers, self.signature)
+        with self.assertRaisesRegex(ValueError, "approval"):
+            authenticate(scope, "fixture", None, None)
+
     def test_signed_unresolved_grants_still_fail(self):
         scope = json.loads(INVENTORY.read_bytes())
         for field, value in (("grant", "unknown"), ("unresolved", ["runtime"]),
@@ -158,6 +167,8 @@ class Redistribution(unittest.TestCase):
                     policy.require_distribution(edited, review, checks)
         self.sign(encode(json.loads(scope)))
         for field, value in (("component", "new"), ("host_tools", {}), ("terms", "new"),
+                             ("host_runtime", {}), ("grant", "new"), ("license", "new"),
+                             ("obligations", "new"), ("source_only", []), ("flattened", []),
                              ("notices", {}), ("bundled_dependencies", ["new"])):
             changed = encode(json.loads(scope) | {field: value})
             with self.subTest(field=field), self.assertRaisesRegex(ValueError, "approval"):
@@ -173,27 +184,25 @@ class Redistribution(unittest.TestCase):
                               "x86_64-unknown-linux-gnu", digest(trial), digest(source),
                               digest(Path(f"{trial}.json")), digest(INVENTORY))
         result = Result("matching_source", candidate, policy.workflow, "passed")
-        self.sign(INVENTORY.read_bytes())
 
-        def transfer(archive, evidence, reviewed=candidate, binary=trial):
-            return require_transfer(policy, binary, archive, evidence, "fixture",
-                                    self.signers, self.signature, reviewed=reviewed,
-                                    output=trial_review.public_output(reviewed, policy.workflow),
+        def transfer(archive, evidence):
+            return require_transfer(policy, trial, archive, evidence, "fixture",
+                                    self.signers, self.signature, reviewed=candidate,
+                                    output=trial_review.public_output(candidate, policy.workflow),
                                     private_values=PublicTrial.private)
 
-        self.assertEqual(transfer(source, result).candidate, candidate)
-        with self.assertRaisesRegex(ValueError, "matching_source"):
-            transfer(source, None)
         with self.assertRaisesRegex(ValueError, "privacy"):
             transfer(self.work / "missing", result)
         extra = self.work / source.name
         with tarfile.open(extra, "w:gz") as archive:
             archive.addfile(tarfile.TarInfo("gilt-2026.12.0-alpha.1-source/unlisted"))
         with self.assertRaisesRegex(SystemExit, "unlisted"):
-            transfer(extra, result, replace(candidate, source_sha256=digest(extra)))
+            trial_review.check_inventory(trial, extra)
 
         changed = self.work / trial.name
         manifest = json.loads(Path(f"{trial}.json").read_bytes())
+        self.assertEqual(manifest["revision"], candidate.revision)
+        measured = manifest["runtime"]["glibc_required"]
         with tarfile.open(trial) as original, tarfile.open(changed, "w:gz") as rebuilt:
             for member in original:
                 data = original.extractfile(member) if member.isfile() else None
@@ -206,9 +215,23 @@ class Redistribution(unittest.TestCase):
         Path(f"{changed}.json").write_bytes(encode(manifest))
         pair = self.work / "changed" / source.name
         pair.parent.mkdir()
+        with self.assertRaisesRegex(ValueError, "runtime differs from packaged executables"):
+            trial_review.check_inventory(changed, source)
+        manifest["runtime"]["libraries"].append("libx.so.6")
+        Path(f"{changed}.json").write_bytes(encode(manifest))
         subprocess.run([sys.executable, ROOT / "scripts/trial_source.py", changed, pair],
                        check=True, stdout=subprocess.PIPE)
         with self.assertRaisesRegex(ValueError, "baseline: unreviewed linked dependency"):
-            transfer(pair, result, replace(candidate, archive_sha256=digest(changed),
-                                           source_sha256=digest(pair),
-                                           manifest_sha256=digest(Path(f"{changed}.json"))), changed)
+            trial_review.check_inventory(changed, pair)
+
+        if measured == "2.38" and json.loads(INVENTORY.read_bytes())["host_runtime"]["glibc_required"] == "2.44":
+            with self.assertRaisesRegex(ValueError, "measured glibc 2.38.*inventory requires 2.44"):
+                transfer(source, result)
+            return
+        self.assertEqual(trial_review.check_inventory(trial, source), candidate)
+        with self.assertRaisesRegex(ValueError, "approval"):
+            transfer(source, result)
+        self.sign(INVENTORY.read_bytes())
+        self.assertEqual(transfer(source, result).candidate, candidate)
+        with self.assertRaisesRegex(ValueError, "matching_source"):
+            transfer(source, None)
