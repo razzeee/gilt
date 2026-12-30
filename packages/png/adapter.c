@@ -8,6 +8,9 @@ typedef struct {
     uint8_t initialized;
     png_structp reader;
     png_infop info;
+    png_colorp palette;
+    png_bytep alpha;
+    int colors, alphas;
     size_t length, offset, used;
     uint32_t width, remaining;
     GiltStatus status;
@@ -103,12 +106,19 @@ GiltResult gilt_step(void *arena, uint32_t op, const uint8_t *input,
         if (png_get_bit_depth(png, d->info) > 8 ||
             png_get_interlace_type(png, d->info) != PNG_INTERLACE_NONE)
             return (GiltResult){.status = GILT_UNSUPPORTED};
-        png_set_expand(png);
-        if (!(color & PNG_COLOR_MASK_COLOR)) png_set_gray_to_rgb(png);
-        if (!(color & PNG_COLOR_MASK_ALPHA) && !png_get_valid(png, d->info, PNG_INFO_tRNS))
-            png_set_add_alpha(png, 255, PNG_FILLER_AFTER);
+        if (color == PNG_COLOR_TYPE_PALETTE) {
+            if (!png_get_PLTE(png, d->info, &d->palette, &d->colors))
+                return (GiltResult){.status = GILT_INVALID};
+            png_get_tRNS(png, d->info, &d->alpha, &d->alphas, NULL);
+            png_set_packing(png);
+        } else {
+            png_set_expand(png);
+            if (!(color & PNG_COLOR_MASK_COLOR)) png_set_gray_to_rgb(png);
+            if (!(color & PNG_COLOR_MASK_ALPHA) && !png_get_valid(png, d->info, PNG_INFO_tRNS))
+                png_set_add_alpha(png, 255, PNG_FILLER_AFTER);
+        }
         png_read_update_info(png, d->info);
-        if (png_get_rowbytes(png, d->info) != (size_t)d->width * 4)
+        if (png_get_rowbytes(png, d->info) != (size_t)d->width * (d->palette ? 1 : 4))
             return (GiltResult){.status = GILT_INVALID};
         return (GiltResult){GILT_OK, 0, ((uint64_t)d->width << 32) | d->remaining};
     }
@@ -117,7 +127,19 @@ GiltResult gilt_step(void *arena, uint32_t op, const uint8_t *input,
         if (cap < stride) return (GiltResult){.status = GILT_SHORT};
         size_t count = 0;
         while (d->remaining && cap - count >= stride) {
-            png_read_row(png, output + count, NULL);
+            uint8_t *row = output + count;
+            png_read_row(png, row, NULL);
+            if (d->palette) {
+                for (size_t x = d->width; x-- > 0;) {
+                    int index = row[x];
+                    if (index >= d->colors) return (GiltResult){.status = GILT_INVALID};
+                    png_color rgb = d->palette[index];
+                    row[4*x] = rgb.red;
+                    row[4*x+1] = rgb.green;
+                    row[4*x+2] = rgb.blue;
+                    row[4*x+3] = index < d->alphas ? d->alpha[index] : 255;
+                }
+            }
             count += stride;
             d->remaining--;
         }

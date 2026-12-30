@@ -1,20 +1,12 @@
 import signal
 import socket
-import struct
 import subprocess
 import time
-import zlib
 from pathlib import Path
 
 
-def chunk(name, data):
-    return struct.pack(">I", len(data)) + name + data + struct.pack(">I", zlib.crc32(name + data))
-
-
-def png(width, height, rows):
-    header = struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)
-    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header)
-            + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+def rgba(width, height, rows):
+    return png(width, height, 8, 6, rows)
 
 
 def no_connection(listener):
@@ -27,7 +19,7 @@ def no_connection(listener):
 
 
 image = Path("input.png")
-valid = png(2, 2, bytes.fromhex("00 12ab0300 12ab0301 00 12ab03fe 12ab03ff"))
+valid = rgba(2, 2, bytes.fromhex("00 12ab0300 12ab0301 00 12ab03fe 12ab03ff"))
 frame = b"PX 10 99 12ab0301\nPX 9 100 12ab03fe\nPX 10 100 12ab03\n"
 image.write_bytes(valid)
 with socket.create_server(("127.0.0.1", 0)) as listener:
@@ -42,7 +34,7 @@ with socket.create_server(("127.0.0.1", 0)) as listener:
                 assert stream.read() == frame * passes
         no_connection(listener)
 
-    image.write_bytes(png(1, 1, bytes(5)))
+    image.write_bytes(rgba(1, 1, bytes(5)))
     subprocess.run(command + ["0"], check=True, timeout=5)
     no_connection(listener)
 
@@ -53,9 +45,24 @@ with socket.create_server(("127.0.0.1", 0)) as listener:
         no_connection(listener)
 
     reject(valid[:-1] + bytes([valid[-1] ^ 1]), b"invalid PNG")
+    reject(png(1, 1, 8, 3, b"\0\1", chunk(b"PLTE", b"\xff\0\0")), b"invalid PNG")
+    subprocess.run(["gcc", "-shared", "-fPIC", "-x", "c", "-", "-o", "sealed.so"],
+                   check=True, input=b"""
+#include <sys/syscall.h>
+#include <unistd.h>
+int memfd_create(const char *name, unsigned flags) {
+    return syscall(SYS_memfd_create, name, 0);
+}
+""")
+    image.write_bytes(valid)
+    failed = subprocess.run(command + ["1"], env={"LD_PRELOAD": "./sealed.so"},
+                            capture_output=True, timeout=5)
+    assert failed.returncode == 2 and b"prepare" in failed.stdout, failed
+    assert b"smaller" not in failed.stdout
+    no_connection(listener)
     reject(valid, b"coordinates", command[:4] + [str(2**64 - 1), "0"])
     row = b"\0" + b"\xff" * (2048 * 4)
-    reject(png(2048, 2048, row * 2048), b"frame exceeds")
+    reject(rgba(2048, 2048, row * 2048), b"64 MiB limit")
     reject(valid, b"port", command[:3] + ["65536", "0", "0"])
     reject(valid, b"numeric", command[:2] + ["localhost"] + command[3:])
 
@@ -90,7 +97,7 @@ with socket.create_server(("127.0.0.1", 0)) as listener:
     continuous(True)
     continuous(False)
 
-    image.write_bytes(png(1024, 512, (b"\0" + b"\xff" * 4096) * 512))
+    image.write_bytes(rgba(1024, 512, (b"\0" + b"\xff" * 4096) * 512))
     opaque = b"".join(
         f"PX {x} {y} ffffff\n".encode() for y in range(99, 611) for x in range(9, 1033)
     )

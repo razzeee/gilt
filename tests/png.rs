@@ -111,7 +111,15 @@ fn pixelflut_client() {
     build(root);
     let run = Command::new("python3")
         .current_dir(root)
-        .args(["-I", "-c", include_str!("pixelflut_client.py")])
+        .args([
+            "-I",
+            "-c",
+            concat!(
+                include_str!("png_fixture.py"),
+                "\n",
+                include_str!("pixelflut_client.py")
+            ),
+        ])
         .status()
         .unwrap();
     assert!(run.success());
@@ -141,16 +149,10 @@ fn ordinary_program_needs_no_png_library() {
 fn straight_pixels() {
     let temp = tempfile::tempdir().unwrap();
     consumer(temp.path());
-    let cases = r#"
-import random, struct, subprocess, zlib
-
-def chunk(name, data):
-    return struct.pack('>I', len(data)) + name + data + struct.pack('>I', zlib.crc32(name + data))
-
-def png(width, height, depth, color, rows, extra=b'', interlace=0):
-    header = struct.pack('>IIBBBBB', width, height, depth, color, 0, 0, interlace)
-    return (b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', header) + extra
-            + chunk(b'IDAT', zlib.compress(rows)) + chunk(b'IEND', b''))
+    let cases = concat!(
+        include_str!("png_fixture.py"),
+        r#"
+import random, subprocess
 
 def decode(data, capacity=67108864, status=0):
     with open('input', 'wb') as file:
@@ -178,6 +180,11 @@ def reject(data, status=1, capacity=67108864):
 def corrupt(data):
     return data[:-1] + bytes([data[-1]^1])
 
+red = chunk(b'PLTE', bytes.fromhex('ff0000'))
+assert decode(png(1,1,8,3,b'\0\0',red)) == bytes.fromhex('00 0001 0001 ff0000ff')
+reject(png(1,1,8,3,b'\0\x01',red))
+reject(png(1,1,8,3,b'\0\xff',red))
+reject(png(1,1,2,3,b'\0\xc0',palette))
 reject(large, 3, len(pixels)-1)
 reject(large[:-12])
 reject(large[:-21])
@@ -196,7 +203,8 @@ reject(png(0x7fffffff,1,8,0,b''),3)
 reject(png(4096,4097,1,0,b''),3)
 reject(png(1,1,8,0,b'\0\0',chunk(b'tEXt',b'key\0'+bytes(4<<20))),3)
 reject(bytes((32<<20)+1),3)
-"#;
+"#
+    );
     let run = Command::new("python3")
         .current_dir(temp.path())
         .args(["-I", "-c", cases])

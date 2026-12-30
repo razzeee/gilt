@@ -47,7 +47,7 @@ program {
             pos = pos + size;
             last = pos == total;
             encode(frame, rgba, size, width, height, left, top, count, last, ok, written);
-            if ok == 0 { print("The frame exceeds 64 MiB. Try a smaller image."); }
+            if ok == 0 { print("Cannot prepare the frame. Check the 64 MiB limit and memory file support."); }
             assert(ok);
         }
         let success = 1;

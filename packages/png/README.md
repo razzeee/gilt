@@ -33,7 +33,7 @@ Save this application manifest as `gilt.json`:
   "sources": ["main.gilt"],
   "dependencies": [{"name": "png", "path": "png"}],
   "trusted_native": {
-    "png": "fd551e890abf3619128fb9104ace7d0b83ebb4ed285f63052f4857d32f0fb134"
+    "png": "b9e58d7f0e560b2f2252572d534a2dca69dfe6bdf0f7596d928d19ac6027beba"
   }
 }
 ```
