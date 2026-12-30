@@ -6,7 +6,7 @@
 
 **Blocked by:** 07: Search a local catalog
 
-**Status:** ready-for-agent
+**Status:** in-progress
 
 - [ ] Check the preference in an app-scoped native file and origin-scoped browser storage. Save no queries or results.
 - [ ] Substitute missing, corrupt and unwritable storage. Confirm default recovery, a visible write error and continued search access.

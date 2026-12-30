@@ -6,7 +6,7 @@
 
 **Blocked by:** 02: Prove search decisions; 07: Search a local catalog
 
-**Status:** ready-for-agent
+**Status:** in-progress
 
 - [ ] Declare request destinations and limits. Exercise bounded GET and JSON decoding with a replaceable loopback service. Reject unapproved destinations.
 - [ ] Preserve exact large identifiers and literal text. Publish the accepted query and rows together. Clear prior rows on a valid empty response.

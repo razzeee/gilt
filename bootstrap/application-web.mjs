@@ -1,7 +1,6 @@
-import {mkdirSync, rmSync, writeFileSync} from "node:fs";
+import {writeFileSync} from "node:fs";
 import {join} from "node:path";
-import {fileURLToPath} from "node:url";
-import {compileApplication, fetchRows, mount, validateRows} from "./application.mjs";
+import {fetchRows, mount, validateRows} from "./application.mjs";
 
 const html = `<!doctype html>
 <html lang="en">
@@ -53,12 +52,59 @@ button {
     background: light-dark(#61379e, #ffda4b);
     color: light-dark(#fff9e1, #150e29);
 }
-button:active {
+button:disabled {
+    background: light-dark(#eeeaf5, #33194f);
+    color: light-dark(#635973, #c99aff);
+}
+button:enabled:active {
     background: light-dark(#462571, #ffaa24);
 }
-button:focus-visible {
+:focus-visible {
     outline: 3px solid light-dark(#61379e, #c99aff);
     outline-offset: 4px;
+}
+.column, .row {
+    display: flex;
+    min-inline-size: 0;
+}
+.column { flex-direction: column; }
+.row { flex-wrap: wrap; align-items: center; }
+.emphasis { font-size: 1.25em; font-weight: 700; color: light-dark(#462571, #ffda4b); }
+button.emphasis { font-size: inherit; color: light-dark(#fff9e1, #150e29); }
+.toggle {
+    align-items: center;
+    min-block-size: 2.4em;
+    cursor: pointer;
+}
+input[role=switch] {
+    appearance: none;
+    font: inherit;
+    margin: 0;
+    border-radius: 2em;
+    padding: .18em;
+    inline-size: 2.5em;
+    background: #736b80;
+}
+input[role=switch]::before {
+    content: "";
+    display: block;
+    inline-size: 1em;
+    block-size: 1em;
+    border-radius: 50%;
+    background: white;
+}
+input[role=switch]:checked { background: light-dark(#61379e, #ffda4b); }
+input[role=switch]:checked::before { margin-inline-start: auto; background: light-dark(white, #150e29); }
+@media (forced-colors: active) {
+    input[role=switch] { appearance: auto; }
+}
+.meter { flex: 1; min-inline-size: 0; align-items: center; }
+progress {
+    inline-size: 100%;
+    accent-color: light-dark(#61379e, #ffda4b);
+}
+@media (prefers-reduced-motion: reduce) {
+    progress { transition: none; animation: none; }
 }
 main:has(form) {
     inline-size: min(32rem, 100vi - 2rem);
@@ -102,22 +148,26 @@ a {
 
 function start(model, api) {
     const root = document.querySelector("main");
-    const outputs = new Map();
+    const nodes = new Map();
     const form = document.createElement("form");
     const field = document.createElement("input");
     const lists = new Map();
-    for (const {id, role, name} of model.controls) {
+    for (const {id, role, name, parent} of model.controls) {
+        const container = parent ? nodes.get(parent) : root;
+        let node;
         if (role === "field" || role === "submit") {
-            if (!form.parentNode) root.append(form);
+            if (!form.parentNode) container.append(form);
             if (role === "field") {
                 const label = document.createElement("label");
                 field.name = id;
                 label.append(name, field);
+                node = field;
                 form.append(label);
             } else {
                 const button = document.createElement("button");
                 button.type = "submit";
                 button.textContent = name;
+                node = button;
                 form.append(button);
                 form.addEventListener("submit", event => {
                     event.preventDefault();
@@ -131,26 +181,71 @@ function start(model, api) {
             status.setAttribute("aria-label", name);
             list.setAttribute("aria-label", name);
             section.append(status, list);
-            root.append(section);
+            node = section;
+            container.append(section);
             lists.set(id, {status, list, items: new Map()});
         } else if (role === "button") {
             const button = document.createElement("button");
             button.type = "button";
             button.textContent = name;
             button.addEventListener("click", () => activate(id));
-            root.append(button);
+            node = button;
+            container.append(node);
         } else if (role === "text") {
             const label = document.createElement("label");
             const output = document.createElement("output");
             label.append(name, output);
-            root.append(label);
-            outputs.set(id, output);
+            container.append(label);
+            node = output;
+        } else if (role === "row" || role === "column") {
+            node = document.createElement("div");
+            node.className = role;
+            container.append(node);
+        } else if (role === "notice") {
+            node = document.createElement("div");
+            node.role = "status";
+            container.append(node);
+        } else if (role === "switch") {
+            const label = document.createElement("label");
+            label.className = "toggle";
+            node = document.createElement("input");
+            node.type = "checkbox";
+            node.role = "switch";
+            node.addEventListener("change", () => activate(id));
+            label.append(name, node);
+            container.append(label);
+        } else if (role === "progress") {
+            const label = document.createElement("label");
+            label.className = "meter";
+            node = document.createElement("progress");
+            node.setAttribute("aria-label", name);
+            const count = document.createElement("span");
+            count.role = "status";
+            label.append(name, count, node);
+            container.append(label);
         } else {
             throw Error(`unsupported control ${role}`);
         }
+        nodes.set(id, node);
     }
     const activate = mount(model, api, ({view}) => {
-        for (const {id, role, text, required, rows, status} of view) {
+        for (const item of view) {
+            const node = nodes.get(item.id);
+            if (item.emphasis !== undefined) node.classList.toggle("emphasis", item.emphasis);
+            if (item.enabled !== undefined) node.disabled = !item.enabled;
+            if (item.gap !== undefined) node.style.gap = `${item.gap}px`;
+            if (item.role === "switch") node.checked = item.checked;
+            if (item.role === "progress") {
+                node.max = item.max;
+                node.value = item.value;
+                const count = `${item.value} of ${item.max}`;
+                if (node.previousSibling.textContent !== count) node.previousSibling.textContent = count;
+            }
+            if (item.role === "text" || item.role === "notice") {
+                const text = item.text ?? (item.visible ? item.name : "");
+                if (node.textContent !== text) node.textContent = text;
+            }
+            const {id, role, required, rows, status} = item;
             if (role === "field") field.required = required;
             if (role === "list") {
                 const group = lists.get(id);
@@ -175,9 +270,6 @@ function start(model, api) {
                     if (group.list.children[i] !== item) group.list.insertBefore(item, group.list.children[i] ?? null);
                 });
             }
-            if (role !== "text") continue;
-            const output = outputs.get(id);
-            if (output.textContent !== text) output.textContent = text;
         }
     });
 }
@@ -193,21 +285,4 @@ ${mount}
 ${start}
 start(${JSON.stringify(model)}, api);
 `);
-}
-
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
-    try {
-        const compiled = compileApplication(process.argv[2], ["web"]);
-        const directory = process.argv[6];
-        mkdirSync(directory);
-        try {
-            buildWeb(compiled, directory);
-        } catch (error) {
-            rmSync(directory, {recursive: true, force: true});
-            throw error;
-        }
-    } catch (error) {
-        console.error(`gilt: ${error.message}`);
-        process.exitCode = 2;
-    }
 }
