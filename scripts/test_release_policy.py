@@ -101,7 +101,8 @@ class ReleasePolicy(unittest.TestCase):
         checks["compatibility"] = exception
         trial = self.qualified()
         trial["compatibility"] = replace(exception, promotion_run=None)
-        self.policy.require_qualification(self.candidate, self.review, trial)
+        with self.assertRaisesRegex(ValueError, "compatibility"):
+            self.policy.require_qualification(self.candidate, self.review, trial)
         with self.assertRaisesRegex(ValueError, "compatibility"):
             require(self.candidate, checks)
 
@@ -140,7 +141,7 @@ class ReleasePolicy(unittest.TestCase):
             with self.subTest(difference=difference), self.assertRaisesRegex(ValueError, "compatibility"):
                 self.require_promotion(self.candidate, checks | {"compatibility": bad})
 
-    def test_only_the_recorded_alpha_limit_can_differ(self):
+    def test_unapproved_differences_fail_even_on_alpha(self):
         for version, difference in (("2026.12.18446744073709551616-alpha.1", "unsupported exhaustive domain"),
                                     ("2026.12.0-alpha.1٢", "unsupported exhaustive domain"),
                                     ("2026.12.0", "unsupported exhaustive domain"),

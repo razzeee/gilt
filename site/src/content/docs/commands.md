@@ -97,8 +97,9 @@ test preserved { reply(Err(Underflow(7))) == Some(Err(Underflow(7))) }
 
 This checks that the nested result preserves the error case and its value.
 The [native runtime library](#return-records-to-c) and
-[web modules](#web-value-abi) support nested values. The standalone
-compiler does not.
+[web modules](#web-value-abi) support nested values. With a standalone
+stage, run `stage/gilt-driver samples inventory.gilt` to check both
+examples and `stage/gilt-driver fmt inventory.gilt` to format the file.
 
 To try a generic lookup, save this as `lookup.gilt`:
 
@@ -2902,9 +2903,25 @@ second/gilt-driver check demo/src/main.gilt --json
 
 Expect `matches_byte` to report `verified` and `tests_passed` to be zero.
 The installed `gilt check FILE` and `gilt-driver check FILE` enumerate
-`bool` and `u8` inputs. The limit is 65,536 combinations per function
-before preconditions. A larger domain or a tagged input gives an
+`bool`, `u8`, `i8`, `u16`, `i16` and `Option<u8>` inputs. The limit is
+65,536 combinations per function before preconditions. A larger domain
+or an unsupported input type gives an
 `inconclusive` result and a nonzero exit status.
+
+Save this function as `optional.gilt`:
+
+```gilt
+fn identity(x: Option<u8>) -> Option<u8>
+    ensures match x {
+        None => match result { None => true, Some(v) => false },
+        Some(n) => match result { None => false, Some(v) => n == v }
+    };
+{ x }
+```
+
+Run `second/gilt-driver check optional.gilt --json`. The function admits
+all 257 inputs. The contract checks that `None` stays `None` and every
+`Some` keeps its byte.
 
 Run the same exhaustive check and the file's named examples together:
 
@@ -2971,14 +2988,17 @@ one input to the executable. They do not prove the generated code correct.
 `samples` runs the seven named examples without Z3. It checks the calls in
 the examples and reports a failed test's name and expression byte range.
 
-The production compiler can also run `gilt samples examples/inventory_item.gilt`.
+Run `gilt samples examples/inventory_item.gilt` or
+`stage/gilt-driver samples examples/inventory_item.gilt`.
 This example checks that `Item { count: item.count + 1, ..item }` keeps the
 SKU and leaves the original count unchanged. Project `check` checks record
-types and project `test` runs examples. Run `gilt prove examples/inventory_item.gilt`
+types and project `test` runs examples. With the production compiler,
+run `gilt prove examples/inventory_item.gilt`
 to find the overflow at count 255. Exhaustive checks count all field
 combinations before applying preconditions. The `u64` SKU alone exceeds
-the 65,536 input limit. The standalone compiler and ABI v1 do not
-support records.
+the 65,536 input limit. The standalone compiler supports `fmt`, `samples`,
+project `check` and project `test` for records with integer, Boolean and
+nested record fields. Standalone proofs and ABI v1 do not support records.
 
 ### Run functions with a standalone stage
 
