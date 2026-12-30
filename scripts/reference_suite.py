@@ -61,8 +61,8 @@ def run(log, run_tests, benchmark):
                 raise ValueError("Missing assurance audit tests")
             suite.addTests(audits)
     except ValueError as error:
-        print(error)
-        return {**run_tests(log, unittest.TestSuite()), "blocked": str(error)}
+        print(f"reference: {error}", file=sys.stderr)
+        return dict(run_tests(log, unittest.TestSuite()), tests="not run", preflight_error=str(error))
     os.environ["GILT_REFERENCE"] = str(compiler)
     os.environ["GILT_REQUIRE_WASM"] = "1"
     os.environ.pop("GILT_TRANSLATION_CHECKER", None)
