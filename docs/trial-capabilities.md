@@ -111,16 +111,16 @@ Exhaustive checks cover bool, u8, i8, u16, i16 with at most 65,536 combinations 
 | `-V` | human | none | none | Same as --version. |
 | `skills` | human | none | none | Print the standalone guide and offline example. |
 | `init [PATH]` | human, json, jsonl | none | none | Create an edition 1 project with sample contracts and trusted examples. |
-| `init DIR --app counter|checklist|catalog` | human | Node.js | none | Create a new directory with the selected application and reviewed contracts. |
+| `init DIR --app counter\|checklist\|catalog` | human | Node.js | none | Create a new directory with the selected application and reviewed contracts. |
 | `check FILE` | human, json | none | exhaustive | Put the file first. Skip named examples. |
 | `test FILE` | human, json | none | exhaustive and examples | Put the file first. Passing examples cannot complete an inconclusive check. |
 | `check [PATH]` | human, json, jsonl | none | types only | Select an edition 1 project or part of it. For one file use --edition 1, --jsonl or check --json FILE. |
 | `test [PATH]` | human, json, jsonl | none | examples only | Use --edition 1 or --jsonl for a file. Choose one of --filter TEXT, --exact ID or --failed. Trusted examples still run for selected files. --list skips execution. --show-output adds details. |
 | `verify [PATH]` | human, json, jsonl | Z3, Git for --trusted-ref REF | format, types, lint, examples and inline proof against the contract map | Edition 1 only. A file or subdirectory verifies a selection. Require project scope for the whole project. No modular verification. The only supported verify.proof policy is required. |
-| `replay PROJECT [BUTTON ...]` | jsonl | Node.js | execution only | One application source. Emit the initial frame and each committed update. At most 65536 messages per activation. |
-| `build PROJECT --target native --out DIR` | human, json | Node.js, Z3, GCC, pkg-config, GTK 4 development files | project verification before native compilation | Linux x86-64. Add --target web to publish native/ and web/ together in a new directory. |
-| `build PROJECT --target web --out DIR` | human, json | Node.js, Z3 | project verification before web publication | One application source with text and buttons. Serve the new output directory over HTTP. |
-| `build PROJECT --target server --out DIR` | human, json | Node.js, Z3 | project verification before server publication | Local or live catalog with an http_status handler. Run server.mjs on loopback. |
+| `replay PROJECT [BUTTON ...]` | jsonl | Node.js, Z3 and sha256sum for live search | execution only for local data. Live search first proves the ticket policy | One application source. Emit the initial frame and each committed update. At most 65536 messages per activation. |
+| `build PROJECT --target native --out DIR` | human, json | Node.js, Z3, GCC, pkg-config, GTK 4 development files, sha256sum, libcurl 7.68 and JSON-GLib 1.10 development files for live search | project verification before native compilation | Linux x86-64. Add --target web to publish native/ and web/ together in a new directory. |
+| `build PROJECT --target web --out DIR` | human, json | Node.js, Z3, sha256sum for live search | project verification before web publication | One application entry with controls, layouts and local or live lists. Serve the new output directory over HTTP. |
+| `build PROJECT --target server --out DIR` | human, json | Node.js, Z3, sha256sum for live search | project verification before server publication | Local or live catalog with an http_status handler. Run server.mjs on loopback. |
 | `samples SOURCE` | human | none | examples only | Check contracts only on calls the examples make. |
 | `fmt SOURCE` | human | none | none | Refuse comments. Use --check to avoid rewriting the file. |
 | `baseline SOURCE --out FILE` | human | Z3 | inline | Write new JSON contracts after proof. Review independently before use. |
@@ -128,7 +128,7 @@ Exhaustive checks cover bool, u8, i8, u16, i16 with at most 65,536 combinations 
 | `obligation SOURCE --function NAME --baseline TRUSTED.json --replay PROOF.json` | human, json | sha256sum on PATH, GILT_REPLAY_PRODUCER_SHA256 | certificate replay only | Replay boolean-split-v1 for call-free Boolean expressions. At most 12 parameters, 4194304 certificate bytes and 8388608 violation bytes times cases. No generation or executable check. |
 | `preview FILE --function NAME --baseline FILE --expect SHA256 --body EXPR` | json | sha256sum | static checks only | Use a JSON baseline. Repeat --body for more attempts. Add --workspace MODULES.json for imports. --no-replay is optional. No --prove. |
 | `workspace MODULES.json` | jsonl | none | incremental type checks | One response per notification. No project summary. |
-| `lsp` | json-rpc | none | editor diagnostics | Open documents only. Run prove separately. |
+| `lsp` | json-rpc | Node.js for application bindings | editor diagnostics | Open documents only. Run prove separately. |
 | `build --list-targets` | human | none | none | Reports tool availability. Does not build a program. |
 | `build SOURCE --baseline FILE --out DIR` | human, json | Z3, sha256sum, selected build tools | inline against reviewed source or JSON | Use a fresh directory. Source baselines also pin examples. No --trusted-ref. |
 | `build --source FILE --out DIR` | human, json | Z3, sha256sum, selected build tools, Git for --trusted-ref REF | whole project verification before building one source | Run at the project root with an exact project-relative source ID and a fresh directory. The project supplies the baseline. |

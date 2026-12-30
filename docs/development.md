@@ -727,7 +727,8 @@ the PNGs in each host directory together. Inspect `complete.png` and
 `published.png` for keyboard focus and the publication notice. Check
 `local.png`, `loading.png` and `error.png` for wrapping, literal title
 text and the previous query. The windows are 320 logical pixels wide
-with enlarged text and reduced motion. Chromium captures a 940 px viewport.
+with enlarged text and reduced motion. The Chromium viewport is 320 pixels
+wide and 940 pixels high.
 The checks observe AT-SPI announcements and Chromium's live regions.
 They do not record speech.
 

@@ -530,17 +530,50 @@ async function replay(project, buttons) {
     }
 }
 
+function editorBindings(request, buffer, events, tokens) {
+    const {uri} = JSON.parse(readFileSync(request)).params.textDocument;
+    if (!uri.startsWith("file:")) return;
+    const file = fileURLToPath(uri);
+    let root = dirname(file);
+    while (!lstatSync(join(root, "gilt.json"), {throwIfNoEntry: false})) {
+        if (dirname(root) === root) return;
+        root = dirname(root);
+    }
+    const {application} = JSON.parse(readFileSync(join(root, "gilt.json")));
+    if (application !== relative(root, file)) return;
+    const tmp = mkdtempSync(join(tmpdir(), "gilt-editor-"));
+    try {
+        const source = readFileSync(buffer);
+        const input = join(tmp, "source.gilt");
+        writeFileSync(input, source);
+        checkServices(file, source, input, []);
+        for (const [name, path] of [["events", events], ["tokens", tokens]])
+            writeFileSync(join(tmp, name), readFileSync(path));
+        const pure = mode => run("pure", join(tmp, "tokens"), join(tmp, "events"), mode, "0", "0").toString();
+        bindings(JSON.parse(pure("contracts")).functions, pure("bodies"), file, source, root, [], {});
+    } finally {
+        rmSync(tmp, {recursive: true, force: true});
+    }
+}
+
 if (process.argv[1] === runner) {
     const [, , command, project, ...args] = process.argv;
     try {
-        if (command === "init") init(project, args);
+        if (command === "bindings") editorBindings(project, ...args);
+        else if (command === "init") init(project, args);
         else if (command === "build") build(project, args);
         else await replay(project, args);
     } catch (error) {
-        if (command === "build" && args.includes("--json")) {
+        if (command === "bindings") {
+            if (error.diagnostic) {
+                const {start, end, message} = error.diagnostic;
+                console.log(`${start} ${end} ${message}`);
+                process.exitCode = 1;
+            }
+        } else if (command === "build" && args.includes("--json")) {
             const issue = error.diagnostic ?? {code: "application", message: error.message};
             console.log(JSON.stringify(error.report ?? {status: "failed", exit: 2, diagnostics: [issue]}));
         } else console.error(`gilt: ${error.message}`);
-        process.exitCode = error.report?.exit ?? 2;
+        if (command !== "bindings") process.exitCode = error.report?.exit ?? 2;
     }
 }

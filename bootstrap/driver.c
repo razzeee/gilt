@@ -618,7 +618,7 @@ static int run(const char *root, char **args, int output, unsigned seconds, long
             args[0] = path;
             execv(path, args);
             perror(path);
-        } else if (!strcmp(args[0], "sha256sum")) {
+        } else if (!strcmp(args[0], "sha256sum") || !strcmp(args[0], "node")) {
             execvp(args[0], args);
             perror(args[0]);
         } else {
@@ -1152,6 +1152,14 @@ int main(int argc, char **argv) {
             }
             if (!i) fail("missing tool name");
             code = run(root, args, files[slot], seconds, deadline);
+            if (!code && !strcmp(program, "editor") && !strcmp(state, "publish")) {
+                char node[PATH_MAX], runner[PATH_MAX];
+                if (find_tool("node", getenv("PATH"), node) &&
+                    snprintf(runner, sizeof runner, "%s/application.mjs", root) < (int)sizeof runner) {
+                    char *check[] = {"node", runner, "bindings", paths[10], paths[0], paths[1], paths[2], NULL};
+                    code = run(root, check, files[slot], 5, 0) == 1;
+                }
+            }
         }
         snprintf(status, sizeof status, "%d", code);
     }

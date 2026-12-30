@@ -1394,7 +1394,10 @@ when editing `counter/src/main.gilt`. Choose a new directory for each build.
 To check the editor, start `gilt lsp` as your language server. In the
 body of `text_count`, replace `count` with `missing`. Expect an unknown
 variable diagnostic. Undo the edit and check that the diagnostic clears.
-Use `build` with `--json` for handler and service errors. Each source
+With Node.js on the language server's path, replace the whole button
+function with `fn button_increment(count: u16) -> bool { true }`.
+Expect a diagnostic on `true` that asks for a `u8` message. Undo the
+edit to clear it. Use `build` with `--json` for the same check. Each source
 diagnostic includes the file and byte offsets `start` and `end`.
 
 ## Open an application on Linux
@@ -1515,12 +1518,18 @@ request. Closing the window or leaving the page also stops it.
 
 Native builds with a service also need libcurl 7.68 and JSON-GLib 1.10
 development files. Build `live` as above. The compiler checks
-`search.gilt` against `search.contracts.json`. The proof covers which
-ticket may publish a reply. To test delivery and ordering in Chromium,
+`search.gilt` against `search.contracts.json` and requires the exact
+reviewed baseline shipped with the compiler. Live replay runs this proof
+too and needs Z3 and `sha256sum`. The proof covers which ticket may
+publish a reply.
+
+Optional repository checks: use the repository root at the revision
+that built your compiler. To test delivery and ordering in Chromium,
 run `node tests/application-live.cjs /path/to/gilt-driver` with
 `playwright-core` available and `CHROMIUM` set to the browser executable.
 Run `node tests/application-retry.cjs /path/to/gilt-driver` with the same
-settings to check recovery after timeouts and invalid responses.
+settings to check recovery after timeouts and invalid responses. Both
+commands exit with status zero on success.
 
 ## Serve the catalog without JavaScript in the browser
 
@@ -1557,9 +1566,10 @@ repeating the search. Later live searches use the configured service, which
 must allow requests from the page's origin. If the page and scripts come
 from different builds, the page warns you and keeps the ordinary GET form.
 
-Run `node tests/application-resume.cjs /path/to/gilt-driver` with the same
+Optional repository check: from the root of the matching compiler revision,
+run `node tests/application-resume.cjs /path/to/gilt-driver` with the same
 browser settings as the live catalog check to test delayed startup, history
-and the GET fallback.
+and the GET fallback. Expect exit status zero.
 
 ## Choose a build target
 

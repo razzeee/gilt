@@ -2418,7 +2418,7 @@ fn button_play(state: u8) -> u8 { if (state == 3) { 9 } else { 7 } }
         def session(broken, encoding=None):
             wire_uri = json.dumps(uri, ensure_ascii=encoding is not None)
             alternate_uri = json.dumps(uri, ensure_ascii=encoding is None).replace("/", r"\/")
-            with subprocess.Popen([self.tool, "lsp"], cwd=self.work, env={"PATH": ""},
+            with subprocess.Popen([self.tool, "lsp"], cwd=self.work, env={"PATH": ""} if encoding else None,
                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                   stderr=subprocess.PIPE, bufsize=0) as server:
                 def send(method, params=None, request=None, *, escape_uri=False):
@@ -2576,6 +2576,20 @@ fn button_play(state: u8) -> u8 { if (state == 3) { 9 } else { 7 } }
                             "contentChanges": [{"text": text}],
                         })
                         self.assertEqual(receive()["params"], dict(uri=source.as_uri(), version=2, diagnostics=[]))
+                        wrong = text[:text.index("-> u8\n")] + "-> bool { true }\n"
+                        send("textDocument/didChange", {
+                            "textDocument": {"uri": source.as_uri(), "version": 3},
+                            "contentChanges": [{"text": wrong}],
+                        })
+                        issue, = receive()["params"]["diagnostics"]
+                        self.assertIn("expected button_increment(u16) -> u8", issue["message"])
+                        self.assertEqual(issue["data"]["start"], wrong.index("true"))
+                        self.assertEqual(issue["data"]["end"], wrong.index("true") + 4)
+                        send("textDocument/didChange", {
+                            "textDocument": {"uri": source.as_uri(), "version": 4},
+                            "contentChanges": [{"text": text}],
+                        })
+                        self.assertEqual(receive()["params"], dict(uri=source.as_uri(), version=4, diagnostics=[]))
                     send("shutdown", request=0)
                     self.assertEqual(receive(), {"jsonrpc": "2.0", "id": 0, "result": None})
                     send("textDocument/didClose", {"textDocument": {"uri": uri}})

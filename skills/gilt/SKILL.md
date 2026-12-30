@@ -63,6 +63,8 @@ standalone compiler supports `Option` payloads of `bool`, `u8` or `u64`.
 Declare the view in source order. Each `text_ID(state)` returns a scalar
 to display. Each `button_ID(state)` returns the message for that button.
 Use unique IDs and pass them to `replay` in activation order.
+With Node.js on the path, `gilt lsp` checks application bindings in the
+open entry. A button must return the message type that `update` accepts.
 
 In `examples/checklist`, `switch_ID(state)` returns a message and
 `checked_ID(state)` returns a `bool`. An optional `enabled_ID(state)`
@@ -94,7 +96,9 @@ To use a live list, add `"service":{"url":"http://127.0.0.1:8080/search",
 The service receives `GET /search?query=...` and returns `{"rows":[...]}`.
 The service selects matches, so `contains` is true for each returned row.
 Keep `search.gilt` and its reviewed `search.contracts.json` in the project
-root. The build proves the ticket decisions. Test the transport separately.
+root. The standalone compiler pins the original baseline by SHA-256.
+Live replay and builds use Z3 and `sha256sum` to prove the ticket decisions.
+Replay skips the main proof. Test the transport separately.
 Cancel or replace a pending search to stop the request and keep the last results.
 Native live builds also need libcurl 7.68 and JSON-GLib 1.10 development files.
 

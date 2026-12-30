@@ -51,7 +51,10 @@ For a form, pass the field ID and its value together. Run
 Expect one book, no books and all books after the initial view.
 For live results, set `service` in `results.json` to an object with `url`,
 `maxBytes`, `maxRows` and `timeoutMs`. The endpoint must use HTTPS or
-loopback HTTP. Keep the reviewed `search.contracts.json` beside `search.gilt`.
+loopback HTTP. Keep the original `search.contracts.json` beside `search.gilt`.
+Live replay and builds use Z3 and `sha256sum` to prove the ticket decisions
+against the baseline pinned in the compiler. Replay skips the main proof.
+With Node.js on the path, `gilt lsp` checks handlers in the open application entry.
 Native live builds need libcurl 7.68 and JSON-GLib 1.10 development files.
 
 Pass `compact_view` to toggle compact rows. Replay skips storage.

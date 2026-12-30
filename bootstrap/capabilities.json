@@ -123,25 +123,25 @@
     },
     "replay PROJECT [BUTTON ...]": {
       "formats": ["jsonl"],
-      "requires": ["Node.js"],
-      "proof": "execution only",
+      "requires": ["Node.js", "Z3 and sha256sum for live search"],
+      "proof": "execution only for local data. Live search first proves the ticket policy",
       "limits": "One application source. Emit the initial frame and each committed update. At most 65536 messages per activation."
     },
     "build PROJECT --target native --out DIR": {
       "formats": ["human", "json"],
-      "requires": ["Node.js", "Z3", "GCC", "pkg-config", "GTK 4 development files"],
+      "requires": ["Node.js", "Z3", "GCC", "pkg-config", "GTK 4 development files", "sha256sum, libcurl 7.68 and JSON-GLib 1.10 development files for live search"],
       "proof": "project verification before native compilation",
       "limits": "Linux x86-64. Add --target web to publish native/ and web/ together in a new directory."
     },
     "build PROJECT --target web --out DIR": {
       "formats": ["human", "json"],
-      "requires": ["Node.js", "Z3"],
+      "requires": ["Node.js", "Z3", "sha256sum for live search"],
       "proof": "project verification before web publication",
-      "limits": "One application source with text and buttons. Serve the new output directory over HTTP."
+      "limits": "One application entry with controls, layouts and local or live lists. Serve the new output directory over HTTP."
     },
     "build PROJECT --target server --out DIR": {
       "formats": ["human", "json"],
-      "requires": ["Node.js", "Z3"],
+      "requires": ["Node.js", "Z3", "sha256sum for live search"],
       "proof": "project verification before server publication",
       "limits": "Local or live catalog with an http_status handler. Run server.mjs on loopback."
     },
@@ -189,7 +189,7 @@
     },
     "lsp": {
       "formats": ["json-rpc"],
-      "requires": [],
+      "requires": ["Node.js for application bindings"],
       "proof": "editor diagnostics",
       "limits": "Open documents only. Run prove separately."
     },

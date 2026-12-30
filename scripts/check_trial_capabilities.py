@@ -147,7 +147,7 @@ def check_guidance(data, response):
     commands = {request.split()[0] for request in data["operations"]}
     reviewed = {
         "--version", "--help", "samples keep.gilt", "check keep.gilt --json", "check FILE",
-        "test FILE", "check FILE --edition 1", "test PATH", "verify",
+        "test FILE", "check FILE --edition 1", "test PATH", "verify", "lsp",
         "prove FILE --baseline TRUSTED.json", "build --list-targets",
         "init counter --app counter",
         "replay counter increment increment",
@@ -202,7 +202,7 @@ def check_operations(data):
         "test [PATH]": "examples only",
         "verify [PATH]": "format, types, lint, examples and inline proof against the contract map",
         "samples SOURCE": "examples only",
-        "replay PROJECT [BUTTON ...]": "execution only",
+        "replay PROJECT [BUTTON ...]": "execution only for local data. Live search first proves the ticket policy",
         "build PROJECT --target native --out DIR": "project verification before native compilation",
         "build PROJECT --target web --out DIR": "project verification before web publication",
         "build PROJECT --target server --out DIR": "project verification before server publication",
@@ -263,7 +263,7 @@ def check_limits(data):
         "build PROJECT --target native --out DIR":
             "Linux x86-64. Add --target web to publish native/ and web/ together in a new directory.",
         "build PROJECT --target web --out DIR":
-            "One application source with text and buttons. Serve the new output directory over HTTP.",
+            "One application entry with controls, layouts and local or live lists. Serve the new output directory over HTTP.",
         "build PROJECT --target server --out DIR":
             "Local or live catalog with an http_status handler. Run server.mjs on loopback.",
         "replay PROJECT [BUTTON ...]": (
@@ -346,10 +346,13 @@ def check_requirements(data):
     requirements = {
         "verify [PATH]": ["Z3", git],
         "init DIR --app counter|checklist|catalog": ["Node.js"],
-        "replay PROJECT [BUTTON ...]": ["Node.js"],
-        "build PROJECT --target native --out DIR": ["Node.js", "Z3", "GCC", "pkg-config", "GTK 4 development files"],
-        "build PROJECT --target web --out DIR": ["Node.js", "Z3"],
-        "build PROJECT --target server --out DIR": ["Node.js", "Z3"],
+        "lsp": ["Node.js for application bindings"],
+        "replay PROJECT [BUTTON ...]": ["Node.js", "Z3 and sha256sum for live search"],
+        "build PROJECT --target native --out DIR": [
+            "Node.js", "Z3", "GCC", "pkg-config", "GTK 4 development files",
+            "sha256sum, libcurl 7.68 and JSON-GLib 1.10 development files for live search"],
+        "build PROJECT --target web --out DIR": ["Node.js", "Z3", "sha256sum for live search"],
+        "build PROJECT --target server --out DIR": ["Node.js", "Z3", "sha256sum for live search"],
         "baseline SOURCE --out FILE": ["Z3"],
         "prove SOURCE": ["Z3", "sha256sum for inline JSON and witness hashes"],
         "obligation SOURCE --function NAME --baseline TRUSTED.json --replay PROOF.json":
@@ -544,7 +547,7 @@ def table(headers, rows):
     yield "| " + " | ".join(headers) + " |"
     yield "|" + " --- |" * len(headers)
     for row in rows:
-        yield "| " + " | ".join(row) + " |"
+        yield "| " + " | ".join(cell.replace("|", r"\|") for cell in row) + " |"
     yield ""
 
 
