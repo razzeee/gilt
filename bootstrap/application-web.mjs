@@ -186,10 +186,13 @@ export function bindSearch(form, field, submit, reset, {resume = false} = {}) {
 }
 
 function start(model, api) {
+    const listeners = new AbortController();
+    const {signal} = listeners;
     const root = document.querySelector("main");
     const nodes = new Map();
     const form = document.createElement("form");
     const field = document.createElement("input");
+    const cancel = document.createElement("button");
     const lists = new Map();
     const {preference} = model;
     const key = preference && `gilt:${preference.app}:${preference.id}`;
@@ -213,6 +216,15 @@ function start(model, api) {
                 button.textContent = name;
                 node = button;
                 form.append(button);
+                if (model.service) {
+                    cancel.type = "button";
+                    cancel.textContent = "Cancel";
+                    cancel.addEventListener("click", () => {
+                        activate.cancel();
+                        field.focus();
+                    }, {signal});
+                    form.append(cancel);
+                }
             }
         } else if (role === "list") {
             const section = document.createElement("section");
@@ -228,7 +240,7 @@ function start(model, api) {
             const button = document.createElement("button");
             button.type = "button";
             button.textContent = name;
-            button.addEventListener("click", () => activate(id));
+            button.addEventListener("click", () => activate(id), {signal});
             node = button;
             container.append(node);
         } else if (role === "text") {
@@ -261,7 +273,7 @@ function start(model, api) {
                     error.hidden = false;
                     error.textContent = `Could not save ${name}.`;
                 }
-            });
+            }, {signal});
             label.append(name, node);
             container.append(label);
             if (id === preference?.id) container.append(error);
@@ -299,6 +311,7 @@ function start(model, api) {
             const {id, role, required, rows, status} = item;
             if (role === "field") field.required = required;
             if (role === "list") {
+                cancel.hidden = !item.loading;
                 const group = lists.get(id);
                 group.list.classList.toggle("compact", !!item.compact);
                 if (group.status.textContent !== status) group.status.textContent = status;
@@ -336,12 +349,22 @@ function start(model, api) {
             activate(preference.id);
     }
     const submit = model.controls.find(control => control.role === "submit");
-    if (submit) return bindSearch(form, field, query => activate(submit.id, query), () => {
+    const unbind = submit && bindSearch(form, field, query => activate(submit.id, query), () => {
         activate.dispose();
         const checked = preference && nodes.get(preference.id).checked;
         activate = mount(model, api, render);
         if (preference && nodes.get(preference.id).checked !== checked) activate(preference.id);
     });
+    function dispose() {
+        listeners.abort();
+        unbind?.();
+        activate.dispose();
+    }
+    window.addEventListener("pagehide", event => {
+        if (event.persisted) activate.cancel();
+        else dispose();
+    }, {signal});
+    return dispose;
 }
 
 function escapeHtml(text) {

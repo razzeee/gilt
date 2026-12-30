@@ -52,7 +52,7 @@ Expect one book, no books and all books after the initial view.
 For live results, set `service` in `results.json` to an object with `url`,
 `maxBytes`, `maxRows` and `timeoutMs`. The endpoint must use HTTPS or
 loopback HTTP. Keep the reviewed `search.contracts.json` beside `search.gilt`.
-Native live builds need libcurl and JSON-GLib 1.10 development files.
+Native live builds need libcurl 7.68 and JSON-GLib 1.10 development files.
 
 Pass `compact_view` to toggle compact rows. Replay skips storage.
 Reopen the desktop app or reload the page to check the saved switch.
