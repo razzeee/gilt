@@ -89,6 +89,11 @@ the browser's local storage. Choose a unique app ID of up to 63 lowercase
 ASCII letters, digits, underscores or hyphens, starting with a letter.
 Only one switch can persist. Replay skips storage.
 
+Run `second/gilt-driver build examples/catalog --target server --out catalog-site`
+and `node catalog-site/server.mjs 8000`. Open `http://127.0.0.1:8000/?q=Tokyo`
+with scripts disabled. The server renders the shared view for each GET.
+An absent `q` shows the initial form. An empty `q` shows all books.
+
 On Linux x86-64, install Node.js, Z3, GCC, pkg-config and the GTK 4
 development files. Run `second/gilt-driver build examples/counter --target native --out desktop`
 in the repository. Run `./desktop/program` with the GTK 4 runtime in a

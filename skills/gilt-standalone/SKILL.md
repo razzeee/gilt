@@ -47,6 +47,10 @@ Expect one book, no books and all books after the initial view.
 Pass `compact_view` to toggle compact rows. Replay skips storage.
 Reopen the desktop app or reload the page to check the saved switch.
 
+Run `gilt build examples/catalog --target server --out catalog-site` and
+`node catalog-site/server.mjs 8000`. Open `http://127.0.0.1:8000/?q=Tokyo`
+with scripts disabled. Search for `Paris` to see the next result in HTML.
+
 On Linux x86-64, install Node.js, Z3, GCC, pkg-config and the GTK 4
 development files. Run `gilt build examples/counter --target native --out desktop`
 in the repository. Run `./desktop/program` with the GTK 4 runtime in a

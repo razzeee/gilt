@@ -2,14 +2,14 @@ import {writeFileSync} from "node:fs";
 import {join} from "node:path";
 import {mount} from "./application.mjs";
 
-const html = `<!doctype html>
+const html = interactive => `<!doctype html>
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>gilt application</title>
+<title>gilt application</title>${interactive ? "" : '\n<base href="/">'}
 <link rel="stylesheet" href="./style.css">
 <main></main>
-<script type="module" src="./start.mjs"></script>
+${interactive ? '<script type="module" src="./start.mjs"></script>' : ""}
 </html>
 `;
 
@@ -335,12 +335,97 @@ function start(model, api) {
     });
 }
 
+function escapeHtml(text) {
+    return text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
+        .replaceAll('"', "&quot;").replaceAll("'", "&#39;");
+}
+
+function renderCatalog(view) {
+    const field = view.find(c => c.role === "field");
+    const submit = view.find(c => c.role === "submit");
+    const form = `<form method="get" action="/">
+<label>${escapeHtml(field.name)}<input name="q" value="${escapeHtml(field.value)}"${field.required ? " required" : ""}></label>
+<button type="submit">${escapeHtml(submit.name)}</button>
+</form>`;
+    const lists = view.filter(c => c.role === "list").map(({name, status, rows}) => {
+        const label = escapeHtml(name);
+        const items = rows.map(row =>
+            `<li><a href="${escapeHtml(row.href)}">${escapeHtml(row.title)}</a></li>`).join("");
+        return `<section><output aria-label="${label}">${escapeHtml(status)}</output><ul aria-label="${label}">${items}</ul></section>`;
+    });
+    return [form, ...lists].join("\n");
+}
+
+function serveCatalog(model, api, template) {
+    const submit = model.controls.find(c => c.role === "submit");
+    const assets = new Map(["style.css", "application.mjs", "start.mjs"].map(name =>
+        ["/" + name, {type: name.endsWith(".css") ? "text/css" : "text/javascript",
+            bytes: readFileSync(new URL(name, import.meta.url))}]));
+    const server = createServer(async (request, response) => {
+        function send(status, body, type = "text/html") {
+            response.writeHead(status, {"Content-Type": `${type}; charset=utf-8`});
+            response.end(type === "text/html" ? template.replace("<main></main>", () => `<main>${body}</main>`) : body);
+        }
+        try {
+            const [path, search = ""] = request.url.split(/\?(.*)/s);
+            const asset = assets.get(path);
+            const known = !!asset || path === "/" || path === "/index.html";
+            const queries = new URLSearchParams(search).getAll("q");
+            let valid;
+            try {
+                valid = queries.length <= 1 && !/[\r\n\0]/.test(decodeURIComponent(search));
+            } catch {
+                valid = false;
+            }
+            const status = api.http_status(known, request.method === "GET", valid);
+            if (status !== 200) {
+                if (status === 405) response.setHeader("Allow", "GET");
+                const reason = {
+                    400: "Invalid search. Enter one line of text.",
+                    404: "Page not found.",
+                    405: "Use GET to search the catalog.",
+                };
+                return send(status, `<p>${reason[status]}</p><a href="/">Search the catalog</a>`);
+            }
+            if (asset) return send(status, asset.bytes, asset.type);
+            let frame;
+            const activate = mount(model, api, next => { frame = next; });
+            if (queries.length) await activate(submit.id, queries[0]);
+            send(status, renderCatalog(frame.view));
+        } catch {
+            send(500, '<p>Could not display the catalog.</p><a href="/">Try again</a>');
+        }
+    });
+    server.listen(Number(process.argv[2] ?? 8000), "127.0.0.1", () => {
+        console.log(`http://127.0.0.1:${server.address().port}/`);
+    });
+}
+
+function runtime() {
+    return `import * as api from "./application.mjs";
+${mount}`;
+}
+
+export function buildServer(compiled, directory) {
+    const {controls} = compiled.model;
+    if (!controls.some(c => c.role === "list") || !controls.some(c => c.role === "field"))
+        throw Error("server requires a catalog form and list");
+    buildWeb(compiled, directory);
+    writeFileSync(join(directory, "server.mjs"), `import {createServer} from "node:http";
+import {readFileSync} from "node:fs";
+${runtime()}
+${escapeHtml}
+${renderCatalog}
+${serveCatalog}
+serveCatalog(${JSON.stringify(compiled.model)}, api, ${JSON.stringify(html(false))});
+`);
+}
+
 export function buildWeb({model, module}, directory) {
-    writeFileSync(join(directory, "index.html"), html);
+    writeFileSync(join(directory, "index.html"), html(true));
     writeFileSync(join(directory, "style.css"), css);
     writeFileSync(join(directory, "application.mjs"), module);
-    writeFileSync(join(directory, "start.mjs"), `import * as api from "./application.mjs";
-${mount}
+    writeFileSync(join(directory, "start.mjs"), `${runtime()}
 ${bindSearch}
 ${start}
 start(${JSON.stringify(model)}, api);

@@ -152,6 +152,7 @@ def check_guidance(data, response):
         "replay examples/counter increment increment",
         "replay examples/checklist checks__tests_passed",
         "replay examples/catalog query=Tokyo query=missing query=",
+        "build examples/catalog --target server --out catalog-site",
         "build examples/counter --target native --out desktop",
         "build examples/counter --target web --out site-out",
         "build examples/counter --target native --target web --out pair",
@@ -200,6 +201,7 @@ def check_operations(data):
         "replay PROJECT [BUTTON ...]": "execution only",
         "build PROJECT --target native --out DIR": "project verification before native compilation",
         "build PROJECT --target web --out DIR": "project verification before web publication",
+        "build PROJECT --target server --out DIR": "project verification before server publication",
         "fmt SOURCE": "none",
         "baseline SOURCE --out FILE": "inline",
         "prove SOURCE": "inline or --modular against callee contracts",
@@ -256,6 +258,8 @@ def check_limits(data):
             "Linux x86-64. Add --target web to publish native/ and web/ together in a new directory.",
         "build PROJECT --target web --out DIR":
             "One application source with text and buttons. Serve the new output directory over HTTP.",
+        "build PROJECT --target server --out DIR":
+            "Local catalog with an http_status handler. Run server.mjs on loopback.",
         "replay PROJECT [BUTTON ...]": (
             "One application source. Emit the initial frame and each committed update. "
             "At most 65536 messages per activation."
@@ -338,6 +342,7 @@ def check_requirements(data):
         "replay PROJECT [BUTTON ...]": ["Node.js"],
         "build PROJECT --target native --out DIR": ["Node.js", "Z3", "GCC", "pkg-config", "GTK 4 development files"],
         "build PROJECT --target web --out DIR": ["Node.js", "Z3"],
+        "build PROJECT --target server --out DIR": ["Node.js", "Z3"],
         "baseline SOURCE --out FILE": ["Z3"],
         "prove SOURCE": ["Z3", "sha256sum for inline JSON and witness hashes"],
         "obligation SOURCE --function NAME --baseline TRUSTED.json --replay PROOF.json":
