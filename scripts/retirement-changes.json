@@ -15,6 +15,20 @@
       "tool": "editor",
       "need": "Reject malformed LSP messages before they replace open documents or advance their versions.",
       "test": "scripts/test_self_host.py:test_installed_editor"
+    },
+    {
+      "before": "01bd2f536c05dc49c1147fb87ef9975822a5b817de90489f56a9f0d6bc9fcd87",
+      "after": "5dbe4eff8d0ad631610b7ad4e6ee0b80d84692a52e7c78bff0d3ead04628cb78",
+      "kind": "compatibility",
+      "need": "Match the reference exhaustive checker for None and every Some byte and report the failing case and payload.",
+      "test": "scripts/test_self_host.py:test_exhaustive_optional_byte_identity"
+    },
+    {
+      "before": "5dbe4eff8d0ad631610b7ad4e6ee0b80d84692a52e7c78bff0d3ead04628cb78",
+      "after": "38d23e3bbe71085cdb116824608d05da7bb3b33fc8ae9cc3a7a775ef627fb85f",
+      "kind": "compatibility",
+      "need": "Include the optional byte domain in the standalone compiler's offline guidance.",
+      "test": "scripts/test_self_host.py:test_driver_help_and_targets"
     }
   ]
 }

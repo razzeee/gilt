@@ -7058,6 +7058,15 @@ fn agreed(x:i8,y:int8)->i8 requires x==y; ensures result==x; ensures y==result; 
             self.assertEqual([row["counterexample"] for row in report["diagnostics"]],
                              [{"x": i} for i in values])
 
+    def test_exhaustive_optional_byte_identity(self):
+        with patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
+            import installed_workflows
+        for step in installed_workflows.optional_byte_cases():
+            self.source.write_text(step.files["input.gilt"])
+            result = run(self.tool, "check", self.source, "--json", cwd=self.work, env={"PATH": ""})
+            self.assertEqual((result.returncode, result.stderr), (step.code, ""), result.stdout)
+            self.assertEqual(json.loads(result.stdout), step.stdout)
+
     def test_exhaustive_incomplete(self):
         driver = self.tool
         self.source.write_text("fn f(x:u8)->u8 ensures result+1>x; {x}")
@@ -7085,7 +7094,9 @@ fn agreed(x:i8,y:int8)->i8 requires x==y; ensures result==x; ensures y==result; 
                           "fn empty(x:bool)->bool requires false; {x}\n"
                           "fn large(x:u8,y:u8,z:bool)->bool {z}\n"
                           "fn wide(x:u64)->u64 {x}\n"
-                          "fn tagged(x:Option<u8>)->u8 {0}\n")
+                          "fn tagged(x:Option<u8>)->u8 {0}\n"
+                          "fn pair_opt(x:Option<u8>,y:Option<u8>)->u8 {0}\n"
+                          "fn other(x:Option<bool>)->u8 {0}\n")
         failed = run(self.tool, "check", source, "--json",
                      cwd=self.work, env={"PATH": ""})
         self.assertEqual((failed.returncode, failed.stderr), (1, ""))
@@ -7093,9 +7104,11 @@ fn agreed(x:i8,y:int8)->i8 requires x==y; ensures result==x; ensures y==result; 
         self.assertEqual([(f["status"], f["total_inputs"], f["admitted_inputs"])
                           for f in report["functions"]], [
             ("verified", 65536, 32896), ("verified", 2, 2), ("failed", 2, 0),
-            ("inconclusive", 131072, 0), ("inconclusive", MAX, 0), ("inconclusive", 257, 0)])
+            ("inconclusive", 131072, 0), ("inconclusive", MAX, 0), ("verified", 257, 257),
+            ("inconclusive", 66049, 0), ("inconclusive", 3, 0)])
         self.assertEqual([d["code"] for d in report["diagnostics"]],
-                         ["vacuous-contract", "verification-limit", "verification-limit", "unsupported-domain"])
+                         ["vacuous-contract", "verification-limit", "verification-limit", "verification-limit",
+                          "unsupported-domain"])
 
     def test_project_check_json_before_file_selects_types(self):
         driver = self.tool

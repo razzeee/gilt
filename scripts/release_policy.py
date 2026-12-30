@@ -14,9 +14,7 @@ def require_compatibility(version, differences):
         validate_version(version)
     except ValueError as error:
         raise ValueError(f"compatibility: {error}") from error
-    if differences == ():
-        return
-    if "-alpha." not in version or differences != ("unsupported exhaustive domain",):
+    if differences != ():
         raise ValueError(f"compatibility: unapproved differences for {version}: {differences}")
 
 

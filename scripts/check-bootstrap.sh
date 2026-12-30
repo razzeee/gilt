@@ -24,6 +24,7 @@ set -- \
     scripts.test_self_host.SelfHost.test_driver_failed_compiler_does_not_retry_seed \
     scripts.test_self_host.SelfHost.test_driver_interrupt_after_native_startup \
     scripts.test_self_host.SelfHost.test_exhaustive_signed_identity \
+    scripts.test_self_host.SelfHost.test_exhaustive_optional_byte_identity \
     scripts.test_self_host.SelfHost.test_exhaustive_incomplete \
     scripts.test_self_host.SelfHost.test_hash_dependency_refusals \
     scripts.test_self_host.SelfHost.test_unsupported_replay_function \

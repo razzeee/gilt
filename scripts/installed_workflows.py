@@ -121,21 +121,50 @@ error[postcondition]: postcondition of `identity` does not hold
         "test example.gilt --json", example, stdout=checked | {"functions": [], "tests_passed": 1})
 
 
+def exhaustive_report(functions, diagnostics):
+    return {
+        "schema_version": 1, "evidence_kind": "exhaustive-verification",
+        "status": "failed" if diagnostics else "passed", "tests_passed": 0, "diagnostics": diagnostics,
+        "functions": [{"name": name, "status": status, "admitted_inputs": admitted, "total_inputs": total}
+                      for name, status, admitted, total in functions]}
+
+
+def check(source, functions, diagnostics, reference=None):
+    return Step("check input.gilt --json", {"input.gilt": source}, int(bool(diagnostics)),
+                exhaustive_report(functions, diagnostics), reference=reference)
+
+
+def optional_byte_cases():
+    signature = "(x:Option<u8>)->Option<u8> ensures "
+    identity = ("match x {None=>match result {None=>true,Some(v)=>false},"
+                "Some(n)=>match result {None=>false,Some(v)=>n==v}}")
+    prefix = "fn opt" + signature
+    contract = prefix + identity + "; "
+    yield check(contract + "{x}\n", [("opt", "verified", 257, 257)], [])
+
+    def failure(name, start, expression, payload):
+        return {"start": start, "end": start+len(expression), "code": "postcondition",
+                "message": f"postcondition of `{name}` does not hold",
+                "counterexample": {"x": {"case": "None" if payload is None else "Some", "payload": payload}}}
+
+    yield check(contract + "{match x {None=>None,Some(n)=>if n==255 {None} else {x}}}\n",
+                [("opt", "failed", 257, 257)], [failure("opt", len(prefix), identity, 255)])
+    for first in range(0, 257, 16):
+        source = ""
+        functions = []
+        diagnostics = []
+        for index in range(first, min(first+16, 257)):
+            name = f"except{index}"
+            source += f"fn {name}" + signature
+            expression = ("match result {None=>false,Some(v)=>true}" if index == 0 else
+                          f"match result {{None=>true,Some(v)=>v!={index-1}}}")
+            diagnostics.append(failure(name, len(source), expression, index-1 if index else None))
+            functions.append((name, "failed", index+1, 257))
+            source += expression + "; {x}\n"
+        yield check(source, functions, diagnostics)
+
+
 def exhaustive_cases():
-    def check(source, functions, diagnostics):
-        expected = {
-            "schema_version": 1, "evidence_kind": "exhaustive-verification", "status": "failed",
-            "tests_passed": 0, "diagnostics": diagnostics, "functions": [
-                {"name": name, "status": status, "admitted_inputs": admitted, "total_inputs": total}
-                for name, status, admitted, total in functions]}
-        reference = None
-        if diagnostics[-1]["code"] == "unsupported-domain":
-            other = expected | {"diagnostics": diagnostics[:-1], "functions": [*expected["functions"][:-1],
-                                {"name": "opt", "status": "verified", "admitted_inputs": 257, "total_inputs": 257}]}
-            if not other["diagnostics"]:
-                other["status"] = "passed"
-            reference = (int(bool(other["diagnostics"])), other, "")
-        return Step("check input.gilt --json", {"input.gilt": source}, 1, expected, reference=reference)
 
     witnesses = []
     for i in range(256):
@@ -160,8 +189,6 @@ def exhaustive_cases():
          "vacuous-contract", "admits no inputs; refusing vacuous verification"),
         ("exhaustive domain above 65536", "big", "(x:u8,y:u8,b:bool)->u8 {x}", 131072, "verification-limit", limit),
         (None, "wide", "(x:u64)->u64 {x}", 2**64-1, "verification-limit", limit),
-        ("unsupported exhaustive domain", "opt", "(x:Option<u8>)->Option<u8> {x}", 257, "unsupported-domain",
-         "has a tagged input; exhaustive check supports bool, u8, i8, u16 and i16 inputs"),
     ):
         line = f"fn {name}{signature}\n"
         start = line.index("{")+1
@@ -172,7 +199,16 @@ def exhaustive_cases():
         diagnostics.append(diagnostic | {"start": len(source)+start, "end": len(source)+start+1})
         functions.append(function)
         source += line
-    yield "check FILE --json (domains)", ("production", [check(source, functions, diagnostics)])
+    source += "fn opt(x:Option<u8>)->Option<u8> {x}\n"
+    functions.append(("opt", "verified", 257, 257))
+    yield "check FILE --json (domains)", ("production", [check(source, functions, diagnostics), *optional_byte_cases()])
+    line = "fn opt(x:Option<bool>)->Option<bool> {x}\n"
+    start = line.index("{")+1
+    yield "unsupported exhaustive domain", ("rejections", [check(
+        line, [("opt", "inconclusive", 0, 3)], [
+            {"start": start, "end": start+1, "code": "unsupported-domain",
+             "message": "`opt` has an unsupported input; exhaustive check supports bool, u8, i8, u16, i16 and Option<u8> inputs"}],
+        reference=(0, exhaustive_report([("opt", "verified", 3, 3)], []), ""))])
 
 
 def project_cases():
