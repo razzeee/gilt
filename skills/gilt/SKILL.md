@@ -330,6 +330,12 @@ Run `gilt package bump --store DIR --json` to apply the minimum version.
 Check `updated` to see whether gilt changed `package.version` in `gilt.json`.
 Repeating the command against the same release and candidate writes nothing.
 
+Run `gilt package publish --store DIR --json` only with publisher approval.
+The store owner reviews the baseline report and saves its `approval` value
+in `DIR/NAME.publish` outside the project. Changed inputs or history require
+fresh approval. Publication checks the version and docs before it replaces
+the package directory with `flock` and GNU `mv --exchange --no-copy`.
+
 To check an upgrade with the standalone compiler, run
 `gilt package consumer candidate --store releases --workspace modules.json --locked 1.0.0 --baseline trusted.gilt --json`.
 List the exact locked module first and the caller with `"imports":[0]` second.

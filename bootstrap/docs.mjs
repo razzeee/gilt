@@ -492,7 +492,7 @@ function preview(root, files, open) {
         throw Error(`xdg-open could not open ${page}`);
 }
 
-export function releaseDocs(releases) {
+export function releaseDocs(releases, compare = compareReleases) {
     const symbols = new Map();
     let previous;
     return releases.map(release => {
@@ -503,7 +503,7 @@ export function releaseDocs(releases) {
             if (!symbols.has(id)) symbols.set(id, {introduced: version, history: []});
         }
         if (previous) {
-            const {baseline, changes} = compareReleases(previous, release);
+            const {baseline, changes} = compare(previous, release);
             for (const change of changes) symbols.get(change.id).history.push({baseline, version, ...change});
         }
         for (const symbol of Object.values(docs.exports)) {

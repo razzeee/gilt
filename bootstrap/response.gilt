@@ -13,6 +13,7 @@ program {
         print("gilt package baseline [PROJECT] --store DIR [--json]");
         print("gilt package diff [PROJECT] --store DIR [--json]");
         print("gilt package bump [PROJECT] --store DIR [--json]");
+        print("gilt package publish [PROJECT] --store DIR [--json]");
         print("gilt build PROJECT --target native [--target web] --out DIR [--json]");
         print("gilt build PROJECT --target web --out DIR [--json]");
         print("gilt build PROJECT --target server --out DIR [--json]");
@@ -86,6 +87,12 @@ program {
             print("Run `gilt package bump --store DIR --json` to apply the minimum version.");
             print("Check `updated` to see whether gilt changed `package.version` in `gilt.json`.");
             print("Repeating the command against the same release and candidate writes nothing.");
+            print("");
+            print("Run `gilt package publish --store DIR --json` only with publisher approval.");
+            print("The store owner reviews the baseline report and saves its `approval` value");
+            print("in `DIR/NAME.publish` outside the project. Changed inputs or history require");
+            print("fresh approval. Publication checks the version and docs before it replaces");
+            print("the package directory with `flock` and GNU `mv --exchange --no-copy`.");
             print("");
             print("For one locked module and its direct caller, run");
             print("`gilt package consumer --store DIR --workspace modules.json --locked 1.0.0 --baseline trusted.gilt --json`.");

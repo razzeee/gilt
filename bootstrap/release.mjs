@@ -1,12 +1,13 @@
 import {execFileSync, spawnSync} from "node:child_process";
 import {createHash, randomUUID} from "node:crypto";
-import {closeSync, existsSync, fchmodSync, fsyncSync, mkdirSync, mkdtempSync, openSync, readFileSync,
+import {closeSync, existsSync, fchmodSync, fsyncSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync,
     readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {basename, dirname, isAbsolute, join, normalize} from "node:path";
 import {fileURLToPath} from "node:url";
 import {isDeepStrictEqual} from "node:util";
 import {readModule, resolvePackage, showPromise, withPure} from "./package.mjs";
+import {releaseDocs, renderSite, validateDocumentation} from "./docs.mjs";
 
 const driver = fileURLToPath(new URL("gilt-driver", import.meta.url));
 const digest = bytes => createHash("sha256").update(bytes).digest("hex");
@@ -132,7 +133,7 @@ function loadHistory(store, name) {
     const index = read("history.json");
     const history = JSON.parse(index);
     if (history?.schema_version !== 1 || history.name !== name || !Array.isArray(history.releases) ||
-        Object.keys(history).length !== 3)
+        Object.keys(history).length !== (history.docs ? 4 : 3))
         throw Error(`invalid release history for ${name}`);
     const entries = new Set(readdirSync(directory));
     entries.delete("history.json");
@@ -148,20 +149,32 @@ function loadHistory(store, name) {
         entries.delete(file);
         return {record, file, bytes};
     });
+    const docs = new Map();
+    if (history.docs) {
+        const files = readdirSync(join(directory, "docs"));
+        if (files.length !== Object.keys(history.docs).length || !files.includes("index.html") ||
+            !files.includes("search.js")) throw Error(`incomplete documentation for ${name}`);
+        for (const file of files) {
+            const bytes = read(join("docs", file));
+            if (digest(bytes) !== history.docs[file]) throw Error(`${file}: documentation digest mismatch`);
+            docs.set(file, bytes);
+        }
+        entries.delete("docs");
+    }
     if (entries.size) throw Error(`stale history for ${name}: unlisted ${[...entries].join(", ")}`);
     if (!read("history.json").equals(index)) throw Error(`stale history for ${name}`);
-    return releases;
+    return {releases, docs, head: digest(index)};
 }
 
 export function readHistory(store, name) {
-    return loadHistory(store, name).map(release => release.record);
+    return loadHistory(store, name).releases.map(release => release.record);
 }
 
-export function stageRelease(store, stage, candidate, expectedPrevious) {
+export function stageRelease(store, stage, candidate, expectedPrevious, files) {
     const bytes = Buffer.from(JSON.stringify(candidate));
     if (verified.get(candidate)?.digest !== digest(bytes)) throw Error("missing or stale candidate verification");
     const {name, version} = candidate.api;
-    const history = loadHistory(store, name);
+    const {releases: history, docs: published} = loadHistory(store, name);
     const previous = history.at(-1)?.record ?? null;
     if (!isDeepStrictEqual(previous, expectedPrevious)) throw Error(`stale baseline for ${name}`);
     checkReleaseVersion(previous?.api.version, version);
@@ -173,7 +186,21 @@ export function stageRelease(store, stage, candidate, expectedPrevious) {
         writeFileSync(join(directory, file), bytes, {flag: "wx"});
         return {version: record.api.version, sha256: digest(bytes)};
     });
-    writeFileSync(join(directory, "history.json"), JSON.stringify({schema_version: 1, name, releases}), {flag: "wx"});
+    const docs = files && stageDocs(directory, files, published);
+    writeFileSync(join(directory, "history.json"), JSON.stringify({schema_version: 1, name, releases, docs}), {flag: "wx"});
+}
+
+function stageDocs(directory, files, published) {
+    const docs = {};
+    mkdirSync(join(directory, "docs"));
+    for (const [file, text] of files) {
+        const bytes = file === "index.html" || file === "search.js" ? text : published.get(file) ?? text;
+        writeFileSync(join(directory, "docs", local(file)), bytes, {flag: "wx"});
+        docs[file] = digest(bytes);
+    }
+    for (const file of published.keys())
+        if (!files.has(file)) throw Error(`missing published page: ${file}`);
+    return docs;
 }
 
 export function releaseInputs(args, command) {
@@ -182,16 +209,86 @@ export function releaseInputs(args, command) {
         throw Error(`usage: gilt package ${command} [PROJECT] --store DIR [--json]`);
     const [, store] = args.splice(index, 2);
     const candidate = verifyCandidate(args[0]);
-    const latest = readHistory(store, candidate.api.name).at(-1) ?? null;
-    return {candidate, latest, store, project: args[0] ?? "."};
+    const {releases, head} = loadHistory(store, candidate.api.name);
+    const latest = releases.at(-1)?.record ?? null;
+    return {candidate, latest, releases, head, store, project: args[0] ?? "."};
+}
+
+function approval({inputs, compiler, api}, head) {
+    return digest(JSON.stringify({inputs, compiler, api, head}));
 }
 
 export function baseline(args, json) {
-    const {candidate, latest} = releaseInputs(args, "baseline");
+    const {candidate, latest, head} = releaseInputs(args, "baseline");
     const {name, version} = candidate.api;
     checkReleaseVersion(latest?.api.version, version);
-    if (json) console.log(JSON.stringify({schema_version: 1, candidate, baseline: latest}));
+    if (json) console.log(JSON.stringify({schema_version: 1, candidate, baseline: latest, approval: approval(candidate, head)}));
     else console.log(`${name} ${version}: verified candidate, ${latest ? `baseline ${latest.api.version}` : "first release"}`);
+}
+
+function authorize(directory, candidate, head) {
+    const {name} = candidate.api;
+    const file = join(directory, `${name}.publish`);
+    const owner = statSync(directory);
+    const grant = lstatSync(file, {throwIfNoEntry: false});
+    const {root} = verified.get(candidate);
+    if (directory === root || directory.startsWith(`${root}/`) || owner.uid !== process.getuid() ||
+        owner.mode & 0o022 || !grant?.isFile() || grant.uid !== owner.uid || grant.mode & 0o022)
+        throw Error(`unauthorized publication: expected a trusted store and publisher approval in ${file}`);
+    if (readFileSync(file, "utf8").trim() !== approval(candidate, head))
+        throw Error(`stale publisher approval for ${name}`);
+}
+
+function completeComparison(previous, candidate) {
+    const report = compareReleases(previous, candidate);
+    if (report.exit) throw Object.assign(Error("incomplete comparison"), {
+        status: report.status, exit: report.exit, diagnostics: report.changes.filter(change => !change.bump)
+            .map(({id, reason}) => ({field: id, message: reason}))
+    });
+    return report;
+}
+
+export function publish(args, json) {
+    const {candidate, latest, releases, head, store} = releaseInputs(args, "publish");
+    const {name, version} = candidate.api;
+    checkReleaseVersion(latest?.api.version, version);
+    const directory = realpathSync(store);
+    authorize(directory, candidate, head);
+    const report = completeComparison(latest, candidate);
+    if (!report.minimum_version) throw Error("unchanged package");
+    if (version !== report.minimum_version) {
+        try {
+            checkReleaseVersion(report.minimum_version, version);
+        } catch {
+            throw Error(`expected at least ${report.minimum_version} for a ${report.bump} change`);
+        }
+    }
+    const records = releaseDocs([...releases.map(item => item.record), candidate],
+        (previous, next) => next === candidate ? report : completeComparison(previous, next));
+    const diagnostics = validateDocumentation(records);
+    if (diagnostics.length) throw Object.assign(Error("invalid documentation"), {diagnostics, status: "failed", exit: 1});
+    const lock = openSync(directory, "r");
+    const stdio = ["ignore", "pipe", "pipe", lock];
+    try {
+        const acquired = spawnSync("flock", ["-n", "3"], {stdio});
+        if (acquired.error) throw acquired.error;
+        if (acquired.status !== 0) throw Error(`release store busy: ${directory}`);
+        const stage = mkdtempSync(join(directory, ".publish-"));
+        try {
+            stageRelease(directory, stage, candidate, latest, renderSite(records));
+            const project = resolvePackage(verified.get(candidate).root);
+            if (!isDeepStrictEqual(candidate.inputs, capture(project))) throw Error("package inputs changed during publication");
+            if (loadHistory(directory, name).head !== head) throw Error(`stale history for ${name}`);
+            authorize(directory, candidate, head);
+            execFileSync("mv", ["--exchange", "--no-copy", "-T", join(stage, name), join(directory, name)], {stdio});
+        } finally {
+            rmSync(stage, {recursive: true, force: true});
+        }
+    } finally {
+        closeSync(lock);
+    }
+    if (json) console.log(JSON.stringify({...report, status: "published"}));
+    else console.log(`Published ${name} ${version}`);
 }
 
 export function withPackageVersion(text, version) {

@@ -1451,6 +1451,53 @@ The second run above reports `updated: false` if the inputs stayed the
 same. Unchanged content, failed checks and incomplete comparisons leave
 the manifest untouched.
 
+### Publish a local package
+
+Start with the fresh `sample` and `releases` directories above. Add the
+module overview and function description before you review the candidate:
+
+```sh
+node -e '
+const fs = require("node:fs");
+const file = "sample/src/main.gilt";
+const docs = "//! Byte comparisons.\n\n/// Return true for seven.\n";
+fs.writeFileSync(file, docs + fs.readFileSync(file, "utf8"));
+'
+gilt docs sample --store releases --check
+gilt package diff sample --store releases
+gilt package baseline sample --store releases --json > review.json
+```
+
+As the store owner, review `review.json` against the intended source,
+contracts and expected examples. Check the baseline and minimum version.
+To authorize this exact candidate, save the report's `approval` value in
+`releases/shop.publish`. Keep the report and store outside the candidate
+checkout. Only the publisher should have write access.
+
+```sh
+chmod 700 releases
+node -e '
+const {approval} = require("./review.json");
+require("node:fs").writeFileSync("releases/shop.publish", approval,
+  {flag: "wx", mode: 0o600});
+'
+gilt package publish sample --store releases --json
+```
+
+On success, the report says `published`. Open `releases/shop/docs/index.html`
+to browse the release. `releases/shop/1.0.0.json` contains the verified
+inputs, API and proof results. The history pins the record and documentation
+by their SHA-256 digests. Later releases keep earlier versioned pages and
+source files intact.
+
+Publication requires `flock`, GNU `mv --exchange --no-copy` and a filesystem
+that supports atomic directory exchange. The command locks the store,
+rechecks the inputs, approval and history, then swaps the package directory
+and its documentation together. A busy store, incomplete proof, invalid
+documentation or insufficient version leaves the prior release in place.
+After a release or any input change, review a new report and replace the old
+approval file before publishing again.
+
 ### Check a package upgrade in one workspace
 
 Suppose `releases` contains the published `shop` 1.0.0 sample. Your

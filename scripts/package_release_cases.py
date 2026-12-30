@@ -1,3 +1,4 @@
+import fcntl
 import hashlib
 import json
 import os
@@ -8,6 +9,165 @@ from scripts import installed_builds
 
 
 class PackageRelease:
+    def discount(self, version, limit):
+        project = self.manifest.parent
+        data = json.loads(self.manifest.read_text())
+        data["package"].update(version=version, examples={"main.discount": ["src/main.gilt::typical"]})
+        data["package"]["exports"][0]["symbols"] = ["discount"]
+        self.manifest.write_text(json.dumps(data))
+        requires = f"(x <= {limit})"
+        contracts = json.loads(installed_builds.PROJECT["contracts.json"].replace("identity", "discount"))
+        contracts["src/main.gilt"]["functions"]["discount"]["requires"] = [requires]
+        (project / "contracts.json").write_text(json.dumps(contracts))
+        (project / "expected.gilt").write_text("test typical { discount(7) == 7 }\n")
+        (project / "src/main.gilt").write_text(
+            "//! Shop prices.\n\n/// Return the discount percentage.\n"
+            f"fn discount(x: u8) -> u8\n    requires {requires};\n    ensures (result == x);\n"
+            "{\n    x\n}\n\ntest typical {\n    (discount(7) == 7)\n}\n")
+        self.command = (self.tool, "package", "publish", project, "--store", self.history.parents[1])
+
+    def approve(self):
+        publish = self.command
+        self.command = (*publish[:2], "baseline", *publish[3:])
+        approval = self.inspect_release()["approval"]
+        self.command = publish
+        store = self.history.parents[1]
+        store.chmod(0o700)
+        grant = store / "shop.publish"
+        grant.write_text(approval + "\n")
+        grant.chmod(0o600)
+
+    def test_package_publish_discount(self):
+        source = self.release_project()
+        self.discount("1.0.0", 50)
+        self.approve()
+        self.assertEqual(self.inspect_release()["status"], "published")
+        docs = self.history.parent / "docs"
+        page = docs / "shop-1.0.0.html"
+        self.assertIn("Return the discount percentage.", page.read_text())
+        old = {file: file.read_bytes() for file in docs.glob("shop-*")}
+        record = self.history.parent / "1.0.0.json"
+        old[record] = record.read_bytes()
+        self.assertEqual((docs / "shop-1.0.0-source-main.gilt").read_bytes(), source.read_bytes())
+        self.discount("1.1.0", 100)
+        self.approve()
+        self.assertEqual(self.inspect_release()["bump"], "minor")
+        self.discount("1.1.1", 30)
+        self.approve()
+        failure = self.inspect_release(2)
+        self.assertIn("2.0.0", failure["diagnostics"][0]["message"])
+        self.assertFalse((docs / "shop-1.1.1.html").exists())
+        self.discount("2.0.0", 30)
+        self.approve()
+        report = self.inspect_release()
+        self.assertEqual(report["baseline"], "1.1.0")
+        self.assertTrue(30 < int(report["changes"][0]["witness"]["inputs"]["x"]) <= 100)
+        for file, original in old.items():
+            self.assertEqual(file.read_bytes(), original)
+        for version in ("1.0.0", "1.1.0", "2.0.0"):
+            self.assertIn(f"shop-{version}.html", (docs / "search.js").read_text())
+            self.assertIn(f"shop-{version}.html", (docs / "index.html").read_text())
+            release = json.loads((self.history.parent / f"{version}.json").read_bytes())
+            self.assertEqual(release["proof"]["status"], "passed")
+            symbol = json.loads((docs / f"shop-{version}.json").read_bytes())["exports"]["main.discount"]
+            self.assertEqual(symbol["requires"], release["api"]["exports"]["main.discount"]["requires"])
+            self.assertEqual(symbol["examples"][0]["status"], "passed")
+
+    def test_package_publish_approval(self):
+        source = self.release_project()
+        self.discount("1.0.0", 50)
+        empty = self.history.read_bytes()
+        self.assertIn("unauthorized", self.inspect_release(2)["diagnostics"][0]["message"])
+        self.approve()
+        source.write_text(source.read_text().replace("Shop prices", "Changed prices"))
+        self.assertIn("stale", self.inspect_release(2)["diagnostics"][0]["message"])
+        self.assertEqual(self.history.read_bytes(), empty)
+        self.approve()
+        result = subprocess.run(self.command, text=True, capture_output=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result)
+        self.assertIn("Published shop 1.0.0", result.stdout)
+        self.assertIn("newer", self.inspect_release(2)["diagnostics"][0]["message"])
+        self.discount("1.1.0", 100)
+        self.approve()
+        self.history.write_bytes(self.history.read_bytes() + b"\n")
+        self.assertIn("stale", self.inspect_release(2)["diagnostics"][0]["message"])
+        self.assertFalse((self.history.parent / "1.1.0.json").exists())
+
+    def test_package_publish_interrupt(self):
+        source = self.release_project()
+        self.discount("1.0.0", 50)
+        self.approve()
+        self.inspect_release()
+        self.discount("1.1.0", 100)
+        self.approve()
+        store = self.history.parents[1]
+
+        def published():
+            return {p: p.read_bytes() for p in self.history.parent.rglob("*") if p.is_file()}
+
+        before = published()
+        fd = os.open(store, os.O_RDONLY)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            self.assertIn("busy", self.inspect_release(2)["diagnostics"][0]["message"])
+        finally:
+            os.close(fd)
+        solver = self.work / "solver"
+        env = dict(os.environ, WORK=str(self.work), REAL=os.environ.get("GILT_Z3") or shutil.which("z3"),
+                   GILT_Z3=str(solver))
+        for action, error, status in [
+                ("cat >/dev/null; echo unknown; exit", "unknown", 3),
+                ("echo >> project/src/main.gilt", "changed", 2),
+                ("echo >> store/shop/history.json", "stale", 2),
+                ("rm -f store/shop.publish", "unauthorized", 2)]:
+            solver.write_text(f'#!/bin/sh\nif [ "$PWD" = "$WORK" ]; then {action}; fi\nexec "$REAL" "$@"\n')
+            solver.chmod(0o700)
+            self.assertIn(error, json.dumps(self.inspect_release(status, env=env)))
+            self.history.write_bytes(before[self.history])
+            self.assertEqual(published(), before)
+            self.discount("1.1.0", 100)
+            self.approve()
+        interrupt = self.work / "mv"
+        interrupt.write_text('#!/bin/sh\nkill -KILL "$PPID"\nexit 1\n')
+        interrupt.chmod(0o700)
+        result = subprocess.run(self.command, cwd=self.work, capture_output=True, timeout=60,
+                                env=dict(os.environ, PATH=f'{self.work}:{os.environ["PATH"]}'))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(published(), before)
+        self.assertEqual(self.inspect_release()["status"], "published")
+        self.assertEqual(source.read_bytes(), (self.history.parent / "docs/shop-1.1.0-source-main.gilt").read_bytes())
+
+    def test_package_publish_checks(self):
+        source = self.release_project()
+        self.discount("1.0.0", 50)
+        self.approve()
+        self.inspect_release()
+        self.discount("1.1.0", 100)
+        self.approve()
+        previous = self.history.read_bytes()
+        for file in ("1.0.0.json", "docs/shop-1.0.0.html", "docs/search.js"):
+            path = self.history.parent / file
+            original = path.read_bytes()
+            path.write_bytes(original + b" ")
+            self.assertIn("digest", self.inspect_release(2)["diagnostics"][0]["message"])
+            path.write_bytes(original)
+        self.assertEqual(self.inspect_release(3, env=dict(os.environ, GILT_Z3=str(self.work / "missing")))["status"],
+                         "incomplete")
+        original = source.read_text()
+        source.write_text(original.replace("    x\n", "    1\n"))
+        self.assertEqual(self.inspect_release(1)["status"], "failed")
+        source.write_text(original.replace("/// Return the discount percentage.\n", ""))
+        self.approve()
+        self.assertEqual(self.inspect_release(1)["diagnostics"][0]["code"], "missing-description")
+        source.write_text(original)
+        guides = self.manifest.parent / "guides"
+        guides.mkdir()
+        (guides / "start.md").write_text("# Start\n\n[Discount](#main.missing)\n")
+        self.approve()
+        self.assertEqual(self.inspect_release(1)["diagnostics"][0]["code"], "broken-link")
+        self.assertEqual(self.history.read_bytes(), previous)
+        self.assertFalse((self.history.parent / "1.1.0.json").exists())
+
     def release_project(self):
         project = self.work / "project"
         store = self.work / "store"
