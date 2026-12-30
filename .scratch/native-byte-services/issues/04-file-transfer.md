@@ -4,10 +4,10 @@
 
 **Blocked by:** 03: Replay buffers over TCP
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Requirements:** REQ-transfer, REQ-replay, REQ-life
 
-- [ ] Force each transfer path and compare independent receiver bytes, offsets and deadlines across multiple passes.
-- [ ] Test unsupported fast transfers, partial progress and peer closure. Never duplicate a prefix or conceal a transport error during fallback.
-- [ ] Verify buffered appends, bounded fallback memory and cleanup after allocation, write and seal failures. A failed seal prevents replay.
+- [x] Force each transfer path and compare independent receiver bytes, offsets and deadlines across multiple passes.
+- [x] Test unsupported fast transfers, partial progress and peer closure. Never duplicate a prefix or conceal a transport error during fallback.
+- [x] Verify buffered appends, bounded fallback memory and cleanup after allocation, write and seal failures. A failed seal prevents replay.
