@@ -1158,6 +1158,16 @@ yield zero scalars. `.count` counts bytes read this call. On `.invalid_data`,
 `.truncated` means EOF cut the sequence short. Do not mix UTF-8 reads with
 `stream.read` or `read_lists`.
 
+With the Cargo compiler on Linux, import `std.v1.store` and `std.v1.stream`
+to prepare bytes for repeated writes. Bind `let b = store.create(capacity);`
+and check `b.ok`. Bind each operation with `let` and check `ok` before
+continuing. Use `store.append(b,data,start,size)` with fixed `bytes`,
+`store.decimal(b,n)` for unsigned decimal and `store.hex(b,n)` for two
+lowercase digits through 255. Failed appends preserve the message.
+After `let end = store.seal(b);`, use `stream.write(b,0,end.count)` as
+often as needed. Call `store.release(b)` to return the handle, allocation
+and byte budget. Use serial native C without proof or task tracing.
+
 For a bounded native C file read, declare `import std.v1.file;`. With
 `bytes data[64];`, bind `let r = file.read(1,data,64);`. Argument 1
 selects the path. The call closes the file before returning. Use the first

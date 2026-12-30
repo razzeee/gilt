@@ -3061,6 +3061,68 @@ checks access before the first statement. Stream calls require `let` and
 cannot run in helpers, input readers or task scopes. Source verification
 and task tracing reject these calls.
 
+### Prepare a message once and write it twice
+
+Save this as `message.gilt`. Use the Cargo compiler on Linux.
+
+```gilt
+program {
+    import std.v1.store;
+    import std.v1.stream;
+    bytes prefix[1];
+    prefix[0] = 35;
+    let b = store.create(5);
+    assert(b.ok);
+    let start = store.append(b,prefix,0,1);
+    assert(start.ok);
+    let number = store.decimal(b,42);
+    assert(number.ok);
+    let color = store.hex(b,10);
+    assert(color.ok);
+    let end = store.seal(b);
+    assert(end.ok);
+    let first = stream.write(b,0,end.count);
+    assert(first.ok);
+    let second = stream.write(b,0,end.count);
+    assert(second.ok);
+    let done = store.release(b);
+    assert(done.ok);
+}
+```
+
+```sh
+gilt runtime message.gilt --backend c --out message
+./message/program
+```
+
+The program writes `#420a#420a` without a newline. Each write starts at
+the supplied offset. `stream.write` and `stream.write_error` accept a
+sealed owner, a byte offset and a length. They return the usual stream
+outcome. `invalid_state` means the owner is unsealed or no longer live.
+
+`store.create(capacity)` reserves one handle, one allocation and the
+requested bytes until release. A zero capacity is valid. `size_limit`
+means the size or budget refused the request. `host_error` means the host
+could not allocate the storage or register cleanup. Test `ok` before use.
+The owner cannot be copied or reassigned.
+
+`store.append` copies a range of a fixed `bytes` array. The last two
+arguments give its offset and length. `store.decimal` appends an unsigned
+base-ten number. `store.hex` appends two lowercase digits for a value
+through 255. Check `ok` on every operation. `count` gives the total message
+length. An invalid range, byte or capacity returns `size_limit` and leaves
+the message unchanged. After sealing, another seal or append returns
+`invalid_state`. Release accepts a live owner before or after sealing.
+Later operations return `invalid_state`. The runtime also frees live
+storage at block exit and on runtime failure.
+
+The native build report lists `store` under `required_services` and the
+shared budgets under `io_limits`. A write reserves one transfer and the
+range length in pending bytes in addition to the live capacity. The
+default allocation limit allows one live store. No external library is
+required. Keep store calls in serial code outside readers and task scopes.
+Source verification, task tracing and the standalone compiler reject them.
+
 ### Decode UTF-8 across reads
 
 Save this as `scalars.gilt`. The one-byte limit forces every multibyte
