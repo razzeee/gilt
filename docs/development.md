@@ -36,6 +36,12 @@ temporary files go under the Cargo target directory in `tmp/`.
 
 ### Verify a change and merge it
 
+All `scripts/dev suite` profiles need Python 3.11 or later. Full discovery
+also needs the tools checked by `doctor test`, Rust, Cargo, flock and GNU time
+on Linux x86_64. The reference build and retained benchmark evidence
+are optional for full discovery. The summary lists each skipped check
+and its reason.
+
 At integration, run the affected tests together and run smoke. For
 example, after editing the development wrapper and suite profiles:
 
@@ -73,9 +79,14 @@ scripts/dev suite full --reuse "$run/summary.json"
 ```
 
 An empty status and `reuse full` mean the clean tree and recorded inputs
-match, even if the merge changed the commit ID. The comparison runs no
-tests. It trusts the local account and checks the summary and log against
-the private completion record in the worktree's verification directory.
+match. Reuse across commits requires an explicit review of every selected
+test for revision independence. The current full selection includes release
+inventory checks that depend on the revision. Rerun it after a merge that
+changes the commit ID, even if the tree matches.
+
+The comparison runs no tests. It trusts the local account and checks
+the summary and log against the private completion record in the
+worktree's verification directory.
 Keep that directory private. Never import another checkout's results.
 If the comparison fails, fix the reported mismatch and rerun full
 discovery. A focused run or a profile below cannot replace it.
@@ -85,7 +96,9 @@ discovery. A focused run or a profile below cannot replace it.
 - `scripts/dev suite reference` requires `GILT_REFERENCE` or the current
   worktree's debug reference build. Keep the separate Rust checks.
 - `scripts/dev suite qualification --archive "$archive" --revision "$revision" --receipt "$receipt" --receipt-sha256 "$pin"`
-  checks the candidate and both builds before local fixtures. To compare
+  checks the identity of the archive and both builds against the pinned
+  receipt. It runs synthetic host fixtures without executing the candidate,
+  qualifying a host, signing or publishing anything. To compare
   that run, repeat the command with `--reuse "$run/summary.json"` and the
   qualification run directory. The exact revision and artifacts must match.
 
@@ -153,7 +166,7 @@ exit stops the command. For example:
 GILT_BUILD_LOCK="$HOME/.gilt-build.lock"
 gilt_preflight() {
     case "$1" in
-        build|test|smoke|compare|cargo|python3) "$HOME/bin/check-build-space" "$CARGO_TARGET_DIR" "$TMPDIR" ;;
+        build|test|suite|smoke|compare|cargo|python3) "$HOME/bin/check-build-space" "$CARGO_TARGET_DIR" "$TMPDIR" ;;
     esac
 }
 ```

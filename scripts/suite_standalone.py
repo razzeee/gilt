@@ -32,7 +32,7 @@ def command(log, name, *args):
 
 def run(log, run_tests):
     print("standalone: doctor test, smoke, scanner generation, bootstrap, workflow checks, release fixtures")
-    print("requires: Linux x86_64, Python 3, Bash, GCC, Z3, Node.js, Clang, wasm-ld, Git, gh, "
+    print("requires: Linux x86_64, Python 3.11 or later, Bash, GCC, Z3, Node.js, Clang, wasm-ld, Git, gh, "
           "ssh-keygen, grep, chmod, sha256sum, touch and the shell tools in doctor test")
     excluded = {"reference": "Rust compiler comparisons", "qualification": "candidate checks",
                 "benchmark": "retained evidence", **release_fixtures.OPT_IN}
@@ -73,8 +73,6 @@ def run(log, run_tests):
     for name in missing:
         print(f"missing required group: {name}")
     report = run_tests(log, suite)
-    for skip in report["skips"]:
-        print(f"skipped: {skip['id']}: {skip['reason']}")
     if missing:
         report["coverage"] = "failed"
     return {**report, "excluded": excluded, "missing_groups": missing, "fixture_groups": groups}

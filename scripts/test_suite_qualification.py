@@ -8,6 +8,7 @@ import unittest
 
 import trial_stages
 from linux_manifest import digest
+from test_trial_comparison import copy_trial_checkout
 
 
 class Qualification(unittest.TestCase):
@@ -16,12 +17,7 @@ class Qualification(unittest.TestCase):
         self.addCleanup(work.cleanup)
         self.root = Path(work.name).resolve()
         self.tree = self.root / "checkout"
-        source = Path(__file__).resolve().parents[1]
-        paths = subprocess.check_output(["git", "ls-files", "scripts", "bootstrap"], cwd=source, text=True)
-        for path in paths.splitlines():
-            target = self.tree / path
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy(source / path, target)
+        copy_trial_checkout(self.tree)
         self.env = dict(PATH=os.environ["PATH"], HOME=str(self.root))
         self.git("init", "-q")
         self.git("add", ".")
@@ -65,13 +61,17 @@ class Qualification(unittest.TestCase):
             (stage / "gilt-driver").chmod(0o700)
             record["stages"][route] = trial_stages.route(route, stage)
         self.receipt.write_text(json.dumps(record))
+        self.revision = revision
         return record
 
+    def qualification(self, *args):
+        return self.dev("qualification", "--archive", self.archive, "--receipt", self.receipt,
+                        "--revision", self.revision, "--receipt-sha256", digest(self.receipt), *args)
+
     def qualify(self, status):
-        result = self.dev("qualification", "--archive", self.archive, "--receipt", self.receipt,
-                          "--revision", self.git("rev-parse", "HEAD"),
-                          "--receipt-sha256", digest(self.receipt))
+        result = self.qualification()
         self.assertEqual(result.returncode, status, result)
+        self.assertIn("candidate not executed", result.stdout)
         path, = (self.tree / "target/verification").glob("*/summary.json")
         for text in (result.stdout, result.stderr, path.read_text(), path.with_name("tests.log").read_text()):
             self.assertNotIn(str(self.root), text.replace(str(path.parent), ""))
@@ -83,7 +83,8 @@ class Qualification(unittest.TestCase):
     def test_local_checks_leave_external_evidence_outstanding(self):
         record = self.candidate()
         report = self.qualify(0)
-        self.assertEqual(report["scope"], "local candidate identity and host fixtures")
+        self.assertEqual(report["scope"], "candidate identity and synthetic host fixtures")
+        self.assertIs(report["candidate_executed"], False)
         self.assertEqual(report["missing_evidence"], ["independent host", "redistribution review", "release"])
         self.assertEqual(report["candidate"]["receipt_sha256"], digest(self.receipt))
         self.assertEqual(report["candidate"]["archive_sha256"], digest(self.archive))
@@ -108,22 +109,28 @@ class Qualification(unittest.TestCase):
         (self.tree / ".gitignore").write_text("target/\n__pycache__/\n")
         self.git("add", ".gitignore")
         self.git("commit", "-qm", "Ignore build outputs")
-        record = self.candidate()
+        self.candidate()
+        tool = self.root / "dirname"
+        shutil.copy(shutil.which("dirname"), tool)
+        self.env["PATH"] = str(self.root) + ":" + self.env["PATH"]
         self.qualify(0)
         path, = (self.tree / "target/verification").glob("*/summary.json")
 
         def compare():
-            return self.dev("qualification", "--reuse", path, "--archive", self.archive,
-                            "--receipt", self.receipt, "--revision", record["revision"],
-                            "--receipt-sha256", digest(self.receipt))
+            return self.qualification("--reuse", path)
 
         result = compare()
         self.assertEqual(result.returncode, 0, result)
         self.assertIn("independent host", result.stdout)
+        self.env["GILT_REFERENCE"] = "missing"
+        self.assertEqual(compare().returncode, 0)
+        with tool.open("ab") as stream:
+            stream.write(b"\n")
         (self.root / "direct/driver").write_text("changed")
         result = compare()
         self.assertEqual(result.returncode, 1, result)
         self.assertIn("candidate", result.stderr)
+        self.assertIn("tools.dirname", result.stderr)
         (self.root / "direct/driver").write_text("direct")
         self.git("commit", "--allow-empty", "-qm", "Same tree")
         result = compare()

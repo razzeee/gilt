@@ -1,4 +1,5 @@
 import argparse
+from contextlib import contextmanager
 import hashlib
 import json
 import math
@@ -12,6 +13,9 @@ import sys
 import tempfile
 import time
 import unittest
+
+from scripts.full_suite import (BENCHMARK, OPTIONAL, REVISION_INDEPENDENT, byteorder,
+                                missing_groups, optional, reference_path)
 
 
 class Log:
@@ -58,20 +62,9 @@ def digest(path):
             return hashlib.file_digest(source, "sha256").hexdigest()
 
 
-OPTIONAL = {
-    ("test_self_host", "requires a previous installation"): "GILT_PREVIOUS_COMPILER",
-    ("test_package_trial", "requires two C builds"): "GILT_TEST_PACKAGE",
-    ("test_reproduce_trial", "requires a C build"): "GILT_TEST_REPRODUCE",
-    ("test_support", "requires a production compiler"): "GILT_PRODUCTION",
-    ("test_support", "requires publication checks"): "GILT_SUPPORT_BUILDS",
-    ("test_trial_host", "needs the reviewed private trial"): "GILT_HOST_TRIAL",
-    ("test_trial_review", "requires private archive pair"): "GILT_TRIAL_SOURCE",
-    ("test_trial_source", "requires a private trial"): "GILT_TRIAL_ARCHIVE",
-}
-BENCHMARK = Path("evidence/assurance-routing-v1/progress.json")
 PRIVATE = {value for key, value in os.environ.items() if value and
            (key.endswith(("TOKEN", "PASSWORD", "SECRET", "PRIVATE_KEY", "API_KEY"))
-            or key in ("GILT_REFERENCE", "GILT_TRIAL_SOURCE", "GILT_HOST_TRIAL",
+            or key in ("APPLICATION_ENGINE", "GILT_REFERENCE", "GILT_TRIAL_SOURCE", "GILT_HOST_TRIAL",
                        "GILT_TRIAL_ARCHIVE", "GILT_PREVIOUS_COMPILER", "GILT_PRODUCTION"))}
 
 
@@ -79,22 +72,6 @@ def redact(text):
     for value in PRIVATE:
         text = text.replace(value, "[redacted]")
     return text
-
-
-def optional(name, reason):
-    module = name.partition(".")[0]
-    key = OPTIONAL.get((module, reason))
-    if key:
-        return not os.getenv(key)
-    if module == "test_assurance_audit" and reason == "retained benchmark evidence required":
-        return not BENCHMARK.exists()
-    if module == "test_self_host" and reason == "build the reference with cargo build --locked --bin gilt":
-        binary = Path(os.environ["CARGO_TARGET_DIR"]) / "debug/gilt"
-        return "GILT_REFERENCE" not in os.environ and not binary.is_file()
-    if module == "test_stage_source" and reason == "requires cached byteorder 1.5.0":
-        home = Path(os.environ.get("CARGO_HOME", Path.home() / ".cargo"))
-        return not any(home.glob("registry/cache/*/byteorder-1.5.0.crate"))
-    return False
 
 
 REQUIRED_TOOLS = ("gcc as ld sh bash mktemp mkdir rm cp cat sed cmp mv dirname z3 git gh "
@@ -120,46 +97,65 @@ def directory_digest(directory, suffix=""):
     return fingerprint(files) if files and all(files.values()) else None
 
 
-def identity():
+def identity(profile):
     def git(*args):
         return subprocess.check_output(["git", "--no-replace-objects", *args]).strip()
 
     changes = git("--no-optional-locks", "status", "--porcelain", "-z", "--untracked-files=all",
                   "--ignore-submodules=none")
-    target = Path(os.environ["CARGO_TARGET_DIR"])
-    reference = Path(os.getenv("GILT_REFERENCE", target / "debug/gilt"))
-    home = Path(os.environ.get("CARGO_HOME", Path.home() / ".cargo"))
     inputs = {
-        "reference": digest(reference),
-        "benchmark": directory_digest(BENCHMARK.parent) if BENCHMARK.exists() else "absent",
         "selection": directory_digest("scripts", ".py"),
-        "byteorder": fingerprint({str(p): digest(p) for p in home.glob("registry/cache/*/byteorder-1.5.0.crate")}),
         "runner": digest(__file__),
         "policy": digest("scripts/dev"),
     }
     unknown = []
     if any(entry and not entry.startswith(b"H ") for entry in git("ls-files", "-vz").split(b"\0")):
         unknown.append("Git index hides working files")
-    if (reference.exists() or "GILT_REFERENCE" in os.environ) and (
-            not inputs["reference"] or not os.access(reference, os.X_OK)
-            or ("GILT_REFERENCE" not in os.environ and not reference.resolve().is_relative_to(target.resolve()))):
-        unknown.append("reference")
-    for key in ("GILT_PREVIOUS_COMPILER", "GILT_TRANSLATION_CHECKER", "GILT_TEST_CVC5", "GILT_Z3"):
-        if os.getenv(key):
-            inputs[key] = digest(shutil.which(os.environ[key]))
-            if not inputs[key]:
-                unknown.append(key)
-    for key in set(OPTIONAL.values()) - {"GILT_PREVIOUS_COMPILER"} | {"GILT_TRIAL_REVISION"}:
-        if os.getenv(key):
-            unknown.append("revision-bound " + key)
-    tools = {name: digest(shutil.which(name)) for name in
-             [*REQUIRED_TOOLS, "rustc", "cargo", "cvc5"]}
+    required = ["git", "bash", "dirname"] if profile == "qualification" else REQUIRED_TOOLS
+    tools = {name: digest(shutil.which(name)) for name in required}
     tools["python"] = digest(sys.executable)
-    unknown.extend(name for name in [*REQUIRED_TOOLS, "python"] if not tools[name])
-    unknown.extend(key for key in ("benchmark", "selection", "runner", "policy") if not inputs[key])
+    prefixes = ("PYTHON", "LD_", "LC_", "GIT_")
+    keys = {"PATH", "HOME", "LANG", "TMPDIR"}
+    commands = set()
+    paths = set()
+    if profile != "qualification":
+        keys.update(("CC", "CFLAGS", "GILT_Z3", "GILT_TEST_CVC5", "GILT_REQUIRE_WASM"))
+        commands.update(("CC", "GILT_Z3", "GILT_TEST_CVC5"))
+    if profile in ("reference", "full"):
+        paths.add("GILT_PREVIOUS_COMPILER")
+        reference = reference_path()
+        target = Path(os.environ["CARGO_TARGET_DIR"])
+        if "GILT_REFERENCE" in os.environ or reference.exists() or reference.is_symlink():
+            inputs["reference"] = digest(reference)
+            if not inputs["reference"] or not os.access(reference, os.X_OK) or (
+                    "GILT_REFERENCE" not in os.environ and not reference.resolve().is_relative_to(target.resolve())):
+                unknown.append("reference")
+        else:
+            inputs["reference"] = None
+        inputs["benchmark"] = directory_digest(BENCHMARK.parent) if BENCHMARK.exists() else "absent"
+        keys.update(("GILT_REFERENCE", "GILT_PREVIOUS_COMPILER"))
+    if profile == "full":
+        prefixes += ("GILT_", "CARGO_", "RUST")
+        keys.update(("APPLICATION_ENGINE", "SPLIT_ROOT", "PROOF_Z3"))
+        paths.update(("APPLICATION_ENGINE", "GILT_TRANSLATION_CHECKER"))
+        commands.add("PROOF_Z3")
+        crates = {str(p): digest(p) for p in byteorder()}
+        inputs["byteorder"] = fingerprint(crates) if all(crates.values()) else None
+        for key in {key for _, key in OPTIONAL.values()} - paths | {"GILT_TRIAL_REVISION", "GILT_HOST_SOURCE"}:
+            if os.getenv(key):
+                unknown.append("revision-bound " + key)
+        for name in ("rustc", "cargo", "flock"):
+            tools[name] = digest(shutil.which(name))
+        tools["time"] = digest("/usr/bin/time")
+        tools["cvc5"] = digest(shutil.which("cvc5")) or "absent"
+    for key in (commands | paths) & os.environ.keys():
+        value = os.environ[key]
+        executable = Path(value).absolute() if key in paths else shutil.which(value)
+        inputs[key] = digest(executable) if executable and os.access(executable, os.X_OK) else None
+    unknown.extend(name for name, value in tools.items() if not value)
+    unknown.extend(key for key, value in inputs.items() if not value and key != "reference")
     environment = {key: value for key, value in os.environ.items()
-                   if key.startswith(("GILT_", "CARGO_", "PYTHON", "LD_", "LC_", "RUST"))
-                   or key in ("PATH", "HOME", "LANG", "TMPDIR", "CC", "CFLAGS", "SPLIT_ROOT")}
+                   if key.startswith(prefixes) or key in keys}
     return {
         "revision": git("rev-parse", "HEAD").decode(),
         "tree": git("rev-parse", "HEAD^{tree}").decode(),
@@ -201,89 +197,48 @@ def run_tests(log, suite, allowed_skip=None):
     }
 
 
-def full(log):
-    return run_tests(log, unittest.defaultTestLoader.discover("scripts", "test_*.py"),
-                     lambda test, reason: optional(test.id(), reason))
+def full(log, args):
+    print("full: discover scripts/test_*.py; require all reviewed test groups")
+    print("Requires Linux x86_64, Python 3.11 or later, Rust, Cargo, GNU time, flock and",
+          ", ".join(REQUIRED_TOOLS), flush=True)
+    result = run_tests(log, unittest.defaultTestLoader.discover("scripts", "test_*.py"),
+                       lambda test, reason: optional(test.id(), reason))
+    missing = missing_groups(result["selection"])
+    for group in missing:
+        print(f"missing required group: {group}")
+    if missing:
+        result["coverage"] = "failed"
+    return dict(result, missing_groups=missing,
+                revision_independent=bool(result["selection"]) and set(result["selection"]) <= REVISION_INDEPENDENT)
 
 
-def save(path, report):
+@contextmanager
+def staged(path, report):
     with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as summary:
         try:
             json.dump(report, summary)
             summary.flush()
             os.fsync(summary.fileno())
             summary.close()
+            yield Path(summary.name)
             Path(summary.name).replace(path)
         finally:
             Path(summary.name).unlink(missing_ok=True)
 
 
-def standalone(log):
+def standalone(log, args):
     from scripts.suite_standalone import run
     return run(log, run_tests)
 
 
-def reference(log):
+def reference(log, args):
     from scripts.reference_suite import run
     return run(log, run_tests, BENCHMARK)
 
 
-def candidate_inputs(args):
-    sys.path.append(str(Path(__file__).resolve().parent))
-    from trial_comparison import candidate
-
-    record = candidate(args.archive, args.revision, args.receipt, args.receipt_sha256)
-    return {
-        "revision": record["revision"],
-        "archive_sha256": record["archive_sha256"],
-        "manifest_sha256": record["manifest_sha256"],
-        "receipt_sha256": args.receipt_sha256,
-        "stages": {name: route["installation_sha256"] for name, route in record["stages"].items()},
-    }
-
-
 def qualification(log, args):
-    checks = [
-        "test_trial_host.TrialHost.test_no_execution_cannot_qualify",
-        "test_trial_host.TrialHost.test_source_for_another_manifest_is_rejected",
-        "test_trial_host.TrialHost.test_stale_inputs_stop_before_execution",
-    ]
-    scope = "local candidate identity and host fixtures"
-    missing = ["independent host", "redistribution review", "release"]
-    print(f"qualification: {scope}; requires a clean revision, archive, pinned receipt and c/direct builds")
-    print("Missing evidence:", ", ".join(missing))
-    for check in checks:
-        print("Required:", check)
-
-    def blocked(reason):
-        print(f"qualification: {reason}", file=sys.stderr)
-        return dict(run_tests(log, unittest.TestSuite()), tests="not run", scope=scope,
-                    missing_evidence=missing, preflight_error=reason)
-
-    try:
-        inputs = candidate_inputs(args)
-    except OSError as error:
-        path = Path(error.filename or "")
-        root = args.receipt.absolute().parent
-        for label, item in (("stage receipt", args.receipt), ("archive", args.archive),
-                            ("manifest", Path(f"{args.archive}.json")),
-                            ("signature", Path(f"{args.archive}.json.sig")),
-                            ("allowed signers", root / "allowed-signers")):
-            if path == item:
-                return blocked(f"missing or unreadable {label}")
-        for route in ("c", "direct"):
-            if path.is_relative_to(root / route):
-                return blocked(f"missing or unreadable {route} build")
-        return blocked("missing or unreadable candidate input")
-    except (KeyError, TypeError, json.JSONDecodeError, UnicodeError, RecursionError):
-        return blocked("invalid candidate manifest or stage receipt")
-    except ValueError as error:
-        return blocked(str(error).partition(":")[0])
-    tests = unittest.defaultTestLoader.loadTestsFromNames(checks)
-    result = run_tests(log, tests)
-    for skip in result["skips"]:
-        print(f"Skipped {skip['id']}: {skip['reason']}")
-    return dict(result, scope=scope, missing_evidence=missing, candidate=inputs)
+    from scripts.suite_qualification import run
+    return run(log, run_tests, args)
 
 
 PROFILES = {"full": full, "standalone": standalone, "reference": reference, "qualification": qualification}
@@ -321,7 +276,7 @@ def compare(args, output):
     reasons = []
     try:
         report = local_record(args.reuse, output, reasons)
-        current = identity()
+        current = identity(args.profile)
         selection = report["selection"]
         skips = report["skips"]
         expected = dict(version=1, profile=args.profile, tests="passed", coverage="passed",
@@ -352,16 +307,23 @@ def compare(args, output):
             reasons.append("dirty working tree")
         if not isinstance(selection, list) or not selection or not all(isinstance(s, str) and s for s in selection):
             reasons.append("selection")
+        if args.profile == "full":
+            if missing_groups(selection):
+                reasons.append("missing required groups")
+            if current["revision"] != report["revision"] and (
+                    report.get("revision_independent") is not True or not set(selection) <= REVISION_INDEPENDENT):
+                reasons.append("selection requires the exact revision")
         if args.profile == "qualification":
+            from scripts.suite_qualification import candidate_inputs
             if current["revision"] != report["revision"] or args.revision != current["revision"]:
                 reasons.append("qualification requires the exact candidate revision")
-            elif not reasons:
+            else:
                 try:
                     if candidate_inputs(args) != report["candidate"]:
                         reasons.append("candidate changed")
                 except (OSError, KeyError, TypeError, ValueError, RecursionError):
                     reasons.append("candidate inputs missing or changed")
-        if any(args.profile != "full" or s["id"] not in selection
+        if any(args.profile != "full" or s["id"].partition(" (")[0] not in selection
                or not optional(s["id"], s["reason"]) for s in skips):
             reasons.append("unexpected skips")
     except (OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError, RecursionError,
@@ -372,12 +334,15 @@ def compare(args, output):
         return 1
     print(f"reuse {args.profile}: clean tree and inputs match")
     if args.profile == "qualification":
+        print(f"{report['scope']}; candidate not executed")
         print("Missing evidence:", ", ".join(report["missing_evidence"]))
     return 0
 
 
 def main():
     parser = argparse.ArgumentParser()
+    if sys.version_info < (3, 11):
+        parser.error("suite requires Python 3.11 or later")
     profiles = parser.add_subparsers(dest="profile", required=True)
     for name in PROFILES:
         profile = profiles.add_parser(name)
@@ -401,13 +366,13 @@ def main():
         return 3
     try:
         start = time.monotonic()
-        before = identity()
+        before = identity(args.profile)
         report = {"version": 1, "profile": args.profile, **before}
         run = PROFILES[args.profile]
-        report.update(run(log, args) if args.profile == "qualification" else run(log))
+        report.update(run(log, args))
         if args.profile in ("full", "qualification"):
             try:
-                report["stable"] = before == identity()
+                report["stable"] = before == identity(args.profile)
             except (OSError, subprocess.CalledProcessError):
                 report["stable"] = False
         report["duration_seconds"] = time.monotonic() - start
@@ -418,15 +383,28 @@ def main():
         log.close()
     report["capture_errors"] = log.errors
     report["capture"] = "incomplete" if log.errors else "complete"
+    summary = directory / "summary.json"
+    destination = summary
     try:
-        summary = directory / "summary.json"
-        save(summary, report)
-        if (args.profile in ("full", "qualification") and report["tests"] == report["coverage"] == "passed"
-                and not log.errors and not report["changes"]):
-            save(receipt(directory), {"summary": digest(summary), "log": digest(directory / "tests.log")})
+        with staged(summary, report) as pending:
+            if (args.profile in ("full", "qualification") and report["tests"] == report["coverage"] == "passed"
+                    and not log.errors and not report["changes"]):
+                destination = receipt(directory)
+                proof = {"summary": digest(pending), "log": digest(directory / "tests.log")}
+                with staged(destination, proof):
+                    pass
+                destination = summary
     except OSError as error:
-        print(f"summary.json: {error.strerror}", file=sys.stderr)
+        message = f"{destination.name}: {error.strerror}"
+        print(message, file=sys.stderr)
+        report["capture_errors"].append(message)
         report["capture"] = "incomplete"
+        if destination != summary:
+            try:
+                with staged(summary, report):
+                    pass
+            except OSError as retry:
+                print(f"summary.json: {retry.strerror}", file=sys.stderr)
         display(directory, report)
         return 3
     display(directory, report)
@@ -439,6 +417,8 @@ def display(directory, report):
     counts = " ".join(f"{key}={value}" for key, value in report["counts"].items())
     print(f"{report['profile']}: tests={report['tests']} coverage={report['coverage']} "
           f"capture={report['capture']} {counts} {directory}")
+    for skip in report["skips"]:
+        print(f"skipped: {skip['id']}: {skip['reason']}")
     for key in ("failures", "errors", "unexpected_successes", "unexpected_skips"):
         for name in report[key]:
             print(f"{key}: {name}")
