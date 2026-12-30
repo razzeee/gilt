@@ -1,0 +1,23 @@
+fn initial() -> u16
+    ensures (result == 0);
+{
+    0
+}
+
+fn update(count: u16, message: u8) -> u16
+    ensures if ((message != 1) || (count == 65535)) { (result == count) } else { (result == (count + 1)) };
+{
+    if ((message == 1) && (count < 65535)) { (count + 1) } else { count }
+}
+
+fn text_count(count: u16) -> u16
+    ensures (result == count);
+{
+    count
+}
+
+fn button_increment(count: u16) -> u8
+    ensures (result == 1);
+{
+    1
+}

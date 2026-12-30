@@ -203,6 +203,7 @@ class Coverage(unittest.TestCase):
         usage = """gilt --version
 gilt -V
 gilt skills
+gilt replay PROJECT [BUTTON ...]
 gilt bootstrap [STAGE] OUTPUT
 gilt rebuild OUTPUT [--backend c|direct]
 gilt init [PATH]

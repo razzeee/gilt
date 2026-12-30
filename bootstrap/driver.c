@@ -693,6 +693,15 @@ int main(int argc, char **argv) {
         if (fcntl(fd, F_GETFD) < 0 && open("/dev/null", O_RDWR) != fd)
             fail("cannot initialize standard streams");
     }
+    if (argc > 1 && !strcmp(argv[1], "replay")) {
+        char runner[PATH_MAX];
+        if (snprintf(runner, sizeof runner, "%s/application.mjs", root) >= (int)sizeof runner)
+            fail("cannot locate application runner");
+        argv[0] = "node";
+        argv[1] = runner;
+        execvp(argv[0], argv);
+        fail("cannot launch application runner: install Node.js");
+    }
     enum { buffers = 35 };
     int files[buffers];
     char paths[buffers][32], input_path[32], artifact_path[32];

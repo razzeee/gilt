@@ -481,7 +481,16 @@ program {
                         let flag = tag == 116 || tag == 102;
                         if section == 0 {
                             let benchmarks = name == 7090194561597530482 && part[1] == 27507;
-                            assert(name == edition_key || name == sources_key || name == verify_key || name == lint_key || benchmarks);
+                            let application = name == 7021235429997502836 && part[1] == 6909806;
+                            assert(name == edition_key || name == sources_key || name == verify_key || name == lint_key || benchmarks || application);
+                            if application {
+                                assert(tag == quote && byte(value[field]+1));
+                                if references {
+                                    p = value[field]+1;
+                                    while byte(p) { emit(byte(p)); p = p+1; }
+                                    emit(10);
+                                }
+                            }
                             if name == edition_key { assert(tag == 49); edition = 1; }
                             if name == verify_key { assert(tag == object); verify = field; }
                             if name == lint_key { assert(tag == object); lint = field; }

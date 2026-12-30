@@ -1733,6 +1733,61 @@ process.on('beforeExit', () => {
         self.trusted = self.work / "reviewed.gilt"
         self.out = self.work / "app"
 
+    def test_application_replay(self):
+        project = ROOT / "examples/counter"
+        result = run(self.tool, "replay", project, "increment", "increment", check=True)
+        frames = list(map(json.loads, result.stdout.splitlines()))
+        self.assertEqual(frames, [
+            {"state": value, "view": [
+                {"id": "count", "role": "text", "text": str(value)},
+                {"id": "increment", "role": "button", "name": "Increment"},
+            ]} for value in (0, 1, 2)
+        ])
+        run(self.tool, "check", project, check=True)
+        run(self.tool, "verify", project, check=True)
+        run(self.tool, "init", cwd=self.work, check=True)
+        run(self.tool, "check", cwd=self.work, check=True)
+        rejected = run(self.tool, "replay", self.work)
+        self.assertEqual(rejected.returncode, 2, rejected)
+        self.assertIn("application entry", rejected.stderr)
+
+    def test_application_commits_before_immediate_effect(self):
+        project = shutil.copytree(ROOT / "examples/counter", self.work / "project")
+        (project / "src/main.gilt").write_text("""
+fn initial() -> u8 { 4 }
+fn update(state: u8, message: u8) -> u8 { message }
+fn effect(state: u8, message: u8) -> Option<u8> {
+    if ((state == 4) && (message == 7)) { Some(3) } else { None }
+}
+fn text_score(state: u8) -> u8 { (state + 10) }
+fn button_play(state: u8) -> u8 { if (state == 3) { 9 } else { 7 } }
+""")
+        result = run(self.tool, "replay", project, "play", "play", check=True)
+        frames = list(map(json.loads, result.stdout.splitlines()))
+        self.assertEqual([(frame["state"], frame["view"][0]["text"]) for frame in frames],
+                         [(4, "14"), (7, "17"), (3, "13"), (9, "19")])
+
+    def test_application_rejects_bad_bindings_before_mount(self):
+        project = shutil.copytree(ROOT / "examples/counter", self.work / "project")
+        source = project / "src/main.gilt"
+        original = source.read_text()
+        for expression, returns, name in [
+            ("true", "bool", "button_increment"),
+            ("Some(1)", "Option<u8>", "text_count"),
+            ("false", "u8", "button_increment"),
+        ]:
+            with self.subTest(expression=expression):
+                text = "// café\n" + original
+                start = text.index(" -> ", text.index("fn " + name))
+                text = text[:start] + f" -> {returns} {{ {expression} " + text[text.index("}", start):]
+                source.write_text(text)
+                offset = text.encode().index(expression.encode(), start)
+                result = run(self.tool, "replay", project)
+                self.assertEqual(result.returncode, 2, result)
+                self.assertEqual(result.stdout, "")
+                self.assertIn(f"{source}: bytes {offset}..{offset+len(expression)}", result.stderr)
+                self.assertIn(expression, result.stderr)
+
     def assert_legacy_rejected(self, path, *args):
         result = run(self.tool, *args, cwd=self.work)
         self.assertEqual(result.returncode, 2, result)
@@ -1884,10 +1939,12 @@ process.on('beforeExit', () => {
         manifest = self.work / "gilt.json"
         original = manifest.read_text()
         old = "missing.proof"
-        for key in ("sources", "benchmarks", "key", "value"):
+        for key in ("sources", "benchmarks", "key", "value", "application"):
             config = json.loads(original)
             if key in config:
                 config[key].append(old)
+            elif key == "application":
+                config[key] = old
             elif key == "key":
                 config["verify"]["examples"][old] = "expected.gilt"
             else:

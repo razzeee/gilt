@@ -1,0 +1,25 @@
+{
+  "src/main.gilt": {
+    "schema_version": 1,
+    "semantics": "proof-pure-unsigned-v2",
+    "functions": {
+      "initial": {
+        "parameters": [], "returns": "u16", "requires": [],
+        "ensures": ["(result == 0)"]
+      },
+      "update": {
+        "parameters": [["count", "u16"], ["message", "u8"]],
+        "returns": "u16", "requires": [],
+        "ensures": ["if ((message != 1) || (count == 65535)) { (result == count) } else { (result == (count + 1)) }"]
+      },
+      "text_count": {
+        "parameters": [["count", "u16"]], "returns": "u16", "requires": [],
+        "ensures": ["(result == count)"]
+      },
+      "button_increment": {
+        "parameters": [["count", "u16"]], "returns": "u8", "requires": [],
+        "ensures": ["(result == 1)"]
+      }
+    }
+  }
+}

@@ -115,6 +115,12 @@
       "proof": "format, types, lint, examples and inline proof against the contract map",
       "limits": "Edition 1 only. A file or subdirectory verifies a selection. Require project scope for the whole project. No modular verification. The only supported verify.proof policy is required."
     },
+    "replay PROJECT [BUTTON ...]": {
+      "formats": ["jsonl"],
+      "requires": ["Node.js"],
+      "proof": "execution only",
+      "limits": "One application source. Emit the initial frame and each committed update. At most 65536 messages per activation."
+    },
     "samples SOURCE": {
       "formats": ["human"],
       "requires": [],

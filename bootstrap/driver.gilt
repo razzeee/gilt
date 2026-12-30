@@ -82,6 +82,7 @@ program {
         print("gilt --version");
         print("gilt -V");
         print("gilt skills");
+        print("gilt replay PROJECT [BUTTON ...]");
         print("gilt bootstrap [STAGE] OUTPUT");
         print("gilt rebuild OUTPUT [--backend c|direct]");
         print("gilt init [PATH]");

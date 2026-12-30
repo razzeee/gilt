@@ -29,8 +29,29 @@ Use that driver in place of `second/gilt-driver` below. Run
 example. `"$trial/gilt" skills` prints this reference guide. The standalone
 compiler cannot build static or shared libraries. Check `build --list-targets`
 before building.
+
 To return, run `"$previous" samples "$trial/unions.gilt"` with the saved
 compiler path. Leave `PATH`, project files and the active launcher alone.
+
+### Replay an application
+
+With Node.js, run `second/gilt-driver replay examples/counter increment increment`
+in the repository. The driver prints one JSON line per committed state and
+view. Expect 0, 1 and 2. Use `second/gilt-driver verify examples/counter`
+to check the source contracts separately.
+
+Set `application` in `gilt.json` to one project-relative `.gilt` source.
+`initial()` returns the state. `update(state, message)` returns the next
+state. The optional `effect(state, message)` takes the same inputs and
+returns `None` or `Some(message)` for immediate delivery after the view
+commits. Use `bool`, `u8`, `u16` or `u64` for state and messages. The
+standalone compiler supports `Option` payloads of `bool`, `u8` or `u64`.
+
+Declare the view in source order. Each `text_ID(state)` returns a scalar
+to display. Each `button_ID(state)` returns the message for that button.
+Use unique IDs and pass them to `replay` in activation order.
+
+### Compare compiler results
 
 For transfer checks, run
 `python3 -m unittest scripts.test_self_host.SelfHost.test_transfer_policy_on_both_compilers`

@@ -325,7 +325,7 @@ def command_cases():
     file_only_usage = digest("35f61636d0aa302180ad31c37b251e4db25a816532df421cdcada8bbba0d9494")
 
     def usage(text):
-        prefix = "gilt --version\ngilt -V\ngilt skills\n"
+        prefix = "gilt --version\ngilt -V\ngilt skills\ngilt replay PROJECT [BUTTON ...]\n"
         if not text.startswith(prefix):
             return False
         text = text.removeprefix(prefix)

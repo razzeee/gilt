@@ -34,6 +34,13 @@ The first command runs one example. The second checks the contract for
 all 256 inputs. Change the body to `if n == 255 { 0 } else { n }` and
 repeat both commands. Both should fail at 255.
 
+## Replay an application
+
+With Node.js and the repository examples, run
+`gilt replay examples/counter increment increment`. Each JSON line contains
+the committed state and view. Expect counts of 0, 1 and 2. Replay checks
+the selected actions. It does not prove a contract or open a window.
+
 ## Choose the evidence
 
 Keep reviewed contracts and expected results separate from the edit.

@@ -38,6 +38,13 @@ program {
             print("all 256 inputs. Change the body to `if n == 255 { 0 } else { n }` and");
             print("repeat both commands. Both should fail at 255.");
             print("");
+            print("## Replay an application");
+            print("");
+            print("With Node.js and the repository examples, run");
+            print("`gilt replay examples/counter increment increment`. Each JSON line contains");
+            print("the committed state and view. Expect counts of 0, 1 and 2. Replay checks");
+            print("the selected actions. It does not prove a contract or open a window.");
+            print("");
             print("## Choose the evidence");
             print("");
             print("Keep reviewed contracts and expected results separate from the edit.");

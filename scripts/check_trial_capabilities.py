@@ -149,6 +149,7 @@ def check_guidance(data, response):
         "--version", "--help", "samples keep.gilt", "check keep.gilt --json", "check FILE",
         "test FILE", "check FILE --edition 1", "test PATH", "verify",
         "prove FILE --baseline TRUSTED.json", "build --list-targets",
+        "replay examples/counter increment increment",
     }
     for request in re.findall(r"(?:^[ \t]*|`)gilt ([^`\n]+)", SKILL.read_text(), re.M):
         if request.split()[0] not in commands or request not in reviewed:
@@ -179,7 +180,7 @@ def check_operations(data):
             formats = ["json"]
         elif name == "lsp":
             formats = ["json-rpc"]
-        elif name.startswith("workspace "):
+        elif name.startswith(("workspace ", "replay ")):
             formats = ["jsonl"]
         exact(f"{name} formats", row["formats"], formats)
     scopes = {
@@ -191,6 +192,7 @@ def check_operations(data):
         "test [PATH]": "examples only",
         "verify [PATH]": "format, types, lint, examples and inline proof against the contract map",
         "samples SOURCE": "examples only",
+        "replay PROJECT [BUTTON ...]": "execution only",
         "fmt SOURCE": "none",
         "baseline SOURCE --out FILE": "inline",
         "prove SOURCE": "inline or --modular against callee contracts",
@@ -243,6 +245,10 @@ def check_limits(data):
             "The only supported verify.proof policy is required."
         ),
         "samples SOURCE": "Check contracts only on calls the examples make.",
+        "replay PROJECT [BUTTON ...]": (
+            "One application source. Emit the initial frame and each committed update. "
+            "At most 65536 messages per activation."
+        ),
         "fmt SOURCE": "Refuse comments. Use --check to avoid rewriting the file.",
         "baseline SOURCE --out FILE": "Write new JSON contracts after proof. Review independently before use.",
         "prove SOURCE": (
@@ -318,6 +324,7 @@ def check_requirements(data):
     build = ["Z3", "sha256sum", "selected build tools"]
     requirements = {
         "verify [PATH]": ["Z3", git],
+        "replay PROJECT [BUTTON ...]": ["Node.js"],
         "baseline SOURCE --out FILE": ["Z3"],
         "prove SOURCE": ["Z3", "sha256sum for inline JSON and witness hashes"],
         "obligation SOURCE --function NAME --baseline TRUSTED.json --replay PROOF.json":
@@ -346,6 +353,7 @@ def check_unsupported(data):
                 if entry != "(no arguments)"}
     commands.update(entry.split()[0] for entry in compare_installed.STANDALONE
                     if entry.startswith(("bootstrap ", "rebuild ")))
+    commands.add("replay")
     supported = {entry.split()[0] for entry in data["operations"]}
     commands.update(f"--cli-version 2 {name}" for name in compare_installed.VERSIONED)
     exact("installed commands", [*supported, *data["unsupported"]["unsupported-command"]], commands)

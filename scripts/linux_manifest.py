@@ -15,7 +15,7 @@ operator.gilt precedence.gilt punctuation.gilt lexer.gilt identifier.gilt
 compiler.in scan.in byte_classes.in operator_pairs.in precedence.in
 baseline.gilt samples.gilt elf.gilt integer.gilt lower.gilt response.gilt report.gilt
 driver.c driver.gilt projects.gilt imperative.gilt preview.gilt editor.gilt rebuild.gilt modular.gilt
-scalar.h scalar.mjs scalar.smt2 runtime.c native_io.c
+application.mjs scalar.h scalar.mjs scalar.smt2 runtime.c native_io.c
 native_strings.h native_strings.c
 """.split()
 GPL3_SHA256 = "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
