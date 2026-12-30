@@ -1986,6 +1986,83 @@ process.on('beforeExit', () => {
         self.assertEqual(views[2][-1]["rows"], [])
         self.assertGreater(len(views[3][-1]["rows"]), 5)
 
+    def test_live_catalog(self):
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        from threading import Thread
+        from urllib.parse import parse_qs, urlsplit
+
+        project = self.work / "project"
+        run(self.tool, "init", project, "--app", "catalog", cwd=self.work, check=True)
+        path = project / "results.json"
+        data = json.loads(path.read_text())
+        query = "東京 & e\u0301? <a>"
+        row = {"id": "18446744073709551615", "title": "<b> & $&", "href": "https://example.org/"}
+        requests = []
+
+        class Service(BaseHTTPRequestHandler):
+            def do_GET(self):
+                url = urlsplit(self.path)
+                term = parse_qs(url.query)["query"][0]
+                requests.append((url.path, term))
+                self.send_response(302 if term == "redirect" else 200)
+                if term == "redirect":
+                    self.send_header("Location", "/other?query=blocked")
+                self.end_headers()
+                rows = {query: [row], "invalid": [dict(row, id=1)], "large": [dict(row, title="x"*512)],
+                        "many": [row, dict(row, id="1")]}.get(term, [])
+                self.wfile.write(json.dumps({"rows": rows}).encode())
+
+        with ThreadingHTTPServer(("127.0.0.1", 0), Service) as server:
+            data["service"] = {"url": f"http://127.0.0.1:{server.server_port}/search",
+                               "maxBytes": 512, "maxRows": 1, "timeoutMs": 3000}
+            path.write_text(json.dumps(data))
+            Thread(target=server.serve_forever, daemon=True).start()
+            try:
+                terms = [query, "invalid", "large", "many", "redirect", "missing"]
+                result = run(self.tool, "replay", project, *(f"query={q}" for q in terms), check=True)
+            finally:
+                server.shutdown()
+        self.assertEqual(requests, [("/search", q) for q in terms])
+        lists = [json.loads(line)["view"][-1] for line in result.stdout.splitlines()]
+        self.assertEqual([frame["rows"] for frame in lists], [[], []] + [[row]] * 10 + [[]])
+        for frame in lists[4:-2:2]:
+            self.assertTrue(frame["failed"])
+            self.assertTrue(frame["status"].endswith(f"Books matching {query}"))
+        self.assertEqual([frame["status"] for frame in lists[1:3] + lists[-2:]], [
+            f"Searching for {query}.", f"Books matching {query}",
+            f"Searching for missing. Books matching {query}", "No books match missing."])
+        build = run(self.tool, "build", project, "--target", "web", "--out", self.out, "--json", check=True)
+        report = json.loads(build.stdout)
+        self.assertEqual(report["search_proof"]["status"], "passed")
+        self.assertEqual(report["search_proof"]["source_sha256"],
+                         hashlib.sha256((project / "search.gilt").read_bytes()).hexdigest())
+        self.assertEqual(report["targets"][0]["limits"]["http"], data["service"])
+        self.assertEqual(report["targets"][0]["limits"]["preference_bytes"], 1)
+        self.assertEqual(report["targets"][0]["required_services"],
+                         ["dom", "localStorage", "std.v1.http", "json", "std.v1.clock"])
+        run("node", ROOT / "examples/catalog/check-search.mjs", self.out / "application.mjs", check=True)
+
+    def test_live_catalog_rejects_bad_service_or_policy(self):
+        project = shutil.copytree(ROOT / "examples/catalog", self.work / "project")
+        path = project / "results.json"
+        data = json.loads(path.read_text())
+        service = dict(url="https://example.org/search", maxRows=1, maxBytes=512, timeoutMs=1000)
+        for invalid in [dict(url="http://example.org/search"), dict(url="http://127.0.0.1:9@other/"),
+                        dict(url="https://example.org/search?redirect=x"), dict(maxBytes=0),
+                        dict(maxRows=1025), dict(timeoutMs=60001)]:
+            path.write_text(json.dumps(dict(data, service=service | invalid)))
+            result = run(self.tool, "build", project, "--target", "web", "--out", self.out)
+            self.assertEqual(result.returncode, 2, result)
+            self.assertIn("results.json", result.stderr)
+            self.assertFalse(self.out.exists())
+        path.write_text(json.dumps(dict(data, service=service)))
+        policy = project / "search.gilt"
+        policy.write_text(policy.read_text().replace("active && ticket == epoch", "ticket == epoch"))
+        result = run(self.tool, "build", project, "--target", "web", "--out", self.out)
+        self.assertEqual(result.returncode, 2, result)
+        self.assertIn("publish", result.stderr)
+        self.assertFalse(self.out.exists())
+
     def test_catalog_compact_view_preserves_search(self):
         project = ROOT / "examples/catalog"
         result = run(self.tool, "replay", project, "query=東京", "compact_view",
@@ -3448,6 +3525,8 @@ fn button_play(state: u8) -> u8 { if (state == 3) { 9 } else { 7 } }
             source = ROOT / "bootstrap" / name
             if not source.exists():
                 source = ROOT / "src" / name
+            if name == "http.c":
+                source = ROOT / "src/runtime/http.c"
             shutil.copyfile(source, bootstrap / name)
             entries[f"bootstrap/{name}"] = {"sha256": digest(source)}
 

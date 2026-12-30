@@ -1,6 +1,6 @@
 import {writeFileSync} from "node:fs";
 import {join} from "node:path";
-import {mount} from "./application.mjs";
+import {fetchRows, mount, validateRows} from "./application.mjs";
 
 const html = interactive => `<!doctype html>
 <html lang="en">
@@ -337,6 +337,7 @@ function start(model, api) {
     }
     const submit = model.controls.find(control => control.role === "submit");
     if (submit) return bindSearch(form, field, query => activate(submit.id, query), () => {
+        activate.dispose();
         const checked = preference && nodes.get(preference.id).checked;
         activate = mount(model, api, render);
         if (preference && nodes.get(preference.id).checked !== checked) activate(preference.id);
@@ -411,6 +412,8 @@ function serveCatalog(model, api, template) {
 
 function runtime() {
     return `import * as api from "./application.mjs";
+${validateRows}
+${fetchRows}
 ${mount}`;
 }
 

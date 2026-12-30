@@ -36,7 +36,7 @@ install -m644 bootstrap/{compiler,scan,rules,tables,pure,project,operator,preced
     bootstrap/{lexer,identifier}.gilt bootstrap/{compiler,scan,byte_classes,operator_pairs,precedence}.in \
     bootstrap/{baseline,samples,elf,integer,lower,response,report,projects,imperative,preview,editor,rebuild,modular,driver}.gilt bootstrap/driver.c \
     bootstrap/{application-native.mjs,application-starters.json,application-web.mjs,application.mjs,scalar.h,scalar.mjs,scalar.smt2} src/{runtime,native_io}.c src/native_strings.{h,c} \
-    "$work/$name/bootstrap/"
+    src/runtime/http.c "$work/$name/bootstrap/"
 python3 scripts/linux_notices.py write "$work/$name"
 chmod 644 "$work/$name/LICENSE" "$work/$name/licenses.txt" "$work/$name/COPYRIGHT-library.html"
 cd "$work"

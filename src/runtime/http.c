@@ -48,9 +48,9 @@ static int http_destination_allowed(const char *url) {
     int port=atoi(p);
     return port>0 && port<=65535;
 }
-static int configure_get(CURL *curl,HttpRequest *request,U index,U connect_ms) {
+static int configure_url(CURL *curl,HttpRequest *request,const char *url,U connect_ms) {
     return curl &&
-       !curl_easy_setopt(curl,CURLOPT_URL,args[index]) &&
+       !curl_easy_setopt(curl,CURLOPT_URL,url) &&
        !curl_easy_setopt(curl,CURLOPT_PROXY,"") &&
        !curl_easy_setopt(curl,CURLOPT_FOLLOWLOCATION,0L) &&
        !curl_easy_setopt(curl,CURLOPT_SSL_VERIFYPEER,1L) &&
@@ -62,6 +62,10 @@ static int configure_get(CURL *curl,HttpRequest *request,U index,U connect_ms) {
        !curl_easy_setopt(curl,CURLOPT_HEADERDATA,request) &&
        !curl_easy_setopt(curl,CURLOPT_WRITEFUNCTION,http_body) &&
        !curl_easy_setopt(curl,CURLOPT_WRITEDATA,request);
+}
+#ifndef GILT_APPLICATION_HTTP
+static int configure_get(CURL *curl,HttpRequest *request,U index,U connect_ms) {
+    return configure_url(curl,request,args[index],connect_ms);
 }
 static HttpResult http_get(U index,uint8_t *data,U capacity,U body,U headers,U connect_ms,U end) {
     if(index>=nargs) return (HttpResult){.t_missing=1};
@@ -421,4 +425,5 @@ rejected:
     get_outcome(task);
     release_input(task);
 }
+#endif
 #endif

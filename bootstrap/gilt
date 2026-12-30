@@ -75,9 +75,11 @@ bootstrap_c() {
 bootstrap() {
     runtime=$root/runtime.c
     io=$root/native_io.c
+    http=$root/http.c
     if [ ! -f "$runtime" ]; then
         runtime=$root/../src/runtime.c
         io=$root/../src/native_io.c
+        http=$root/../src/runtime/http.c
     fi
     dir=$tmp/out
     cp "$root/application.mjs" "$root/application-native.mjs" "$root/application-web.mjs" \
@@ -87,7 +89,7 @@ bootstrap() {
        "$root/scalar.smt2" "$root/baseline.gilt" "$root/samples.gilt" "$root/project.gilt" \
        "$root/integer.gilt" "$root/response.gilt" "$root/report.gilt" "$root/driver.c" \
        "$root/driver.gilt" "$root/projects.gilt" "$root/imperative.gilt" "$root/preview.gilt" "$root/editor.gilt" \
-       "$root/rebuild.gilt" "$root/modular.gilt" "$runtime" "$io" "$dir/"
+       "$root/rebuild.gilt" "$root/modular.gilt" "$runtime" "$io" "$http" "$dir/"
     if [ -f "${runtime%/*}/native_strings.h" ]; then
         {
             echo '#include <setjmp.h>

@@ -42,7 +42,7 @@
     "bootstrap/report.gilt", "bootstrap/response.gilt", "bootstrap/rules.gilt",
     "bootstrap/samples.gilt", "bootstrap/scalar.h", "bootstrap/scalar.mjs",
     "bootstrap/scalar.smt2", "bootstrap/scan.gilt", "bootstrap/scan.in",
-    "bootstrap/tables.gilt", "src/native_io.c", "src/runtime.c"
+    "bootstrap/tables.gilt", "src/native_io.c", "src/runtime.c", "src/runtime/http.c"
   ],
   "source_only": [
     "REBUILD.md", "VERSION", "bootstrap/capabilities.json", "bootstrap/gilt",

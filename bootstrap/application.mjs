@@ -9,6 +9,7 @@ import {buildServer, buildWeb} from "./application-web.mjs";
 
 const runner = fileURLToPath(import.meta.url);
 const stage = dirname(runner);
+const sha256 = bytes => createHash("sha256").update(bytes).digest("hex");
 
 function run(tool, ...args) {
     return execFileSync(join(stage, tool), args, {stdio: ["ignore", "pipe", "pipe"], maxBuffer: 16777216});
@@ -43,16 +44,9 @@ function checkServices(file, source, input, targets) {
     }
 }
 
-function collection(root, id) {
-    const file = join(root, `${id}.json`);
-    if (realpathSync(file) !== file) throw Error(`expected a project-local list: ${file}`);
-    const {rows, statuses, compact, preferences} = JSON.parse(readFileSync(file, "utf8"));
-    if (preferences !== undefined && (compact === undefined || typeof preferences !== "string"
-        || !/^[a-z][a-z0-9_-]{0,62}$/.test(preferences)))
-        throw Error(`${file}: preferences needs an app identifier and a compact switch`);
+export function validateRows(rows, file) {
     const valid = value => typeof value === "string" && value.isWellFormed() && !value.includes("\0");
-    if (!Array.isArray(statuses) || !statuses.length || !statuses.every(valid) || !Array.isArray(rows))
-        throw Error(`${file}: expected rows and status strings`);
+    if (!Array.isArray(rows)) throw Error(`${file}: expected rows`);
     const keys = new Set();
     for (const {id, title, href} of rows) {
         if (typeof id !== "string" || !/^(0|[1-9]\d{0,19})$/.test(id) || BigInt(id) > 18446744073709551615n)
@@ -62,7 +56,59 @@ function collection(root, id) {
         if (!valid(title) || !title.trim() || !valid(href) || !/^https?:\/\//.test(href) || !URL.canParse(href))
             throw Error(`${file}: row ${id} needs a title and an HTTP or HTTPS link`);
     }
-    return {rows, statuses, compact, preferences};
+    return rows.map(({id, title, href}) => ({id, title, href}));
+}
+
+function collection(root, id) {
+    const file = join(root, `${id}.json`);
+    if (realpathSync(file) !== file) throw Error(`expected a project-local list: ${file}`);
+    const {rows, statuses, compact, preferences, service, loading, failure} = JSON.parse(readFileSync(file, "utf8"));
+    if (preferences !== undefined && (compact === undefined || typeof preferences !== "string"
+        || !/^[a-z][a-z0-9_-]{0,62}$/.test(preferences)))
+        throw Error(`${file}: preferences needs an app identifier and a compact switch`);
+    const valid = value => typeof value === "string" && value.isWellFormed() && !value.includes("\0");
+    if (!Array.isArray(statuses) || !statuses.length || !statuses.every(valid))
+        throw Error(`${file}: expected rows and status strings`);
+    if (service === undefined) return {rows: validateRows(rows, file), statuses, compact, preferences};
+    const {url, maxBytes, maxRows, timeoutMs} = service ?? {};
+    if (!valid(url) || !URL.canParse(url) || new URL(url).href !== url ||
+        !/^(?:http:\/\/127\.0\.0\.1:\d+|https:\/\/[a-z0-9.-]+(?::\d+)?)\/[a-zA-Z0-9/_-]*$/.test(url) ||
+        new URL(url).port === "0") throw Error(`${file}: expected a fixed HTTPS or loopback HTTP service URL`);
+    for (const [key, value, limit] of [["maxBytes", maxBytes, 1048576], ["maxRows", maxRows, 1024],
+                                      ["timeoutMs", timeoutMs, 60000]]) {
+        if (!Number.isInteger(value) || value < 1 || value > limit)
+            throw Error(`${file}: expected ${key} between 1 and ${limit}`);
+    }
+    if (!valid(loading) || !valid(failure)) throw Error(`${file}: expected loading and failure strings`);
+    return {rows: [], statuses, compact, preferences, loading, failure, service: {url, maxBytes, maxRows, timeoutMs}};
+}
+
+export async function fetchRows({url, maxBytes, maxRows, timeoutMs}, query) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+        const response = await fetch(`${url}?query=${encodeURIComponent(query)}`, {
+            redirect: "error", credentials: "omit", referrerPolicy: "no-referrer",
+            cache: "no-store", signal: controller.signal,
+        });
+        if (!response.ok || !response.body) throw Error(`GET failed: ${response.status}`);
+        const reader = response.body.getReader();
+        const bytes = new Uint8Array(maxBytes);
+        let length = 0;
+        for (;;) {
+            const {done, value} = await reader.read();
+            if (done) break;
+            if (value.length > maxBytes - length) throw Error("response exceeds maxBytes");
+            bytes.set(value, length);
+            length += value.length;
+        }
+        const {rows} = JSON.parse(new TextDecoder("utf-8", {fatal: true}).decode(bytes.subarray(0, length)));
+        if (rows?.length > maxRows) throw Error("response exceeds maxRows");
+        return validateRows(rows, url);
+    } finally {
+        clearTimeout(timer);
+        controller.abort();
+    }
 }
 
 function bindings(functions, bodies, file, source, root, targets) {
@@ -126,6 +172,9 @@ function bindings(functions, bodies, file, source, root, targets) {
     if (controls.some(c => ["field", "submit", "list"].includes(c.role)) &&
         ["field", "submit"].some(role => controls.filter(c => c.role === role).length !== 1))
         throw Error(`${file}: expected one field_ and one submit_ control`);
+    const service = controls.find(c => c.service)?.service;
+    if (service && controls.filter(c => c.role === "list").length !== 1)
+        throw Error(`${file}: a live service requires one list`);
     let preference;
     for (const list of controls.filter(c => c.compact !== undefined)) {
         const toggle = controls.find(c => c.role === "switch" && c.id === list.compact);
@@ -136,7 +185,7 @@ function bindings(functions, bodies, file, source, root, targets) {
         }
         list.compact = toggle.checked;
     }
-    return {state, message, effect, controls, preference};
+    return {state, message, effect, controls, preference, service};
 }
 
 export function compileApplication(project, targets = ["native"]) {
@@ -163,10 +212,14 @@ export function compileApplication(project, targets = ["native"]) {
         }))
             throw Error(`${application} is outside the project sources`);
         const source = readFileSync(file);
-        const input = save("source.gilt", source);
-        checkServices(file, source, input, targets);
-        const events = save("events", run("scan", input, "0", "0"));
-        const tokens = save("tokens", run("project", "tokens", input, events));
+        function scan(bytes) {
+            const input = save("source.gilt", bytes);
+            checkServices(file, bytes, input, targets);
+            const events = save("events", run("scan", input, "0", "0"));
+            const tokens = save("tokens", run("project", "tokens", input, events));
+            return {events, tokens};
+        }
+        let {events, tokens} = scan(source);
         const pure = mode => run("pure", tokens, events, mode, "0", process.env.GILT_TOKEN_BYTES || "0").toString();
         let code;
         try {
@@ -181,17 +234,40 @@ export function compileApplication(project, targets = ["native"]) {
         }
         const {functions} = JSON.parse(pure("contracts"));
         const model = bindings(functions, pure("bodies"), file, source, root, targets);
+        let searchProof;
+        if (model.service) {
+            const policy = readFileSync(join(root, "search.gilt"));
+            const baseline = readFileSync(join(root, "search.contracts.json"));
+            const reviewed = JSON.parse(baseline).functions;
+            for (const [name, ...types] of [
+                ["issue_search", "u64", "bool"], ["start_epoch", "u64", "u64"],
+                ["start_active", "u64", "bool", "bool"], ["cancel_active", "bool", "bool"],
+                ["publish", "u64", "bool", "u64", "bool"], ["keep_active", "u64", "bool", "u64", "bool"],
+            ]) {
+                const signature = reviewed?.[name];
+                if (!signature || signature.returns !== types.pop() || signature.parameters.length !== types.length ||
+                    signature.parameters.some(([, type], i) => type !== types[i]) || signature.requires.length)
+                    throw Error(`search.contracts.json: invalid search decision ${name}`);
+            }
+            run("gilt-driver", "prove", save("search.gilt", policy), "--baseline",
+                save("search.contracts.json", baseline));
+            searchProof = {status: "passed", source: "search.gilt", source_sha256: sha256(policy),
+                baseline_sha256: sha256(baseline)};
+            ({events, tokens} = scan(Buffer.concat([source, Buffer.from("\n"), policy])));
+            code = pure("module");
+        }
         const module = readFileSync(join(stage, "scalar.mjs"), "utf8") + "\n" + code;
         const native = targets.includes("native") ? pure("application-c") : undefined;
-        return {model, module, source, native, title: basename(root), application, manifest};
+        return {model, module, source, native, title: basename(root), application, manifest, searchProof};
     } finally {
         rmSync(tmp, {recursive: true, force: true});
     }
 }
 
-export function mount(model, api, commit) {
+export function mount(model, api, commit, transport = fetchRows) {
     let state;
     let submitted = "";
+    let epoch = 0n, active = false, failed = false, requested = "", accepted;
     let actions;
     const queue = [];
     let draining = false;
@@ -203,13 +279,18 @@ export function mount(model, api, commit) {
     }
     function render(next) {
         const handlers = new Map();
-        const view = model.controls.map(({id, name, role, fn, checked, max, enabled, emphasis, rows, statuses, status, compact}) => {
+        const view = model.controls.map(({id, name, role, fn, checked, max, enabled, emphasis,
+                                          rows, statuses, status, compact, loading, failure}) => {
             if (role === "list") {
-                const visible = rows.filter(row => api[fn](next, BigInt(row.id), row.title.includes(submitted)));
+                const visible = (accepted ?? rows).filter(row =>
+                    api[fn](next, BigInt(row.id), !!accepted || row.title.includes(submitted)));
                 const template = statuses[api[status](next, BigInt(visible.length))];
                 if (template === undefined) throw Error(`unknown status for ${id}`);
+                let label = template.replaceAll("{query}", () => submitted);
+                if (active || failed) label = (active ? loading : failure).replaceAll("{query}", () => requested)
+                    + (accepted ? ` ${label}` : "");
                 return {id, role, name, rows: visible, compact: compact && api[compact](next),
-                    status: template.replaceAll("{query}", () => submitted)};
+                    status: label, ...(failed && {failed})};
             }
             if (role === "field") return {id, role, name, required: api[fn](next), value: submitted};
             if (role === "submit") {
@@ -237,15 +318,38 @@ export function mount(model, api, commit) {
         commit({state, view});
     }
     render(api.initial());
-    return (id, value) => {
+    function activate(id, value) {
         if (!actions.has(id)) throw Error(`unknown button ${id}`);
         const action = actions.get(id);
         if (typeof action === "function") {
             if (typeof value !== "string" || !value.isWellFormed() || /[\r\n\0]/.test(value))
                 throw Error("expected single-line text");
-            queue.push({message: action(value), value});
-        } else if (action.enabled) queue.push(action);
-        else return;
+            if (model.service) {
+                if (!api.issue_search(epoch)) return;
+                active = api.start_active(epoch, active);
+                const ticket = epoch = api.start_epoch(epoch);
+                requested = value;
+                failed = false;
+                render(state);
+                function finish(rows) {
+                    const publish = api.publish(epoch, active, ticket);
+                    active = api.keep_active(epoch, active, ticket);
+                    if (!publish) return;
+                    if (!rows) {
+                        failed = true;
+                        render(state);
+                        return;
+                    }
+                    accepted = rows;
+                    dispatch({message: action(value), value});
+                }
+                return transport(model.service, value).then(finish, () => finish(null));
+            }
+            dispatch({message: action(value), value});
+        } else if (action.enabled) dispatch(action);
+    }
+    function dispatch(event) {
+        queue.push(event);
         if (draining) return;
         draining = true;
         try {
@@ -261,7 +365,12 @@ export function mount(model, api, commit) {
             queue.length = 0;
             draining = false;
         }
+    }
+    activate.dispose = () => {
+        if (model.service) active = api.cancel_active(active);
+        actions.clear();
     };
+    return activate;
 }
 
 function init(project, args) {
@@ -313,20 +422,22 @@ function build(project, args) {
     if (proof?.status !== "passed") throw Error(`incomplete source proof for ${application}`);
     if (!source.equals(readFileSync(join(root, application))) || !manifest.equals(readFileSync(join(root, "gilt.json"))))
         throw Error("application changed during verification");
-    const sha256 = bytes => createHash("sha256").update(bytes).digest("hex");
+    const http = compiled.model.service;
     const report = {
         compiler: {version: run("gilt-driver", "--version").toString().trim(),
             sha256: sha256(readFileSync(join(stage, "gilt-driver")))},
         source: application, source_sha256: sha256(source),
         source_proof: {status: proof.status},
+        search_proof: compiled.searchProof,
         targets: targets.map(target => {
             const {service, storage} = hosts.get(target);
             const required_services = [service];
-            const limits = {messages_per_activation: 65536};
+            const limits = {messages_per_activation: 65536, http};
             if (compiled.model.preference && storage) {
                 required_services.push(storage);
                 limits.preference_bytes = 1;
             }
+            if (http) required_services.push("std.v1.http", "json", "std.v1.clock");
             return {target, required_services, limits};
         }),
     };
@@ -358,7 +469,7 @@ async function replay(project, buttons) {
     const field = model.controls.find(c => c.role === "field");
     for (const button of buttons) {
         if (field && button.startsWith(`${field.id}=`))
-            activate(model.controls.find(c => c.role === "submit").id, button.slice(field.id.length + 1));
+            await activate(model.controls.find(c => c.role === "submit").id, button.slice(field.id.length + 1));
         else activate(button);
     }
 }

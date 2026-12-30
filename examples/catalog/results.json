@@ -1,4 +1,6 @@
 {
+  "loading": "Searching for {query}.",
+  "failure": "Could not load books for {query}. Try again.",
   "compact": "compact_view",
   "preferences": "catalog",
   "statuses": [

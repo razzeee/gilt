@@ -1484,7 +1484,37 @@ gilt replay catalog query=東京 query=missing query=
 The four JSON lines show the initial view and each submitted result.
 Replay does not exercise the clipboard, keyboard or link navigation.
 
-### Serve the catalog without JavaScript in the browser
+## Search a live catalog
+
+Run `gilt init live --app catalog` and add this property to the top level
+of `live/results.json`:
+
+```json
+"service": {"url":"http://127.0.0.1:8080/search","maxBytes":65536,"maxRows":64,"timeoutMs":5000}
+```
+
+The app sends `GET /search?query=Tokyo` for `Tokyo`. The service chooses
+the matches. Return JSON with the same row format as the local catalog:
+
+```json
+{"rows":[{"id":"9007199254740993","title":"Tokyo","href":"https://example.org/books/1"}]}
+```
+
+Use unique unsigned 64-bit decimal strings for IDs. Send `{"rows":[]}`
+to clear previous matches. When a request fails, the last accepted query
+and its rows stay together. The browser needs permission to read the
+response if the service uses a different origin.
+
+Use a fixed HTTPS endpoint or `http://127.0.0.1:PORT/path`. Redirects
+fail. Set positive limits up to 1048576 bytes, 1024 rows and 60000 ms.
+Native builds with a service also need libcurl and JSON-GLib 1.10
+development files. Build `live` as above. The compiler checks
+`search.gilt` against `search.contracts.json`. The proof covers which
+ticket may publish a reply. To test delivery and ordering in Chromium,
+run `node tests/application-live.cjs /path/to/gilt-driver` with
+`playwright-core` available and `CHROMIUM` set to the browser executable.
+
+## Serve the catalog without JavaScript in the browser
 
 Use the standalone compiler with Node.js and Z3. In the directory where
 you created `catalog`, run:

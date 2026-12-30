@@ -47,6 +47,7 @@ program {
         else { print("stage finished 2"); }
         print("copy|runtime.c");
         print("copy|native_io.c");
+        print("copy|http.c");
         print("copy|driver.c");
         print("copy|application-native.mjs");
         print("copy|application-starters.json");
