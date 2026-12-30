@@ -65,8 +65,10 @@ program {
             print("Read `exports[id].introduced` and `exports[id].history` with `--json`.");
             print("Check each export's proof status. Missing Z3 leaves proofs incomplete.");
             print("Use `package.examples` to map exports to exact same-file test IDs.");
-            print("Write `test boundary { discount(50) == 50 }` with literal arguments and");
-            print("result. Check `exports[id].examples` separately from the proof.");
+            print("Leave one blank line after the `//!` overview and put `///` directly above");
+            print("the function. In a test, indent `(discount(50) == 50)` by four spaces on");
+            print("its own line. Use literal arguments and result. Check `exports[id].examples`");
+            print("separately from the proof.");
             print("");
             print("Run `gilt package baseline --store DIR --json` with Node.js and Z3 to verify");
             print("the candidate against its own contract map and read the last release.");
