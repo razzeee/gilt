@@ -27,17 +27,22 @@ if (($#)); then
         flock -x 9
     fi
     if declare -F gilt_preflight >/dev/null; then
+        trap 'echo "gilt_preflight failed for $1 (exit $?)" >&2' EXIT
         gilt_preflight "$@"
+        trap - EXIT
     fi
 fi
-mkdir -p "$TMPDIR"
+export GILT_Z3
+solver_bin=$(python3 "$root/scripts/doctor.py" --prepare)
+if [[ -n $solver_bin ]]; then
+    export PATH="$solver_bin:$PATH"
+fi
 case ${1-doctor} in
     doctor)
         if (($#)); then shift; fi
         exec python3 "$root/scripts/doctor.py" "$@" ;;
     build)
         if (($# > 2)); then echo 'usage: scripts/dev build [OUTPUT]' >&2; exit 2; fi
-        mkdir -p "$CARGO_TARGET_DIR"
         exec "$root/bootstrap/gilt" bootstrap "${2-$CARGO_TARGET_DIR/stage}" ;;
     test)
         if (($# > 1)); then echo 'usage: scripts/dev test' >&2; exit 2; fi

@@ -4,6 +4,7 @@
 **Requirements:** REQ-split, REQ-budget
 **Blocked by:** 04: Migrate external consumers; 06: Start development with the C seed
 **Status:** in-progress
+**Reason:** Split still needs a three-round Rust gilt reference receipt, a preselected budget and trusted evidence of idle conditions.
 
 - [ ] Verify identical workloads and independent expected results before timing. Record versions, flags, budgets and idle conditions. Check frozen protocol digests and preserve old results.
 - [x] Test one breach, two independent idle breaches and a contended repeat. Suppress unsupported claims and distinguish alpha warning from stable refusal. Require external Split evidence for actual comparisons.

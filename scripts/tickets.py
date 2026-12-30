@@ -1,4 +1,5 @@
 import argparse
+from dataclasses import dataclass
 from graphlib import CycleError, TopologicalSorter
 import json
 from pathlib import Path
@@ -9,10 +10,29 @@ ROOT = Path(__file__).resolve().parents[1] / ".scratch"
 STATES = {"ready-for-agent", "in-progress", "blocked", "done"}
 
 
-def field(text, label):
-    values = re.findall(rf"^\*\*{label}:\*\* (.+)$", text, re.MULTILINE)
+@dataclass
+class Ticket:
+    title: str
+    status: str
+    deps: dict[str, str]
+    reason: str | None
+
+    def progress(self, tickets):
+        unfinished = sorted((d for d in self.deps if tickets[d].status != "done"), key=int)
+        state = self.status
+        if state == "ready-for-agent":
+            state = "waiting" if unfinished else "ready"
+        return state, unfinished
+
+
+def field(text, label, *, optional=False):
+    value = r"(.*)" if optional else r" (.+)"
+    values = re.findall(rf"^\*\*{label}:\*\*{value}$", text, re.MULTILINE)
+    if optional and not values:
+        return None
     if len(values) != 1 or not values[0].strip():
-        raise ValueError(f"expected one {label} field")
+        description = f"nonempty {label}" if optional else label
+        raise ValueError(f"expected one {description} field")
     return values[0].strip()
 
 
@@ -74,7 +94,10 @@ def load(directory, check_coverage=False):
                     if number in deps:
                         raise ValueError(f"duplicate blocker {number}")
                     deps[number] = name
-            tickets[key] = (title, status, deps)
+            reason = field(text, "Reason", optional=True)
+            if reason and status not in ("blocked", "in-progress"):
+                raise ValueError("Reason requires blocked or in-progress status")
+            tickets[key] = Ticket(title, status, deps, reason)
         except ValueError as error:
             raise ValueError(f"{path.name}: {error}") from error
     if not tickets:
@@ -82,11 +105,11 @@ def load(directory, check_coverage=False):
     if required - covered:
         raise ValueError("uncovered requirements: " + ", ".join(sorted(required - covered)))
     graph = TopologicalSorter()
-    for key, (_, _, deps) in tickets.items():
-        for number, name in deps.items():
-            if number not in tickets or tickets[number][0] != name:
+    for key, ticket in tickets.items():
+        for number, name in ticket.deps.items():
+            if number not in tickets or tickets[number].title != name:
                 raise ValueError(f"{key}: missing or mismatched blocker {number}: {name}")
-        graph.add(key, *deps)
+        graph.add(key, *ticket.deps)
     try:
         graph.prepare()
     except CycleError as error:
@@ -95,9 +118,29 @@ def load(directory, check_coverage=False):
 
 
 def ready(tickets):
-    for key, (title, status, deps) in tickets.items():
-        if status == "ready-for-agent" and all(tickets[d][1] == "done" for d in deps):
-            yield f"{key}: {title}"
+    for key, ticket in tickets.items():
+        state, _ = ticket.progress(tickets)
+        if state == "ready":
+            yield f"{key}: {ticket.title}"
+
+
+def print_status(tickets):
+    counts = dict.fromkeys(("done", "in-progress", "blocked", "ready", "waiting"), 0)
+    lines = []
+    for key in sorted(tickets, key=int):
+        ticket = tickets[key]
+        state, unfinished = ticket.progress(tickets)
+        counts[state] += 1
+        if state != "done":
+            line = f"{key}: {ticket.title} [{state}]"
+            if unfinished:
+                line += f" (blocked by: {', '.join(unfinished)})"
+            lines.append(line)
+            if ticket.reason:
+                lines.append(f"  Reason: {ticket.reason}")
+    print(", ".join(f"{n} {state.replace('-', ' ')}" for state, n in counts.items()))
+    for line in lines:
+        print(line)
 
 
 def main():
@@ -105,18 +148,22 @@ def main():
     parser.add_argument("feature")
     parser.add_argument("--check-coverage", action="store_true",
                         help="require every spec requirement to appear in a ticket")
-    parser.add_argument("--dot", action="store_true", help="print a Graphviz dependency graph")
+    output = parser.add_mutually_exclusive_group()
+    output.add_argument("--dot", action="store_true", help="print a Graphviz dependency graph")
+    output.add_argument("--status", action="store_true", help="show unfinished work and blockers")
     args = parser.parse_args()
     try:
         tickets = load(ROOT / args.feature / "issues", check_coverage=args.check_coverage)
     except (OSError, ValueError) as error:
         parser.error(str(error))
-    if args.dot:
+    if args.status:
+        print_status(tickets)
+    elif args.dot:
         print("digraph tickets {")
-        for key, (title, status, deps) in tickets.items():
-            label = json.dumps(f"{key}: {title}\n{status}", ensure_ascii=False)
+        for key, ticket in tickets.items():
+            label = json.dumps(f"{key}: {ticket.title}\n{ticket.status}", ensure_ascii=False)
             print(f'  "{key}" [label={label}];')
-            for number in deps:
+            for number in ticket.deps:
                 print(f'  "{number}" -> "{key}";')
         print("}")
     else:

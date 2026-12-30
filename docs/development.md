@@ -1,24 +1,39 @@
 # Development setup
 
 Run `scripts/dev` or `scripts/dev doctor` from the checkout. It lists tools,
-reports the host and probes the build and temporary directories with a small
-write. Free space describes the filesystem. Check local quotas and storage
-policy before large jobs.
+reports the host and shows the build and temporary directories. Before
+each command the wrapper writes and syncs a small file in each directory.
+A successful write does not guarantee space for a build. Check local
+quotas and storage policy before large jobs.
 
 The C seed build and smoke check need Bash, Python 3, GCC, binutils, libc
 development headers, a POSIX shell, GNU coreutils, diffutils, sed and Z3.
-Run `scripts/dev doctor test` to check for Node.js and the extra Wasm tools.
-Standalone Wasm tests need
-Clang with the wasm32 backend and multivalue support, plus `wasm-ld`.
-The diagnostic checks tool discovery. The tests execute the result.
+Run focused checks and full Python discovery at the checkout root:
+
+```sh
+scripts/dev doctor test
+scripts/dev python3 -m unittest -v scripts.test_dev
+scripts/dev python3 -m unittest discover -s scripts -p 'test_*.py' -v
+```
+
+`scripts/dev doctor bootstrap` runs Z3, GCC and Node.js and compiles and
+links a small Wasm module with Clang's wasm32 multivalue support and
+`wasm-ld`. The test profile also checks Git, GitHub CLI and `ssh-keygen`
+for full Python discovery. The default seed profile needs neither Rust
+nor Wasm tools. The focused suite checks the wrapper in a checkout and
+a linked worktree. Discovery lists skipped tests and their reasons.
+Report those alongside the result.
 
 `scripts/dev` sources your optional Bash settings from
 `${XDG_CONFIG_HOME:-$HOME/.config}/gilt/dev.sh` before running a command.
 Keep local tool paths there. Set `GILT_Z3` and `GILT_TEST_CVC5` to solver
 executables, `SPLIT_ROOT` to a non-sibling Split checkout, and `TMPDIR`
 and `CARGO_TARGET_DIR` to absolute paths on a writable filesystem.
-The release directory comes first on `PATH`. By default, temporary files
-go under the Cargo target directory in `tmp/`.
+Export `LD_LIBRARY_PATH` there if Clang needs libraries outside the
+system search path. The wrapper puts the release directory ahead of
+the inherited `PATH`. When needed it adds a directory with a `z3` link
+first so child processes use the configured solver. By default,
+temporary files go under the Cargo target directory in `tmp/`.
 
 ### Prepare a compiler version
 
@@ -35,9 +50,9 @@ version into the `gilt` package entries in `Cargo.toml` and `Cargo.lock`.
 Check all three files and regenerate the standalone guidance before committing:
 
 ```sh
-python3 scripts/compiler_version.py
-python3 scripts/check_trial_capabilities.py --write-guide
-python3 scripts/check_trial_capabilities.py
+scripts/dev python3 scripts/compiler_version.py
+scripts/dev python3 scripts/check_trial_capabilities.py --write-guide
+scripts/dev python3 scripts/check_trial_capabilities.py
 ```
 
 The first check prints the compiler version if the files agree. The other
@@ -50,7 +65,7 @@ edition, CLI compatibility version and artifact ABI unchanged.
 After committing the version, run this separate reference check with Rust:
 
 ```sh
-python3 scripts/check_reference_version.py
+scripts/dev python3 scripts/check_reference_version.py
 ```
 
 It builds `gilt` twice in separate temporary directories with
@@ -81,7 +96,7 @@ exit stops the command. For example:
 GILT_BUILD_LOCK="$HOME/.gilt-build.lock"
 gilt_preflight() {
     case "$1" in
-        build|test|smoke|compare|cargo) "$HOME/bin/check-build-space" "$CARGO_TARGET_DIR" "$TMPDIR" ;;
+        build|test|smoke|compare|cargo|python3) "$HOME/bin/check-build-space" "$CARGO_TARGET_DIR" "$TMPDIR" ;;
     esac
 }
 ```
@@ -95,7 +110,7 @@ scripts/dev doctor
 scripts/dev smoke
 scripts/dev build ./stage
 ./stage/gilt-driver --help
-scripts/dev doctor test
+scripts/dev doctor bootstrap
 scripts/dev test
 ```
 
@@ -113,7 +128,7 @@ suite, including the direct backend and Wasm execution.
 Check the current seed and scanner tables before editing:
 
 ```sh
-python3 bootstrap/generate.py --from-c-seed --check
+scripts/dev python3 bootstrap/generate.py --from-c-seed --check
 ```
 
 This needs Python 3, GCC, binutils and libc development headers. GCC
@@ -128,7 +143,7 @@ Regenerate the seed and scanner tables, review the changed `.in` files,
 then rebuild and test:
 
 ```sh
-python3 bootstrap/generate.py --from-c-seed
+scripts/dev python3 bootstrap/generate.py --from-c-seed
 scripts/dev test
 ```
 
@@ -169,6 +184,30 @@ Rust and C for three rounds. For a separate run with an existing Rust
 reference compiler, use `scripts/dev compare --reference "$GILT_REFERENCE"`.
 Split builds neither compiler. Check the compiler path and hash in the
 receipt. The checkout revision alone cannot identify the compiler's source.
+
+### Run the release regression fixtures
+
+Run the same checks as the **Release regression fixtures** job on pushes
+and pull requests. Use Linux with Python 3.11 or later, Git, OpenSSH
+`ssh-keygen` and a GitHub CLI that supports offline attestation checks.
+
+```sh
+scripts/dev python3 -m unittest scripts.test_release_fixtures
+scripts/dev python3 scripts/release_fixtures.py
+```
+
+The first command tests the runner. The second lists the opt-in cases,
+then runs packaging, matching source, redistribution, reproducibility,
+offline verification, installation and host qualification fixtures.
+Expect `OK` and exit status zero. A missing or empty group, a skipped
+fixture or a failure makes the command exit with an error.
+
+The fixtures use temporary keys and test data. They need no Rust, installed
+gilt, private archives or production credentials. They upload nothing.
+Run the C builds, private archive checks and native host tests separately.
+A passing run supplies regression evidence only. It leaves the
+[promotion requirements](adr/0002-self-hosted-development.md) and
+[release controls](adr/0003-release-authorization.md) unchanged.
 
 ### Try the standalone Linux compiler
 
@@ -556,7 +595,7 @@ Leave energy collection disabled if access is unavailable.
 ## Bounded search schedules
 
 ```sh
-cargo test --locked --test web_records pair_ -- --ignored
+scripts/dev cargo test --locked --test web_records pair_ -- --ignored
 ```
 
 The test checks 96 schedules. Two children each send one source ID through
@@ -595,9 +634,26 @@ The project tracker is `.scratch/<feature>/`. Save the specification as
 new tickets. Keep experiments and reports in `.scratch/experiments/` and
 `.scratch/reports/`. Git ignores these local files.
 
-Run `python3 scripts/tickets.py native-builds` to validate the local tickets
+Run `scripts/dev python3 scripts/tickets.py native-builds` to validate tickets
 and list available work. Add `--dot` to generate a Graphviz graph from the
 same files. Arrows point from each blocker to the work it enables.
+
+When resuming a spec, use `--status` to see what remains:
+
+```sh
+scripts/dev python3 scripts/tickets.py standalone-release --status
+```
+
+The report counts tickets by state and lists each unfinished ticket
+with its unfinished direct dependencies. A `ready-for-agent` ticket
+appears as `waiting` until all its dependencies are done. If the report
+shows zero ready tickets, check the list. An empty list means all tickets
+are done. Blocked work still gives a successful exit status.
+
+On a `blocked` or `in-progress` ticket, you can explain what remains
+with one line such as `**Reason:** The build needs an independent host.`
+Remove the field when the ticket becomes ready or done. The report
+shows only explicit reasons. Use `--status` or `--dot` separately.
 
 For new specs, give each requirement a stable ID on its own line in
 `spec.md`. Keep the ID when editing or reordering requirements.
@@ -609,8 +665,9 @@ For new specs, give each requirement a stable ID on its own line in
 
 Add a line such as `**Requirements:** REQ-host, REQ-alias` to each ticket.
 Several tickets can cover the same requirement. Before implementation run
-`python3 scripts/tickets.py FEATURE --check-coverage`. It rejects missing,
-duplicate or unreferenced declarations and unknown ticket references.
+`scripts/dev python3 scripts/tickets.py FEATURE --check-coverage`.
+The check rejects missing, duplicate or unreferenced declarations and
+unknown ticket references. You can combine `--check-coverage` with `--status`.
 The normal command checks coverage automatically when IDs are present.
 Older specs without IDs still support dependency checks. Reviewers check
 whether the acceptance criteria actually cover the referenced requirements.
