@@ -132,10 +132,12 @@ def evidence(compiler, route, report, runtime=False, combined=False, scalar="u8"
             raise ValueError("unexpected certificate_replay")
         expected["certificate_replay"] = "not-run"
     paths = [item["path"] for item in report["artifacts"]]
-    if route in LINKED_CLIENTS or route in ("native sharedlib c", "macos-arm64 sharedlib llvm"):
-        header = str(Path(path).with_name("program.h"))
-        if sorted(paths) != sorted([path, header]):
-            raise ValueError(f"expected {path} and {header}, got {paths}")
+    if route in LINKED_CLIENTS or " sharedlib " in route:
+        required = [path, str(Path(path).with_name("program.h"))]
+        if route == "windows-x86_64 sharedlib llvm":
+            required.append(str(Path(path).with_name("program.lib")))
+        if sorted(paths) != sorted(required):
+            raise ValueError(f"expected {required}, got {paths}")
     if path not in paths:
         raise ValueError(f"missing {path}")
     for item in report["artifacts"]:
@@ -513,7 +515,12 @@ def publish(compiler, tool, route, runtime=False, scalar="u8"):
                 checked = evidence(compiler, resolved, dict(report, artifacts=group),
                                    runtime, route in ALL, scalar, identity)
                 output.update(checked)
-                if not (out / checked["path"]).stat().st_size:
+                if compiler == "installed" and " sharedlib " in resolved and target != "native":
+                    for artifact in group:
+                        data = (out / artifact["path"]).read_bytes()
+                        if not data or hashlib.sha256(data).hexdigest() != artifact["sha256"]:
+                            raise ValueError(f"invalid artifact: {artifact['path']}")
+                elif not (out / checked["path"]).stat().st_size:
                     raise ValueError(f"empty artifact: {checked['path']}")
                 output["execution"] = "failed"
                 output["execution"] = execute(out, resolved, runtime, scalar, compiler)

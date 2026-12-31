@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -11,6 +12,37 @@ import check_support
 
 
 class Support(unittest.TestCase):
+    def test_cross_library_requires_every_artifact_and_digest(self):
+        def publish(root, *args):
+            out = root / "release"
+            out.mkdir()
+            artifacts = []
+            for name in paths:
+                if name == bad and fault == "omitted":
+                    continue
+                data = name.encode()
+                if name != bad or fault != "missing":
+                    (out / name).write_bytes(b"" if name == bad and fault == "empty" else data)
+                if name == bad and fault == "digest":
+                    data += b"!"
+                artifacts.append(dict(target=target, backend="llvm", abi=abi, path=name,
+                                      sha256=hashlib.sha256(data).hexdigest(),
+                                      translation_validation="not-run", execution="not-run",
+                                      certificate_replay="not-run"))
+            (out / "build.json").write_text(json.dumps(dict(source_proof=dict(status="passed"),
+                certificate_replay="not-run", executables_validated=False, artifacts=artifacts)))
+            return subprocess.CompletedProcess(args, 0, "", "")
+
+        with patch.object(check_support, "run", publish):
+            for target, abi, paths in (
+                    ("windows-x86_64", "x86_64-windows-gilt-v1", ("program.dll", "program.lib", "program.h")),
+                    ("macos-arm64", "aarch64-apple-darwin-gilt-v1", ("libprogram.dylib", "program.h"))):
+                for bad in paths:
+                    for fault in ("", "omitted", "missing", "empty", "digest"):
+                        with self.subTest(target=target, bad=bad, fault=fault):
+                            row, = check_support.publish("installed", "gilt", target + " sharedlib llvm")
+                            self.assertEqual(row["matches"], not fault, row)
+
     def test_installed_matrix_rejects_fallback_and_misclassified_diagnostics(self):
         module = "use --target web or --target wasm with --emit module and no native backend"
         errors = {
