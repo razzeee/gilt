@@ -8742,7 +8742,7 @@ fn empty(x:i8)->Option<u8> {None}
             ("inconclusive", MAX, 0)])
         self.assertEqual([d["code"] for d in report["diagnostics"]],
                          ["vacuous-contract", "verification-limit", "verification-limit", "verification-limit",
-                          "unsupported-domain"])
+                          "verification-limit"])
 
     def test_versioned_check_scope(self):
         nested = self.project_fixture()
@@ -9351,10 +9351,29 @@ fn empty(x:i8)->Option<u8> {None}
             result = run(tool, "--cli-version", "2", "exhaustive", self.source, "--json", cwd=self.work, check=True)
             row = json.loads(result.stdout)["results"][-1]
             self.assertEqual((row["total_inputs"], row["admitted_inputs"]), (4, 4))
-        self.source.write_text("fn keep(x:string)->string {x}")
-        result = run(self.tool, "--cli-version", "2", "exhaustive", self.source, "--json", cwd=self.work)
-        self.assertEqual(result.returncode, 3, result)
-        self.assertEqual(json.loads(result.stdout)["results"][-1]["diagnostic"]["code"], "unsupported-domain")
+
+    def test_exhaustive_unbounded_string(self):
+        (self.work / "gilt.json").write_text(json.dumps({
+            "edition": 1, "sources": ["input.gilt"], "verify": {"proof": "required", "contracts": "absent.json"}}))
+        self.source.write_text("fn keep(x:string)->string {x}\n")
+        for tool in self.review_compilers():
+            for args in (("--cli-version", "2", "exhaustive", "input.gilt"), ("exhaustive",)):
+                human = run(tool, *args, cwd=self.work)
+                self.assertEqual(human.returncode, 3, human)
+                self.assertIn("error[verification-limit]", human.stdout)
+                for flag in ("--json", "--jsonl"):
+                    with self.subTest(tool=tool, args=args, flag=flag):
+                        result = run(tool, *args, flag, cwd=self.work)
+                        self.assertEqual(result.returncode, 3, result)
+                        *events, summary = map(json.loads, result.stdout.splitlines())
+                        self.assertEqual(summary["status"], "incomplete")
+                        rows = summary["results"] if flag == "--json" else [e["result"] for e in events]
+                        function, = [r for r in rows if r["phase"] == "exhaustive"]
+                        self.assertEqual((function["status"], function["total_inputs"], function["admitted_inputs"]),
+                                         ("inconclusive", None, 0))
+                        issue, = [r["diagnostic"] for r in rows if "diagnostic" in r]
+                        self.assertEqual(issue["code"], "verification-limit")
+                        self.assertIn("unbounded string input", issue["message"])
 
     def test_versioned_examples(self):
         self.source.write_text("fn keep(x:u8)->u8 ensures result==x; {0} test zero {keep(0)==0}")

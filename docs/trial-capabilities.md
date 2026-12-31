@@ -205,7 +205,7 @@ Timeouts accept 0 to 60,000 milliseconds. The default is 10,000 milliseconds.
 | --- | --- | --- | --- | --- | --- | --- |
 | unsupported request by default | invalid |  | 2 | see above |  |  |
 | exhaustive domain above 65536 | failed | inconclusive | 1 | verification-limit |  |  |
-| unsupported exhaustive domain | failed | inconclusive | 1 | unsupported-domain |  |  |
+| unsupported exhaustive domain | failed | inconclusive | 1 | verification-limit |  |  |
 | prove Z3 version timeout | incomplete |  | 2 | proof-incomplete |  |  |
 | prove inline timeout or unknown | incomplete |  | 2 | proof-inconclusive |  |  |
 | prove modular timeout or unknown | incomplete |  | 2 | incomplete |  |  |
@@ -247,5 +247,4 @@ Timeouts accept 0 to 60,000 milliseconds. The default is 10,000 milliseconds.
 - `incomplete`: The modular solver timed out or answered unknown, or hashing failed during inline proof.
 - `contract-insufficient`: The caller needs a stronger callee guarantee.
 - `verification-limit`: The input count exceeds the exhaustive limit.
-- `unsupported-domain`: The exhaustive checker cannot enumerate this type.
 - `legacy-source`: Rename the file to use the .gilt extension.

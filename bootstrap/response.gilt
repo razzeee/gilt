@@ -730,7 +730,8 @@ program {
             print("  checks are skipped.");
             print("- `gilt --cli-version 2 prove PATH` proves contracts without running examples.");
             print("  `gilt exhaustive PATH` enumerates inputs without running examples. Exit 3");
-            print("  means verification is incomplete.");
+            print("  means verification is incomplete. An unbounded string input produces");
+            print("  `verification-limit` with zero admitted inputs.");
             print("- `gilt --cli-version 2 test PATH` runs source and independent examples.");
             print("  Use `--exact FILE::NAME` to select one example.");
             print("- `gilt --cli-version 2 build PATH --out DIR` uses project contracts.");
