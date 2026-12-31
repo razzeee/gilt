@@ -246,11 +246,6 @@ ADDITIONAL_CHECKS = {
         "test_linux_llvm_scalar_calls": "requires Linux x86-64 and Clang",
         "test_linux_c_scalar_calls": "requires Linux x86-64",
         "test_linux_llvm_tagged_matches": "requires Linux x86-64 and Clang",
-        "test_macos_targets": "required",
-        "test_stage_compacts_long_variable_names": "required",
-        "test_macos_project": "requires macOS cross tools",
-        "test_macos_direct_executables": "requires macOS cross tools",
-        "test_macos_llvm_dylib": "requires macOS cross tools",
         "test_versioned_build": "required",
         "test_versioned_build_replay": "required",
         "test_versioned_protected_build": "required",
@@ -285,12 +280,29 @@ ADDITIONAL_CHECKS = {
         "test_versioned_proof_incomplete": "required",
         "test_versioned_exhaustive_scope": "required",
         "test_versioned_examples": "required",
+        "test_windows_console": "requires llvm-readobj",
+        "test_windows_console_instructions": "requires Clang and llvm-objcopy",
+        "test_windows_dll": "requires Clang, lld-link and llvm-readobj",
+        "test_windows_refusals": "required",
+        "test_macos_targets": "required",
+        "test_stage_compacts_long_variable_names": "required",
+        "test_macos_project": "requires macOS cross tools",
+        "test_macos_direct_executables": "requires macOS cross tools",
+        "test_macos_llvm_dylib": "requires macOS cross tools",
     },
 }
 
 
 LINUX_X86 = "platform.machine() == 'x86_64' and sys.platform == 'linux'"
 CHECK_DECORATORS = {
+    "requires Clang and llvm-objcopy": [
+        "unittest.skipUnless(shutil.which('clang') and shutil.which('llvm-objcopy'), 'requires Clang and llvm-objcopy')"
+    ],
+    "requires llvm-readobj": ["unittest.skipUnless(shutil.which('llvm-readobj'), 'requires llvm-readobj')"],
+    "requires Clang, lld-link and llvm-readobj": [
+        "unittest.skipUnless(all((shutil.which(tool) for tool in ('clang', 'lld-link', 'llvm-readobj'))), "
+        "'requires Clang, lld-link and llvm-readobj')"
+    ],
     "requires macOS cross tools": [
         "unittest.skipUnless(all(map(shutil.which, MAC_TOOLS)), 'requires macOS cross tools')"
     ],

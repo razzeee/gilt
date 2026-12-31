@@ -123,6 +123,107 @@ fn quotient(a:u64,b:u64)->u64 {if b==0 {0} else {a/b}}
                 self.assertEqual((result.returncode, result.stdout),
                                  (status, "254\n9\n1\n0\n-256\n9223372036854775807\n"))
 
+    def windows_build(self, target, source, *options, reviewed):
+        self.trusted.write_text(reviewed)
+        self.source.write_text(source)
+        return run(self.tool, "build", self.source, "--baseline", self.trusted,
+                   "--target", target, *options, "--out", self.out, "--json")
+
+    def test_windows_refusals(self):
+        source = "fn f(x:u8)->u8 ensures result==x; {x}"
+        for arch, options in (("x86_64", ["--emit", "staticlib"]),
+                              ("arm64", ["--emit", "sharedlib", "--backend", "llvm"]),
+                              ("x86_64", ["--emit", "sharedlib", "--backend", "direct"]),
+                              ("x86_64", ["--backend", "c"]),
+                              ("arm64", ["--backend", "llvm"]),
+                              ("arm64", ["--target", "native"]),
+                              ("x86_64", ["--backend", "direct", "--require-translation-validation"])):
+            with self.subTest(arch=arch, options=options):
+                result = self.windows_build("windows-" + arch, source, *options, reviewed=source)
+                self.assertEqual(result.returncode, 2, result)
+                self.assertEqual(json.loads(result.stdout)["diagnostics"][0]["code"], "unsupported-target")
+                self.assertFalse(self.out.exists())
+        guarded = source.replace("ensures", "requires x>0; ensures")
+        for reviewed, candidate in ((source, source.replace("{x}", "{x+0}")), (guarded, guarded)):
+            result = self.windows_build("windows-arm64", candidate, reviewed=reviewed)
+            self.assertEqual(result.returncode, 2, result)
+            self.assertEqual(json.loads(result.stdout)["code"], "unsupported-backend")
+            self.assertFalse(self.out.exists())
+        faulty = self.windows_build("windows-x86_64", source.replace("{x}", "{0}"), reviewed=source)
+        self.assertNotEqual(faulty.returncode, 0)
+        self.assertFalse(self.out.exists())
+
+    @unittest.skipUnless(shutil.which("llvm-readobj"), "requires llvm-readobj")
+    def test_windows_console(self):
+        for arch, machine, abi in (("x86_64", "AMD64", "x86_64-windows"),
+                                   ("arm64", "ARM64", "aarch64-windows")):
+            target = "windows-" + arch
+            for ty, value in (("u8", "x"), ("u64", str(MAX)), ("u64", "x"), ("u8", "213")):
+                with self.subTest(target=target, ty=ty):
+                    contract = f"fn f(x:{ty})->{ty} ensures result=={value};"
+                    result = self.windows_build(target, contract + f" {{{value}}}", "--backend", "direct",
+                                                reviewed=contract + f" {{{value}+0}}")
+                    self.assertEqual(result.returncode, 0, result)
+                    artifact, = json.loads(result.stdout)["artifacts"]
+                    self.assertEqual((artifact["target"], artifact["abi"]), (target, abi))
+                    for field in ("execution", "translation_validation", "startup"):
+                        self.assertEqual(artifact[field], "not-run")
+                    exe = self.out / "program.exe"
+                    self.assertEqual(artifact["sha256"], hashlib.sha256(exe.read_bytes()).hexdigest())
+                    headers = run("llvm-readobj", "--file-headers", "--coff-imports", exe, check=True).stdout
+                    for name in ("IMAGE_FILE_MACHINE_" + machine, "IMAGE_SUBSYSTEM_WINDOWS_CUI",
+                                 "msvcrt.dll", "getchar", "printf", "exit"):
+                        self.assertIn(name, headers)
+                    shutil.rmtree(self.out)
+
+    @unittest.skipUnless(shutil.which("clang") and shutil.which("llvm-objcopy"), "requires Clang and llvm-objcopy")
+    def test_windows_console_instructions(self):
+        source = "fn echo(x:u64)->u64 ensures result==x; {x}"
+        for arch, triple in (("x86_64", "x86_64-linux"), ("arm64", "aarch64-linux")):
+            with self.subTest(arch=arch):
+                result = self.windows_build("windows-" + arch, source,
+                                            reviewed=(ROOT / "tests/echo-reviewed.gilt").read_text())
+                self.assertEqual(result.returncode, 0, result)
+                run("clang", "--target=" + triple, "-c", ROOT / f"tests/windows_console/{arch}.s",
+                    "-o", "console.o", cwd=self.work, check=True)
+                run("llvm-objcopy", "-O", "binary", "-j", ".text", "console.o", "console.bin",
+                    cwd=self.work, check=True)
+                exe = (self.out / "program.exe").read_bytes()
+                pe = int.from_bytes(exe[60:64], "little")
+                text = pe + 24 + int.from_bytes(exe[pe+20:pe+22], "little")
+                self.assertEqual(exe[text:text+5], b".text")
+                offset = int.from_bytes(exe[text+20:text+24], "little")
+                self.assertEqual(exe[offset:offset+512], (self.work / "console.bin").read_bytes()[:512])
+                shutil.rmtree(self.out)
+
+    @unittest.skipUnless(all(shutil.which(tool) for tool in ("clang", "lld-link", "llvm-readobj")),
+                         "requires Clang, lld-link and llvm-readobj")
+    def test_windows_dll(self):
+        source = "fn flag(x: bool) -> bool requires x; ensures result; { x }"
+        result = self.windows_build("windows-x86_64", source, "--emit", "sharedlib",
+                                    reviewed=(ROOT / "tests/flag-reviewed.gilt").read_text())
+        self.assertEqual(result.returncode, 0, result)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["source_proof"]["status"], "passed")
+        self.assertEqual([a["path"] for a in report["artifacts"]], ["program.dll", "program.lib", "program.h"])
+        for artifact in report["artifacts"]:
+            self.assertEqual(artifact["target"], "windows-x86_64")
+            self.assertEqual(artifact["backend"], "llvm")
+            self.assertEqual(artifact["abi"], "x86_64-windows-gilt-v1")
+            self.assertEqual(artifact["execution"], "not-run")
+            data = (self.out / artifact["path"]).read_bytes()
+            self.assertEqual(artifact["sha256"], hashlib.sha256(data).hexdigest())
+        exports = run("llvm-readobj", "--coff-exports", self.out / "program.dll", check=True).stdout
+        run("clang", "--target=x86_64-pc-windows-msvc", "-ffreestanding", "-I", self.out, "-c",
+            ROOT / "tests/windows_dll/client.c", "-o", "client.obj", cwd=self.work, check=True)
+        run("lld-link", "/entry:main", "/subsystem:console", "/nodefaultlib", "client.obj",
+            "app/program.lib", cwd=self.work, check=True)
+        imports = run("llvm-readobj", "--coff-imports", self.work / "client.exe", check=True).stdout
+        self.assertIn("Name: program.dll", imports)
+        for symbol in ("gilt_abi_version", "gilt_v1_flag"):
+            self.assertIn("Name: " + symbol, exports)
+            self.assertIn("Symbol: " + symbol, imports)
+
     def test_stage_compacts_long_variable_names(self):
         long_name = "input_" + "a" * 64
         self.source.write_text(
@@ -258,6 +359,12 @@ int call(uint8_t x, uint8_t *out) {
         for combination in ("macos-arm64 exe direct", "macos-x86_64 exe direct",
                             "macos-arm64 sharedlib llvm"):
             self.assertIn(combination, listing)
+        for other in ("windows-arm64", "windows-x86_64"):
+            result = run(self.tool, "build", self.source, "--baseline", self.trusted,
+                         "--target", "macos-arm64", "--target", other, "--out", self.out, "--json")
+            self.assertEqual(result.returncode, 2, result)
+            self.assertEqual(json.loads(result.stdout)["diagnostics"][0]["code"], "unsupported-target")
+            self.assertFalse(self.out.exists())
         for target, backend, emit in (
                 ("macos-arm64", "direct", "staticlib"), ("macos-x86_64", "llvm", "sharedlib"),
                 ("macos-arm64", "direct", "sharedlib"), ("macos-arm64", "llvm", "exe"),

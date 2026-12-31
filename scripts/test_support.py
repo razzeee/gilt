@@ -309,6 +309,9 @@ native sharedlib llvm available clang, available ld.bfd
 macos-arm64 exe direct available clang, available ld64.lld
 macos-x86_64 exe direct available clang, available ld64.lld
 macos-arm64 sharedlib llvm available clang, missing ld64.lld
+windows-x86_64 exe direct available x86_64-windows
+windows-arm64 exe direct available aarch64-windows
+windows-x86_64 sharedlib llvm available clang, missing lld-link
 native module unsupported
 web module javascript available node
 web exe unsupported

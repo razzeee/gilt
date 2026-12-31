@@ -113,6 +113,15 @@ limits and tagged matches. Run `test_linux_llvm_scalar_calls`,
 `test_linux_c_scalar_calls` and `test_linux_llvm_tagged_matches` in
 `scripts/test_self_host.py`. The LLVM cases require Clang.
 
+The Windows cross-build checks in `scripts/test_self_host.py` cover target
+selection and unsupported combinations in `test_windows_refusals`, console
+images in `test_windows_console` and the x86-64 import library and client in
+`test_windows_dll`. `test_windows_console_instructions` compares each code
+section with the assembly in `tests/windows_console`. Install `llvm-readobj`,
+Clang, `llvm-objcopy` and `lld-link` to run all four checks.
+Native Windows coverage still requires the matching Windows host
+and architecture.
+
 The macOS cases in `additional_checks` cover target selection, project
 builds, both Mach-O executables and the Apple silicon dylib. Run
 `test_macos_targets`, `test_macos_project`, `test_macos_direct_executables`

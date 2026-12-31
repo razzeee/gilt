@@ -359,16 +359,109 @@ program {
     let archive = operation == 301 && (shared || arg_is(3,"staticlib"));
     let declaration = operation == 305 || (done && (arg_is(3,"header") || arg_is(3,"sharedHeader")));
     if operation == 300 { export_count = 1; exports[0] = 0; }
+    let arm = operation == 300 && arg_is(3,"windows-arm64");
+    if arm || (operation == 300 && arg_is(3,"windows-x86_64")) {
+        export_count = 0;
+        assert(parameter == 16 || parameter == 64);
+        let pe[384];
+        let optional = 38;
+        let text = optional+60;
+        let imports = text+10;
+        let data = 256;
+        pe[0] = 23117; pe[15] = 128; pe[32] = 17744;
+        if arm {
+            pe[33] = 2*65536+43620; pe[37] = 34*65536+240;
+            pe[optional+17] = 352*65536+3;
+        } else {
+            pe[33] = 2*65536+34404; pe[37] = 35*65536+240;
+            pe[optional+17] = 256*65536+3;
+        }
+        pe[optional] = 523; pe[optional+1] = 512; pe[optional+2] = 512;
+        pe[optional+4] = 4096; pe[optional+5] = 4096;
+        pe[optional+6] = 1073741824; pe[optional+7] = 1;
+        pe[optional+8] = 4096; pe[optional+9] = 512;
+        pe[optional+10] = 6; pe[optional+12] = 6;
+        pe[optional+14] = 12288; pe[optional+15] = 512;
+        pe[optional+18] = 1048576; pe[optional+20] = 4096;
+        pe[optional+22] = 1048576; pe[optional+24] = 4096;
+        pe[optional+27] = 16; pe[optional+30] = 8192; pe[optional+31] = 40;
+        pe[optional+52] = 8264; pe[optional+53] = 32;
+        pe[text] = 2019914798; pe[text+1] = 116;
+        pe[text+2] = 512; pe[text+3] = 4096; pe[text+4] = 512;
+        pe[text+5] = 512; pe[text+9] = 1610612768;
+        pe[imports] = 1633970478; pe[imports+1] = 24948;
+        pe[imports+2] = 512; pe[imports+3] = 8192; pe[imports+4] = 512;
+        pe[imports+5] = 1024; pe[imports+9] = 3221225536;
+        pe[data] = 8232; pe[data+3] = 8296; pe[data+4] = 8264;
+        let slot = 0;
+        while slot < 3 {
+            pe[data+10+slot*2] = 8320+slot*16;
+            pe[data+18+slot*2] = 8320+slot*16;
+            slot = slot+1;
+        }
+        pe[data+26] = 1668707181; pe[data+27] = 1680766066; pe[data+28] = 27756;
+        pe[data+32] = 1701249024; pe[data+33] = 1634231156; pe[data+34] = 114;
+        pe[data+36] = 1919942656; pe[data+37] = 1718906473;
+        pe[data+40] = 2019885056; pe[data+41] = 29801;
+        pe[data+48] = 875972901; pe[data+49] = 2677;
+        pe[data+50] = 255;
+        if parameter == 64 { pe[data+50] = 4294967295; pe[data+51] = 4294967295; }
+        pe[data+52] = words[0];
+        pe[data+54] = words[1]%4294967296; pe[data+55] = words[1]/4294967296;
+        if arm {
+            pe[128] = 3531604310; pe[129] = 3531603988; pe[130] = 3531603987;
+            pe[131] = 3531603989; pe[132] = 1476428240; pe[133] = 3594453504;
+            pe[134] = 822084639; pe[135] = 1409286848; pe[136] = 1895858207;
+            pe[137] = 1409286784; pe[138] = 1895834655; pe[139] = 1409287011;
+            pe[140] = 1895838751; pe[141] = 1409286665; pe[142] = 1895869471;
+            pe[143] = 1409286273; pe[144] = 3036676821; pe[145] = 3531604021;
+            pe[146] = 402653170; pe[147] = 1359003648; pe[148] = 1895834655;
+            pe[149] = 1409286696; pe[150] = 2614525537; pe[151] = 3036676577;
+            pe[152] = 2601942643; pe[153] = 2868904563; pe[154] = 1409286530;
+            pe[155] = 3531604053; pe[156] = 402653160; pe[157] = 4043310783;
+            pe[158] = 1409286400; pe[159] = 1409286472; pe[160] = 822084639;
+            pe[161] = 1426062433; pe[162] = 3036676244; pe[163] = 1384120320;
+            pe[164] = 1476427344; pe[165] = 3594453504; pe[166] = 1384120448;
+            pe[167] = 1476427248; pe[168] = 3594453504; pe[169] = 3036676244;
+            pe[170] = 3053453203; pe[171] = 3531604020; pe[172] = 402653142;
+            pe[173] = 1476427938; pe[174] = 3942777471; pe[175] = 1426063080;
+            pe[176] = 1476427906; pe[177] = 1476427937; pe[178] = 4043309151;
+            pe[179] = 2592146017; pe[180] = 268468096; pe[181] = 1476426736;
+            pe[182] = 3594453504; pe[183] = 1895825439; pe[184] = 1426061610;
+            pe[185] = 402653165;
+        } else {
+            pe[128] = 686588744; pe[129] = 4130462513; pe[130] = 272242175;
+            pe[131] = 4169334784; pe[132] = 2232448511; pe[133] = 2709852123;
+            pe[134] = 822083584; pe[135] = 890634185; pe[136] = 2197815312;
+            pe[137] = 3765707000; pe[138] = 2214021261; pe[139] = 3631613177;
+            pe[140] = 1965815939; pe[141] = 219545350; pe[142] = 2197815312;
+            pe[143] = 4169347304; pe[144] = 2306438921; pe[145] = 4035528903;
+            pe[146] = 2745; pe[147] = 3791079424; pe[148] = 21523056;
+            pe[149] = 1214608120; pe[150] = 369084041; pe[151] = 4072;
+            pe[152] = 2201020547; pe[153] = 3681946104; pe[154] = 2201010307;
+            pe[155] = 225771512; pe[156] = 1948317827; pe[157] = 166232840;
+            pe[158] = 1996814467; pe[159] = 32736063; pe[160] = 2236090996;
+            pe[161] = 3912594934; pe[162] = 4294967162; pe[163] = 892681032;
+            pe[164] = 1996488720; pe[165] = 4069083175; pe[166] = 271662464;
+            pe[167] = 1207959552; pe[168] = 823477519; pe[169] = 1207959568;
+            pe[170] = 269618573; pe[171] = 369033216; pe[172] = 3996;
+            pe[173] = 2299510917; pe[174] = 4294967114; pe[175] = 1209;
+            pe[176] = 2434137856; pe[177] = 15;
+        }
+        let i = 0;
+        while i < 384 {
+            let v = pe[i];
+            emit(v%256); emit(v/256%256); emit(v/65536%256); emit(v/16777216);
+            i = i+1;
+        }
+    }
     let symbols = header*6;
     let code = symbols+48;
     let strings = code+80;
     let object_size = strings+48;
     let member = 0;
-    let dylib = operation == 301 && arg_is(3,"dylib");
-    if dylib {
-        write("target triple = "); emit(34); write("arm64-apple-macosx11.0.0"); emit(34); emit(10);
-        print("define i32 @gilt_abi_version() { ret i32 1 }");
-    }
+    let dll = operation == 300 && arg_is(3,"dll");
+    let dylib = operation == 300 && arg_is(3,"dylib");
     if llvm_shared {
         write("target triple = "); emit(34); write("x86_64-unknown-linux-gnu"); emit(34); emit(10);
         print("define i32 @gilt_abi_version() { ret i32 1 }");
@@ -454,25 +547,33 @@ program {
             if tagged_input { print("(gilt_tagged_v1 input, gilt_tagged_v1 *output);"); }
             else { print("(uint8_t input, uint8_t *output);"); }
         }
-        if dylib {
-            assert(export_count == 1 && tagged_input == 0);
-            write("define i32 @gilt_v1_");
+        if dll || dylib {
+            assert(parameter == 16 || parameter == 17);
+            if dylib {
+                write("target triple = "); emit(34); write("arm64-apple-macosx11.0.0"); emit(34); emit(10);
+                print("define i32 @gilt_abi_version() { ret i32 1 }");
+                write("define i32 @gilt_v1_");
+            } else {
+                write("target triple = "); emit(34); write("x86_64-pc-windows-msvc"); emit(34); emit(10);
+                print("define dllexport i32 @gilt_abi_version() { ret i32 1 }");
+                write("define dllexport i32 @gilt_v1_");
+            }
             let i = 0;
             while i < name_length { emit(words[base+2+i*2]); i = i+1; }
-            print("(i8 zeroext %input, ptr %out) {");
+            print("(i8 zeroext %x, ptr %out) {");
             print("  %null = icmp eq ptr %out, null");
-            write("  %large = icmp ugt i8 %input, ");
-            if parameter == 17 { print(1); } else { print(255); }
-            print("  %invalid = or i1 %null, %large");
-            print("  br i1 %invalid, label %fail, label %check");
-            print("fail: ret i32 1");
+            write("  %large = icmp ugt i8 %x, ");
+            if parameter == 17 { print("1"); } else { print("255"); }
+            print("  %bad = or i1 %large, %null");
+            print("  br i1 %bad, label %invalid, label %check");
+            print("invalid: ret i32 1");
             print("check:");
-            write("  %small = icmp ult i8 %input, "); print(words[base]);
-            print("  br i1 %small, label %precondition, label %store");
-            print("precondition: ret i32 2");
+            write("  %below = icmp ult i8 %x, "); print(words[base]);
+            print("  br i1 %below, label %reject, label %store");
+            print("reject: ret i32 2");
             print("store:");
             write("  store i8 ");
-            if words[base+1] == 256 { write("%input"); } else { write(words[base+1]); }
+            if words[base+1] == 256 { write("%x"); } else { write(words[base+1]); }
             print(", ptr %out");
             print("  ret i32 0");
             print("}");
@@ -508,7 +609,7 @@ program {
             print("  ret i32 0");
             print("}");
         }
-        if index == 0 && declaration == 0 && llvm_shared == 0 && dylib == 0 {
+        if index == 0 && declaration == 0 && dll == 0 && dylib == 0 && llvm_shared == 0 {
             let clear = 0;
             while clear < strings { image[clear] = 0; clear = clear+1; }
             let pc = code;

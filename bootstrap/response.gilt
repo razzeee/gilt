@@ -1,4 +1,179 @@
 program {
+    if arg_is(1,"windows") || arg_is(1,"winEntry") || arg_is(1,"winImage") ||
+       arg_is(1,"winHeader") || arg_is(1,"winIR") || arg_is(1,"winObject") ||
+       arg_is(1,"winTools") || arg_is(1,"winHashes") || arg_is(1,"winPublish") || arg_is(1,"winDone") {
+        let json = 0;
+        let arm = 0;
+        let targets = 0;
+        let destination = 0;
+        let replay = 0;
+        let invalid = 0;
+        let dll = 0;
+        let backend = 0;
+        let index = 41;
+        while index < arg(3)+39 {
+            if arg_is(index,"--target") { targets = targets+1; arm = arg_is(index+1,"windows-arm64"); }
+            if arg_is(index,"--out") { destination = index-38; }
+            if arg_is(index,"--json") { json = 1; }
+            if arg_is(index,"--require-replay") { replay = 1; }
+            if arg_is(index,"--backend") { backend = index+1; }
+            if arg_is(index,"--emit") {
+                dll = arg_is(index+1,"sharedlib");
+                if dll == 0 && arg_is(index+1,"exe") == 0 { invalid = 1; }
+            }
+            if arg_is(index,"--require-translation-validation") || arg_is(index,"--source") { invalid = 1; }
+            index = index+1;
+        }
+        if backend && ((dll && arg_is(backend,"llvm") == 0) || (dll == 0 && arg_is(backend,"direct") == 0)) { invalid = 1; }
+        if invalid || targets != 1 || (arm && dll) { print("dispatch response windowsTarget"); }
+        else { if arg_is(2,"0") == 0 {
+            if json {
+                print("report 2");
+                write("{"); emit(34); write("code"); emit(34); emit(58); emit(34);
+                if arg_is(1,"winEntry") { write("unsupported-backend"); } else { write("build-failed"); }
+                emit(34); emit(44); emit(34); write("message"); emit(34); emit(58); emit(34);
+            } else { print("exit 2"); write("gilt: "); }
+            if arm { write("windows-arm64"); } else { write("windows-x86_64"); }
+            if arg_is(1,"winEntry") {
+                if dll { write(": expected one bool or u8 identity or literal with no requires, requires x for bool or requires x > N for u8"); }
+                else { write(": expected one u8 or u64 identity or literal without requires"); }
+            }
+            if arg_is(1,"winHeader") || arg_is(1,"winIR") { write(": cannot emit DLL interface"); }
+            if arg_is(1,"winObject") { write(": cannot compile Windows object with clang"); }
+            if arg_is(1,"winImage") {
+                if dll { write(": cannot link program.dll and program.lib with lld-link"); }
+                else { write(": cannot emit PE image"); }
+            }
+            if arg_is(1,"winTools") || arg_is(1,"winHashes") { write(": cannot hash build inputs or artifacts with sha256sum"); }
+            if arg_is(1,"winDone") { write(": cannot publish build to a new directory"); }
+            if json { emit(34); write("}"); }
+            emit(10);
+        } else {
+            if arg_is(1,"windows") {
+                let first = 1;
+                write("run winEntry 4 0 pure $2 $1 ");
+                if dll { write("dll 0 "); } else { write("pe 0 "); }
+                lines(5) {
+                    if first {
+                        let budget = 0;
+                        let i = 0;
+                        while i < length { budget = budget*10+byte(i)-48; i = i+1; }
+                        print(budget);
+                        first = 0;
+                    }
+                }
+            }
+            if dll {
+                if arg_is(1,"winEntry") { print("run winHeader 10 0 elf 0 $4 sharedHeader"); }
+                if arg_is(1,"winHeader") { print("run winIR 3 0 elf 0 $4 dll"); }
+                if arg_is(1,"winIR") { print("produce winObject 3 19 30 - clang --target=x86_64-pc-windows-msvc -O2 -x ir - -c -o -"); }
+                if arg_is(1,"winObject") { write("linkDLL winImage "); print(destination); }
+            } else {
+                if arg_is(1,"winEntry") {
+                    write("run winImage 18 0 elf 0 $4 ");
+                    if arm { print("windows-arm64"); } else { print("windows-x86_64"); }
+                }
+            }
+            if arg_is(1,"winImage") {
+                print("run winTools 12 10 @sha256sum gilt-driver driver compiler scan pure elf lower scalar.h scalar.mjs scalar.smt2 baseline native_io.c runtime.c project samples response report projects");
+            }
+            if arg_is(1,"winTools") {
+                write("digests winHashes 11 0 8 12 18");
+                if dll { write(" 20 10"); }
+                emit(10);
+            }
+            if arg_is(1,"winHashes") {
+                print("store winPublish 4");
+                write("{"); emit(34); write("source_proof"); emit(34); write(":{"); emit(34); write("status"); emit(34);
+                emit(58); emit(34); write("passed"); emit(34); write("},");
+                emit(34); write("executables_validated"); emit(34); write(":false,");
+                if replay {
+                    emit(34); write("replay"); emit(34); emit(58);
+                    lines(30) {
+                        let i = 0;
+                        while i < length { emit(byte(i)); i = i+1; }
+                    }
+                    emit(44);
+                }
+                emit(34); write("targets"); emit(34); write(":["); emit(34);
+                if arm { write("windows-arm64"); } else { write("windows-x86_64"); }
+                emit(34); write("],");
+                let k = 0;
+                let hashes[384];
+                lines(17) {
+                    let i = 0;
+                    while i < 64 { hashes[k*64+i] = byte(i); i = i+1; }
+                    k = k+1;
+                }
+                let count = 4+2*dll;
+                assert(k == count);
+                k = 0;
+                while k <= count {
+                    if k == 3 { emit(34); write("artifacts"); emit(34); write(":["); }
+                    if k >= 3 && k < count {
+                        write("{"); emit(34); write("path"); emit(34); emit(58); emit(34);
+                        if dll {
+                            if k == 3 { write("program.dll"); }
+                            if k == 4 { write("program.lib"); }
+                            if k == 5 { write("program.h"); }
+                        } else { write("program.exe"); }
+                        emit(34); emit(44); emit(34); write("target"); emit(34); emit(58); emit(34);
+                        if arm { write("windows-arm64"); } else { write("windows-x86_64"); }
+                        emit(34); emit(44); emit(34); write("backend"); emit(34); emit(58); emit(34);
+                        if dll { write("llvm"); } else { write("direct"); }
+                        emit(34); emit(44); emit(34); write("abi"); emit(34); emit(58); emit(34);
+                        if arm { write("aarch64-windows"); } else { write("x86_64-windows"); }
+                        if dll { write("-gilt-v1"); }
+                        emit(34); emit(44); emit(34);
+                        if dll { write("emit"); } else { write("startup"); }
+                        emit(34); emit(58); emit(34);
+                        if dll { write("sharedlib"); } else { write("not-run"); }
+                        emit(34); emit(44);
+                    }
+                    if k < count {
+                        emit(34);
+                        if k == 0 { write("source_"); }
+                        if k == 1 { write("baseline_"); }
+                        if k == 2 { write("compiler_"); }
+                        write("sha256"); emit(34); emit(58); emit(34);
+                        let i = 0;
+                        while i < 64 { emit(hashes[k*64+i]); i = i+1; }
+                        emit(34); emit(44);
+                    }
+                    if k >= 3 {
+                        emit(34); write("certificate_replay"); emit(34); emit(58); emit(34);
+                        if replay { write("passed"); } else { write("not-run"); }
+                        emit(34); emit(44); emit(34); write("execution"); emit(34); emit(58); emit(34);
+                        write("not-run"); emit(34); emit(44); emit(34); write("translation_validation"); emit(34);
+                        emit(58); emit(34); write("not-run"); emit(34); write("}");
+                        if k+1 == count { write("],"); }
+                        if k+1 < count { emit(44); }
+                    }
+                    k = k+1;
+                }
+                emit(10);
+            }
+            if arg_is(1,"winPublish") {
+                write("publish winDone "); write(destination);
+                if dll { print(" 18 program.dll 20 program.lib 10 program.h 4 build.json"); }
+                else { print(" 18 program.exe 4 build.json"); }
+            }
+            if arg_is(1,"winDone") {
+                print("report 0");
+                if json {
+                    lines(7) {
+                        let i = 0;
+                        while i < length { emit(byte(i)); i = i+1; }
+                        emit(10);
+                    }
+                } else {
+                    if arm { write("windows-arm64"); } else { write("windows-x86_64"); }
+                    if dll { write(" llvm sharedlib"); } else { write(" direct exe"); }
+                    print("; source proof: passed; startup, execution and translation validation: not-run");
+                }
+            }
+        } }
+    }
     if arg_is(1,"trustedPins") || arg_is(1,"candidatePins") {
         let budget = 0;
         let first = 1;
@@ -466,6 +641,8 @@ program {
             print("- ld64.lld");
             print("- clang");
             print("- ld64.lld");
+            print("- clang");
+            print("- lld-link");
         } else {
             print("exit 0");
             let tool = 0;
@@ -491,6 +668,7 @@ program {
                 if tool == 12 { write("macos-arm64 exe direct "); }
                 if tool == 14 { write("macos-x86_64 exe direct "); }
                 if tool == 16 { write("macos-arm64 sharedlib llvm "); }
+                if tool == 18 { write("windows-x86_64 sharedlib llvm "); }
                 if byte(0) == 49 { write("available "); } else { write("missing "); }
                 let i = 1;
                 while i < length { emit(byte(i)); i = i+1; }
@@ -498,6 +676,8 @@ program {
                 tool = tool+1;
             }
             print("wasm exe unsupported");
+            print("windows-x86_64 exe direct available x86_64-windows");
+            print("windows-arm64 exe direct available aarch64-windows");
         }
     }
     if arg_is(1,"help") {
@@ -548,6 +728,8 @@ program {
         print("gilt runtime SOURCE --emit sharedlib --out DIR");
         print("Build options: [--target native|web|wasm|all]... [--emit exe|object|staticlib|sharedlib|module] [--backend c|direct|llvm] [--json]");
         print("Select one macOS target: --target macos-arm64 or --target macos-x86_64 for direct executables, macos-arm64 for LLVM shared libraries.");
+        print("Windows: --target windows-x86_64|windows-arm64 --backend direct --emit exe");
+        print("Windows DLL: --target windows-x86_64 --backend llvm --emit sharedlib");
         print("Use --require-replay FILE [--replay-timeout-ms N] for a file or single-source project.");
         print("Use --require-translation-validation [--translation-timeout-ms N] for native direct executables.");
         print("JSONL ends with a summary. For project file checks, use --edition 1 or --jsonl.");
@@ -779,6 +961,14 @@ program {
             print("  requires for `--target macos-arm64` or `--target macos-x86_64`. For an");
             print("  Apple silicon dylib use `--target macos-arm64 --emit sharedlib --backend llvm`");
             print("  with one bool or u8 identity or literal. Run each artifact on its target Mac.");
+            print("- Cross-build one `u8` or `u64` identity or literal without `requires`");
+            print("  with `--target windows-arm64` or `--target windows-x86_64`. Run");
+            print("  `program.exe` on the matching Windows host with `0 VALUE` on stdin.");
+            print("- For a Windows x64 DLL, use `--target windows-x86_64 --emit sharedlib`");
+            print("  with Clang and `lld-link`. Export one `bool` or `u8` identity or literal.");
+            print("  Omit `requires` or use `requires x;` for a Boolean or `requires x > N;`");
+            print("  for a byte and a literal below 255. Link `program.lib` and place");
+            print("  `program.dll` beside the client. Check `gilt_abi_version() == 1`.");
             print("- On Linux x86-64, use `--emit staticlib` for one or more functions");
             print("  that meet the direct object restrictions. Include `program.h` and");
             print("  link `libprogram.a` after the caller objects.");
@@ -805,7 +995,8 @@ program {
     let module = arg_is(1,"moduleBackend") || arg_is(1,"moduleEmit");
     let backend = arg_is(1,"badBackend") || arg_is(1,"moduleBackend") || arg_is(1,"objectBackend") || arg_is(1,"staticBackend");
     let proof = arg_is(1,"badProof") || arg_is(1,"validationScope");
-    if usage || exhausted || module || backend || proof || bad_mac || arg_is(1,"badCommand") ||
+    let windows = arg_is(1,"windowsTarget");
+    if usage || exhausted || module || backend || proof || windows || bad_mac || arg_is(1,"badCommand") ||
        arg_is(1,"badOption") || arg_is(1,"badTarget") || arg_is(1,"badEmit") || arg_is(1,"badLimit") {
         let structured = 0;
         if usage { print("exit 2"); write("gilt: "); } else {
@@ -826,7 +1017,7 @@ program {
             write("unsupported-");
             if arg_is(1,"badCommand") { write("command"); }
             if arg_is(1,"badOption") { write("option"); }
-            if arg_is(1,"badTarget") || bad_mac { write("target"); }
+            if arg_is(1,"badTarget") || windows || bad_mac { write("target"); }
             if backend { write("backend"); }
             if arg_is(1,"badEmit") || arg_is(1,"moduleEmit") { write("emit"); }
             if proof { write("proof"); }
@@ -841,8 +1032,9 @@ program {
         if module { write("use --target web or --target wasm with --emit module and no native backend"); }
         if arg_is(1,"objectBackend") { write("--emit object requires --backend direct"); }
         if arg_is(1,"staticBackend") { write("--emit staticlib requires --backend direct"); }
+        if windows { write("build one source file for one Windows target without translation validation. Use --emit exe --backend direct or windows-x86_64 --emit sharedlib --backend llvm"); }
         if bad_mac { write("select one macos-arm64 or macos-x86_64 direct executable, or one macos-arm64 LLVM sharedlib, without translation validation"); }
-        if (exhausted || module || bad_mac || arg_is(1,"badCommand") || arg_is(1,"badLimit") ||
+        if (windows || exhausted || module || bad_mac || arg_is(1,"badCommand") || arg_is(1,"badLimit") ||
             arg_is(1,"validationScope") || arg_is(1,"objectBackend") || arg_is(1,"staticBackend")) == 0 {
             if arg_is(4,"build") { write("expected build (SOURCE --baseline FILE | --source ID [--trusted-ref REF]) --out DIR [--target native|web|wasm|all]... [--backend c|direct|llvm] [--emit exe|object|staticlib|sharedlib|module] [--require-replay FILE [--replay-timeout-ms N]] [--require-translation-validation [--translation-timeout-ms N]] [--json]"); }
             if arg_is(4,"baseline") { write("expected SOURCE --out FILE"); }

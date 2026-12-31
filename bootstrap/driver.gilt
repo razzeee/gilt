@@ -61,7 +61,7 @@ program {
     let source_command = format || snapshot || imperative || proving || build || preview ||
         samples || arg_is(4,"obligation");
     let workspace_error = arg_is(1,"legacy");
-    let unsupported = 0;
+    let reject = 0;
     if dispatch && ((begin && source_command) || workspace_error) {
         let index = 2;
         let structured = 0;
@@ -132,6 +132,7 @@ program {
     let object = 0;
     let archive = 0;
     let native = 0;
+    let win = 0;
     let all = 0;
     let web = 0;
     let wasm = 0;
@@ -183,7 +184,7 @@ program {
                             if byte(j) < 48 || byte(j) > 57 { problem = 1; }
                             else {
                                 milliseconds = milliseconds*10+byte(j)-48;
-                                if milliseconds > 60000 { problem = 1; unsupported = 7; }
+                                if milliseconds > 60000 { problem = 1; reject = 7; }
                             }
                             j = j+1;
                         }
@@ -199,8 +200,8 @@ program {
                     else { if pins == 0 && arg_is(index+39,"--pin-dependencies") { pins = 1; }
                     else {
                         problem = 1;
-                        if arg_is(index+39,"--modular") { unsupported = 6; }
-                        else { if byte(0) == 45 && unsupported == 0 { unsupported = 2; } }
+                        if arg_is(index+39,"--modular") { reject = 6; }
+                        else { if byte(0) == 45 && reject == 0 { reject = 2; } }
                     } }
                 } else {
                     let option = index+39;
@@ -220,9 +221,10 @@ program {
                         if arg_is(option,"--emit") && emit_arg == 0 { emit_arg = index+1; seen = 1; }
                         if index == target_arg {
                             if arg_is(option,"macos-arm64") || arg_is(option,"macos-x86_64") {
-                                if mac { problem = 1; unsupported = 3; }
+                                if mac { problem = 1; reject = 3; }
                                 mac = 1+arg_is(option,"macos-x86_64"); seen = 1;
                             }
+                            if arg_is(option,"windows-x86_64") || arg_is(option,"windows-arm64") { seen = 1; win = 1; }
                             if arg_is(option,"native") { seen = 1; native = 1; }
                             if arg_is(option,"all") { seen = 1; all = 1; }
                             if arg_is(option,"web") { seen = 1; web = 1; }
@@ -246,15 +248,15 @@ program {
                     if arg_is(option,"--baseline") && reviewed == 0 { reviewed = index+1; seen = 1; }
                     if seen == 0 {
                         problem = 1;
-                        if unsupported == 0 {
-                            if index == target_arg { unsupported = 3; }
-                            if index == backend_arg { unsupported = 4; }
-                            if index == emit_arg || (build == 0 && arg_is(option,"--emit")) { unsupported = 5; }
+                        if reject == 0 {
+                            if index == target_arg { reject = 3; }
+                            if index == backend_arg { reject = 4; }
+                            if index == emit_arg || (build == 0 && arg_is(option,"--emit")) { reject = 5; }
                             if arg_is(option,"--proof") || arg_is(option,"--require-proof") ||
                                (build && arg_is(option,"--modular")) || arg_is(option,"--require-replay") ||
-                               arg_is(option,"--require-translation-validation") { unsupported = 6; }
-                            if unsupported == 0 && byte(0) == 45 && arg_is(option,"--json") == 0 &&
-                               arg_is(option,"--source") == 0 { unsupported = 2; }
+                               arg_is(option,"--require-translation-validation") { reject = 6; }
+                            if reject == 0 && byte(0) == 45 && arg_is(option,"--json") == 0 &&
+                               arg_is(option,"--source") == 0 { reject = 2; }
                         }
                     }
                 } }
@@ -274,9 +276,9 @@ program {
             if all && (emit_arg == 0 || module) { web = 1; wasm = 1; }
             if mac {
                 if backend_arg == 0 { direct = object == 0; llvm = object; }
-                if native || all || web || wasm || module || validate ||
+                if win || native || all || web || wasm || module || validate ||
                    (object && (archive != 2 || mac != 1 || llvm == 0)) ||
-                   (object == 0 && direct == 0) { problem = 1; unsupported = 3; }
+                   (object == 0 && direct == 0) { problem = 1; reject = 3; }
                 native = 1;
             }
             if problem == 0 && validate && (direct == 0 || object || web || wasm || module) { problem = 11; }
@@ -289,10 +291,10 @@ program {
                 if positional || reviewed { problem = 1; }
             } else { if positional == 0 || reviewed == 0 || revision { problem = 1; } }
             if problem == 10 {
-                if web || wasm || module { unsupported = 8+(backend_arg != 0); }
-                else { unsupported = 10; if archive { unsupported = 11+archive; } }
+                if web || wasm || module { reject = 8+(backend_arg != 0); }
+                else { reject = 10; if archive { reject = 11+archive; } }
             }
-            if problem == 11 { unsupported = 11; }
+            if problem == 11 { reject = 11; }
         }
         if problem == 0 && arg(14) == 0 {
             if arg_is(1,"edited") && reviewed {
@@ -818,7 +820,7 @@ program {
             }
         }
         if arg_is(1,"induction") { problem = 8; }
-        if mode && problem >= 3 && unsupported == 0 { print("report 2"); proof_report = 3; }
+        if mode && problem >= 3 && reject == 0 { print("report 2"); proof_report = 3; }
         let no_hash = problem == 9 && absent;
         let hash_timeout = problem == 9 && expired;
         if proof_report && build {
@@ -857,7 +859,7 @@ program {
                 emit(10);
             }
         }
-        if problem > 1 && unsupported == 0 {
+        if problem > 1 && reject == 0 {
             if proof_report {
                 emit(123); emit(34); write("status"); emit(34); emit(58); emit(34); write("incomplete"); emit(34);
                 emit(44); emit(34); write("diagnostics"); emit(34); write(":[{"); emit(34); write("code"); emit(34);
@@ -919,7 +921,8 @@ program {
         wasm = 1;
         if arg_is(42,"--out") { destination = 4; } else { destination = 6; }
     }
-    if ((build && arg(14) == 1) || runtime_modules) && dispatch && problem == 0 && (inspect_text || decode || fields || parse) == 0 {
+    if win && arg(14) == 1 && problem == 0 { print("dispatch response windows"); }
+    if ((build && arg(14) == 1 && win == 0) || runtime_modules) && dispatch && problem == 0 && (inspect_text || decode || fields || parse) == 0 {
         let refusal = arg_is(1,"refusal") || arg_is(1,"decodedTV") || arg_is(1,"fieldsTV") || arg_is(1,"textTV");
         let outside = arg_is(1,"refusal") && ok;
         if refusal { ok = 0; }
@@ -964,7 +967,7 @@ program {
             }
         }
         if mac && ok {
-            if start_native && llvm { write("run interface 4 0 pure $2 $1 dylib 0 "); print(budgets[0]); }
+            if start_native && llvm { write("run interface 4 0 pure $2 $1 dll 0 "); print(budgets[0]); }
             if header { print("run declaration 10 0 elf 0 $4 sharedHeader"); }
             if decl { print("run ir 16 0 elf 0 $4 dylib"); }
             if start_native && direct {
@@ -1672,8 +1675,8 @@ program {
                         if pending == 0 {
                             if arg_is(option,"--json") && mode == 0 { mode = 1; } else {
                                 problem = 1;
-                                if arg_is(option,"--generate") || arg_is(option,"--check") { unsupported = 6; }
-                                else { if byte(0) == 45 && unsupported == 0 { unsupported = 2; } }
+                                if arg_is(option,"--generate") || arg_is(option,"--check") { reject = 6; }
+                                else { if byte(0) == 45 && reject == 0 { reject = 2; } }
                             }
                         }
                     }
@@ -2001,7 +2004,7 @@ program {
             lines(23) { if length >= 3 && byte(0) == 48 { valid = 1; } }
             if valid == 0 { problem = 14; }
         }
-        if unsupported == 0 && (problem || arg_is(1,"replayed")) {
+        if reject == 0 && (problem || arg_is(1,"replayed")) {
             let refused = problem == 4 || problem == 8;
             let limited = problem == 17 || problem == 18;
             let missing = problem == 20 || problem == 21;
@@ -2138,9 +2141,9 @@ program {
         else { if arg_is(4,"preview") || arg_is(4,"workspace") {
             print("dispatch preview start");
         } else { if format == 0 && samples == 0 {
-            unsupported = 1;
+            reject = 1;
         } else {
-            if arg(3) > 3 && (format == 0 || arg(3) != 4 || check == 0) { unsupported = 2; }
+            if arg(3) > 3 && (format == 0 || arg(3) != 4 || check == 0) { reject = 2; }
             else { if arg(3) < 3 {
                 print("exit 2");
                 if format { print("gilt: expected SOURCE [--check]"); }
@@ -2156,21 +2159,21 @@ program {
             }
         } } } }
     }
-    if unsupported || (prove && dispatch && problem == 1 && arg(14) == 0) {
+    if reject || (prove && dispatch && problem == 1 && arg(14) == 0) {
         write("dispatch response ");
-        if unsupported == 0 { print("usage"); }
-        if unsupported == 1 { print("badCommand"); }
-        if unsupported == 2 { print("badOption"); }
-        if unsupported == 3 { if mac { print("badMacTarget"); } else { print("badTarget"); } }
-        if unsupported == 4 { print("badBackend"); }
-        if unsupported == 5 { print("badEmit"); }
-        if unsupported == 6 { print("badProof"); }
-        if unsupported == 7 { print("badLimit"); }
-        if unsupported == 8 { print("moduleEmit"); }
-        if unsupported == 9 { print("moduleBackend"); }
-        if unsupported == 10 { print("objectBackend"); }
-        if unsupported == 11 { print("validationScope"); }
-        if unsupported == 12 { print("staticBackend"); }
+        if reject == 0 { print("usage"); }
+        if reject == 1 { print("badCommand"); }
+        if reject == 2 { print("badOption"); }
+        if reject == 3 { if mac { print("badMacTarget"); } else { print("badTarget"); } }
+        if reject == 4 { print("badBackend"); }
+        if reject == 5 { print("badEmit"); }
+        if reject == 6 { print("badProof"); }
+        if reject == 7 { print("badLimit"); }
+        if reject == 8 { print("moduleEmit"); }
+        if reject == 9 { print("moduleBackend"); }
+        if reject == 10 { print("objectBackend"); }
+        if reject == 11 { print("validationScope"); }
+        if reject == 12 { print("staticBackend"); }
     }
     if arg_is(1,"copied") && (obligation == 0 || ok) {
         if ok { print("run scanned 1 0 scan $0 0 0"); } else { error = 1; }
