@@ -224,6 +224,41 @@ fn quotient(a:u64,b:u64)->u64 {if b==0 {0} else {a/b}}
             self.assertIn("Name: " + symbol, exports)
             self.assertIn("Symbol: " + symbol, imports)
 
+    def test_truncated_link_products(self):
+        source = "fn flag(x:bool)->bool requires x; ensures result; {x}"
+        self.source.write_text(source)
+        self.trusted.write_bytes((ROOT / "tests/flag-reviewed.gilt").read_bytes())
+        for target, tool, product, size in (
+                ("macos-arm64", "ld64.lld", "image", 32),
+                ("windows-x86_64", "lld-link", "out", 1),
+                ("windows-x86_64", "lld-link", "implib", 1)):
+            with self.subTest(target=target, product=product):
+                real = shutil.which(tool)
+                if not real or not shutil.which("clang"):
+                    self.skipTest(f"requires Clang and {tool}")
+                wrapper = self.work / tool
+                wrapper.write_text(f"""#!/bin/sh
+set -e
+"{real}" "$@"
+for arg do
+    case "$arg" in
+        /out:*) out=${{arg#/out:}} ;;
+        /implib:*) implib=${{arg#/implib:}} ;;
+        *) image=$arg ;;
+    esac
+done
+truncate -s {size} "${product}"
+touch "{self.work}/truncated"
+""")
+                wrapper.chmod(0o700)
+                env = dict(os.environ, PATH=f"{self.work}:{os.environ['PATH']}")
+                args = (self.tool, "build", self.source, "--baseline", self.trusted, "--target",
+                        target, "--emit", "sharedlib", "--out", self.work / product, "--json")
+                result = run(*args, env=env)
+                (self.work / "truncated").unlink()
+                self.assertEqual(result.returncode, 2, result)
+                self.assertFalse((self.work / product).exists())
+
     def test_stage_compacts_long_variable_names(self):
         long_name = "input_" + "a" * 64
         self.source.write_text(
@@ -353,6 +388,7 @@ int call(uint8_t x, uint8_t *out) {
         self.assertIn("platform macos", dump.lower())
         if kind != 1 and name != "client.dylib":
             self.assertIn("/usr/lib/libSystem.B.dylib", dump)
+            self.assertIn("LC_CODE_SIGNATURE", dump)
 
     def test_macos_targets(self):
         listing = run(self.tool, "build", "--list-targets", check=True).stdout

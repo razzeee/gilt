@@ -990,7 +990,7 @@ program {
                 else { if mac == 1 { write("3 18 12 2"); } else { write("3 18 7 2"); } }
                 write(" - ld64.lld -arch ");
                 if mac == 1 { write("arm64"); } else { write("x86_64"); }
-                write(" -platform_version macos 11.0 11.0 ");
+                write(" -adhoc_codesign -platform_version macos 11.0 11.0 ");
                 if object { write("-dylib -install_name @rpath/libprogram.dylib "); }
                 print("-needed_library @stub @input -o @image");
                 print("--- !tapi-tbd-v3");

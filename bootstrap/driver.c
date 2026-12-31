@@ -7,6 +7,7 @@
 #include <limits.h>
 #include <poll.h>
 #include <spawn.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -597,6 +598,38 @@ static int external(char **args, int input, int output, unsigned timeout_ms, int
     return rc;
 }
 
+static int valid_macho(int fd, int cpu, int kind) {
+    uint32_t header[8];
+    struct stat file;
+    if (fstat(fd, &file) || !S_ISREG(file.st_mode) ||
+        pread(fd, header, sizeof header, 0) != sizeof header ||
+        header[0] != 0xfeedfacf || header[1] != (0x1000000u | cpu) ||
+        (header[2] & 0x7fffffff) != (cpu == 7 ? 3 : 0) || header[3] != (unsigned)kind ||
+        header[5] > file.st_size - 32) return 0;
+    off_t pos = 32, end = pos + header[5];
+    int text = 0, signature = 0, entry = 0;
+    for (unsigned i = 0; i < header[4]; i++) {
+        uint32_t cmd[4];
+        if (end - pos < 8 || pread(fd, cmd, sizeof cmd, pos) != sizeof cmd ||
+            cmd[1] < 8 || cmd[1] % 8 || cmd[1] > end - pos) return 0;
+        if (cmd[0] == 0x19) {
+            uint64_t range[2];
+            if (cmd[1] < 72 || pread(fd, range, sizeof range, pos + 40) != sizeof range ||
+                range[0] > (uint64_t)file.st_size || range[1] > (uint64_t)file.st_size - range[0]) return 0;
+            if (!memcmp(cmd + 2, "__TEXT\0", 7) && !range[0] && range[1] > (uint64_t)end) text = 1;
+        }
+        if (cmd[0] == 0x1d) {
+            unsigned char magic[4];
+            if (cmd[1] != 16 || cmd[2] < end || cmd[3] < 12 || cmd[3] > file.st_size - cmd[2] ||
+                pread(fd, magic, 4, cmd[2]) != 4 || memcmp(magic, "\xfa\xde\x0c\xc0", 4)) return 0;
+            signature = 1;
+        }
+        if (cmd[0] == (kind == 2 ? 0x80000028u : 0xdu) && cmd[1] >= 24) entry = 1;
+        pos += cmd[1];
+    }
+    return pos == end && text && entry && signature;
+}
+
 static int link_macho(char **args, int input, int output, int request, int cpu, int kind) {
     const char *base = getenv("TMPDIR");
     char tmp[PATH_MAX], stub[PATH_MAX], image[PATH_MAX];
@@ -615,19 +648,55 @@ static int link_macho(char **args, int input, int output, int request, int cpu, 
     }
     rc = external(args, input, output, 30000, -1, 0);
     if (rc) goto cleanup;
-    fd = open(image, O_RDONLY | O_NOFOLLOW);
-    unsigned char header[32];
-    unsigned char expected[] = {0xcf, 0xfa, 0xed, 0xfe, cpu, 0, 0, 1, cpu == 7 ? 3 : 0, 0, 0, 0, kind, 0, 0, 0};
-    rc = fd < 0 || pread(fd, header, sizeof header, 0) != sizeof header;
-    if (!rc) {
-        header[11] &= 0x7f;
-        rc = memcmp(header, expected, sizeof expected) || ftruncate(output, 0) ||
-             lseek(output, 0, SEEK_SET) < 0 || copy(fd, output);
-    }
+    fd = open(image, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+    rc = fd < 0 || !valid_macho(fd, cpu, kind) || ftruncate(output, 0) ||
+         lseek(output, 0, SEEK_SET) < 0 || copy(fd, output);
     if (fd >= 0) close(fd);
 cleanup:
     nftw(tmp, remove_entry, 8, FTW_DEPTH | FTW_PHYS);
     return rc;
+}
+
+static int valid_dll(int fd) {
+    uint16_t dos, header[13];
+    uint32_t offset;
+    off_t size = lseek(fd, 0, SEEK_END);
+    if (pread(fd, &dos, 2, 0) != 2 || dos != 0x5a4d ||
+        pread(fd, &offset, 4, 60) != 4 || offset < 64 ||
+        pread(fd, header, sizeof header, offset) != sizeof header ||
+        memcmp(header, "PE\0\0", 4) || header[2] != 0x8664 ||
+        header[10] != 240 || !(header[11] & 0x2000) || header[12] != 0x20b) return 0;
+    off_t pos = (off_t)offset + 264;
+    int text = 0;
+    for (unsigned i = 0; i < header[3]; i++, pos += 40) {
+        uint32_t section[10];
+        if (pread(fd, section, sizeof section, pos) != sizeof section ||
+            section[4] > size - section[5]) return 0;
+        if (!memcmp(section, ".text\0", 6) && section[4] && (section[9] & 0x20000000)) text = 1;
+    }
+    return text;
+}
+
+static int valid_imports(int fd) {
+    off_t size = lseek(fd, 0, SEEK_END), pos = 8;
+    char magic[8];
+    if (pread(fd, magic, 8, 0) != 8 || memcmp(magic, "!<arch>\n", 8)) return 0;
+    int imports = 0;
+    while (pos < size) {
+        char member[60];
+        if (pread(fd, member, 60, pos) != 60 || memcmp(member + 58, "`\n", 2)) return 0;
+        off_t bytes = 0;
+        int i = 48;
+        while (i < 58 && isdigit((unsigned char)member[i])) bytes = bytes * 10 + member[i++] - '0';
+        while (i < 58 && member[i] == ' ') i++;
+        pos += 60;
+        if (!bytes || i != 58 || bytes > size - pos) return 0;
+        uint16_t object[4];
+        if (bytes >= 20 && pread(fd, object, sizeof object, pos) == sizeof object &&
+            !object[0] && object[1] == 0xffff && object[3] == 0x8664) imports++;
+        pos += bytes + bytes % 2;
+    }
+    return pos == size && imports >= 2;
 }
 
 static int link_dll(const char *dest, int object, int dll, int library, int log) {
@@ -643,7 +712,7 @@ static int link_dll(const char *dest, int object, int dll, int library, int log)
     int rc = external(args, object, log, 30000, -1, 0);
     if (rc) return rc;
     return load(image + strlen("/out:"), dll) || load(imports + strlen("/implib:"), library) ||
-           lseek(dll, 0, SEEK_END) <= 0 || lseek(library, 0, SEEK_END) <= 0;
+           !valid_dll(dll) || !valid_imports(library);
 }
 
 static long long milliseconds(void) {
