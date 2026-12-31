@@ -1818,7 +1818,8 @@ Runtime checks remain.
   `error` and the `not-run` verdicts from stdout before looking for artifacts.
 - Add `--modular` to `gilt prove` to check callers against callee contracts.
   The verifier can reuse unchanged queries within one session. If a callee
-  fails, resolve it before interpreting a blocked caller.
+  fails, `dependency-unverified` points to each blocked caller's body.
+  Fix the callee first, then repeat the proof.
   On an installed standalone stage, `prove FILE --modular --recheck EDITED`
   checks exactly two revisions against the same optional baseline. The query cache
   lasts for that command. The stage replays concrete failures before reporting

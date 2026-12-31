@@ -125,6 +125,10 @@ from a helper that violates its guarantee.
 inputs. `test_named_modular_admission` checks that an impossible precondition
 fails with `vacuous-contract`. `test_named_modular_model_must_replay` checks
 that a model which satisfies the contract leaves the proof incomplete.
+`test_modular_blocked_callers` and `test_scalar_modular_blocked_callers`
+check which callers a failed helper blocks and where each diagnostic points.
+`test_modular_unverified_dependencies` covers an unknown solver answer,
+an insufficient guarantee and a contract that admits no inputs.
 
 To audit the change, compare `01000adf` with `69798185` for the upstream
 diff and `e5cf7c51` with `c3367ef4` for the merge. The inventory records

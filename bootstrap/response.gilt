@@ -1516,6 +1516,7 @@ program {
         }
         let replayed = arg_is(7,"counterexample") || arg_is(7,"named-counterexample");
         let insufficient = arg_is(7,"contract-insufficient");
+        let blocked = arg_is(7,"dependency-unverified");
         let incomplete = arg_is(7,"incomplete");
         let unsupported = arg_is(7,"proof") && start[2] >= 2 && text[0] == 33 && text[1] == 32;
         let dependency = arg_is(7,"proof") && start[2] >= 2 && text[0] == 64 && text[1] == 32;
@@ -1559,6 +1560,10 @@ program {
             }
             if human == 0 && (field != 4 || i < limit) { emit(34); }
             if field == 1 {
+                if blocked {
+                    if human { write("error[dependency-unverified]: "); }
+                    write("`");
+                }
                 if test { write("test "); }
                 if replayed { write("counterexample: "); }
                 if insufficient { write("contract-insufficient: strengthen callee contracts for "); }
@@ -1570,7 +1575,6 @@ program {
                     if arg_is(8,"failed") { write("solver failed: "); }
                     if arg_is(8,"malformed") { write("unexpected solver response: "); }
                     if arg_is(8,"replay") { write("could not confirm counterexample: "); }
-                    if arg_is(8,"admission") { write("unsatisfiable preconditions: "); }
                 }
             }
             while i < limit {
@@ -1608,6 +1612,7 @@ program {
                 emit(c); i = i+1;
             }
             if field == 1 {
+                if blocked { write("` depends on a function whose proof did not pass"); }
                 if test { write(" failed"); }
                 if arg_is(7,"vacuous-contract") { write(" admits no inputs"); }
                 if replayed { write(" failed during replay"); }
@@ -1616,7 +1621,7 @@ program {
                     i = start[2];
                     while i < start[3] { emit(text[i]); i = i+1; }
                 }
-                if replayed || insufficient || incomplete { write("; callers blocked"); }
+                if replayed || insufficient || incomplete || arg_is(7,"vacuous-contract") { write("; callers blocked"); }
             }
             if human == 0 && raw == 0 && (field != 4 || i != start[field]) { emit(34); }
             if float { emit(125); }

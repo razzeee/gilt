@@ -940,15 +940,23 @@ program {
                     }
                     let k = text[label];
                     while k < text[label+1] { emit(byte(k)); k = k+1; }
-                    k = 0;
-                    while k < count {
-                        write(" ");
-                        if params[begin+k] == f32 { write("@"); }
-                        if params[begin+k] == f64 { write("#"); }
-                        let t = param_name[begin+k]-names;
-                        let z = text[t];
-                        while z < text[t+1] { emit(byte(z)); z = z+1; }
-                        k = k+1;
+                    if j == 0 && arg_is(4,"modular") {
+                        k = pre;
+                        while k < close[body_at[id]] {
+                            if calls[k] { write(" "); write(calls[k]-1); }
+                            k = k+1;
+                        }
+                    } else {
+                        k = 0;
+                        while k < count {
+                            write(" ");
+                            if params[begin+k] == f32 { write("@"); }
+                            if params[begin+k] == f64 { write("#"); }
+                            let t = param_name[begin+k]-names;
+                            let z = text[t];
+                            while z < text[t+1] { emit(byte(z)); z = z+1; }
+                            k = k+1;
+                        }
                     }
                     print("");
                     j = j+1;
