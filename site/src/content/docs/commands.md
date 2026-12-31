@@ -3027,6 +3027,17 @@ all 257 inputs. The contract checks that `None` stays `None` and every
 `Option<bool>` and run the command again. The same contract now checks
 `None`, `Some(false)` and `Some(true)`.
 
+For `Result`, add the two payload counts. Save this as `reply.gilt`:
+
+```gilt
+fn reply(x: Result<bool, bool>) -> Result<bool, bool> { x }
+```
+
+Run `second/gilt-driver check reply.gilt --json`. The checker visits
+`Ok(false)`, `Ok(true)`, `Err(false)` and `Err(true)` in order.
+Replacing both `bool` payloads in each type with `i8` gives 512 inputs.
+Each case starts at -128 and ends at 127.
+
 Run the same exhaustive check and the file's named examples together:
 
 ```sh

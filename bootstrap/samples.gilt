@@ -420,9 +420,8 @@ program {
                     }
                     if second[p] { radix = radix+second[p]+1; }
                 }
-                let optional = bound[p] == 0 && (second[p] == 1 || second[p] == 255);
                 if param_type[p] { radix = domain[param_type[p]]; }
-                if second[p] && optional == 0 { unsupported[test] = 1; }
+                if second[p] == 4 { unsupported[test] = 1; }
                 if radix == 0 || total > maximum/radix {
                     total = maximum;
                 } else {
@@ -435,8 +434,9 @@ program {
                         if input_minus[p] { input[p] = bound[p]+1-input[p]; }
                         else { input[p] = input[p]-(bound[p]+1); }
                     }
-                    arg_tag[p] = optional && input[p] != 0;
-                    arg_value[p] = input[p]-arg_tag[p];
+                    arg_tag[p] = second[p] && input[p] > bound[p];
+                    arg_value[p] = input[p];
+                    if arg_tag[p] { arg_value[p] = input[p]-bound[p]-1; }
                     if param_type[p] && total <= 65536 {
                         let node = inputs;
                         root_input[p] = node;
@@ -1526,7 +1526,7 @@ program {
                     while i < stop[name_id] { emit(data[i]); i = i+1; }
                     emit(96);
                     if issue == 1 {
-                        if unsupported[id] { write(" has an unsupported input; exhaustive check supports bool, u8, i8, u16, i16, Option<bool> and Option<u8> inputs"); }
+                        if unsupported[id] { write(" has an unbounded string input; use `gilt samples` to run concrete examples"); }
                         else { write(" exceeds the 65536-input exhaustive verification limit; use `gilt prove` for symbolic verification"); }
                     }
                     if issue == 2 { write(" admits no inputs; refusing vacuous verification"); }
@@ -1598,12 +1598,18 @@ program {
                             }
                         } else { if second[p] {
                             write("{"); emit(34); write("case"); emit(34); write(":"); emit(34);
-                            if input[p] { write("Some"); } else { write("None"); }
+                            let payload = input[p];
+                            let cap = bound[p];
+                            if payload > cap {
+                                if cap { write("Err"); } else { write("Some"); }
+                                payload = payload-cap-1;
+                                cap = second[p];
+                            } else { if cap { write("Ok"); } else { write("None"); } }
                             emit(34); write(","); emit(34); write("payload"); emit(34); write(":");
-                            if input[p] == 0 { write("null"); }
-                            else { if second[p] == 1 {
-                                if input[p] == 1 { write("false"); } else { write("true"); }
-                            } else { write(input[p]-1); } }
+                            if cap == 0 { write("null"); }
+                            else { if cap == 1 {
+                                if payload { write("true"); } else { write("false"); }
+                            } else { write(payload); } }
                             write("}");
                         } else { if bound[p] == 1 {
                             if input[p] { write("true"); } else { write("false"); }

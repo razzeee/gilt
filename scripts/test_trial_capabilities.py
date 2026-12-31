@@ -34,6 +34,7 @@ class TrialCapabilities(unittest.TestCase):
     def test_regeneration_cannot_change_trial_constraints(self):
         for section, key, wrong in (
             ("exhaustive", "types", [*self.inventory["exhaustive"]["types"], "u64"]),
+            ("exhaustive", "types", [t for t in self.inventory["exhaustive"]["types"] if t != "Result<bool,bool>"]),
             ("exhaustive", "inputs_before_preconditions", 65537),
             ("timeout_ms", "minimum", -1),
             ("timeout_ms", "maximum", 60001),

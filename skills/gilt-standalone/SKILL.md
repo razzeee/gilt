@@ -171,6 +171,8 @@ The standalone formatter refuses files with comments.
   for bool, u8, i8, u16, i16, `Option<bool>` and `Option<u8>`. One optional byte has
   257 inputs: `None` and `Some(0)` through `Some(255)`.
   `Option<bool>` has three inputs: `None`, `Some(false)` and `Some(true)`.
+  `Option` and `Result` accept Boolean, unsigned byte and signed byte payloads.
+  `Result<bool,bool>` checks `Ok(false)`, `Ok(true)`, `Err(false)` and `Err(true)` in order.
   For records, multiply the field counts. For enums, add the payload
   counts and count each case without a payload once.
   `gilt test FILE` also runs examples.

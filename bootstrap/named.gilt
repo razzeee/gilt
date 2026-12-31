@@ -185,7 +185,11 @@ program {
     let input_at[];
     let total[];
     lines(1) {
-        assert(loaded == 0 && length == text[tokens]);
+        if loaded {
+            assert(length == 6 && byte(0) == 108 && byte(1) == 97 && byte(2) == 121 &&
+                   byte(3) == 111 && byte(4) == 117 && byte(5) == 116);
+        } else {
+        assert(length == text[tokens]);
         loaded = 1;
         let opening = 0;
         let p = 0;
@@ -1415,6 +1419,13 @@ program {
                             if common == 0 { common = 2; }
                         }
                         if rank >= 4 { assert(common >= 2 && common <= 9); }
+                        if rank == 3 && builtin[common] && height[common] == 1 && (exhaustive || diagnose) {
+                            if diagnose {
+                                write(first[left[n]]); write(" "); write(last[right[n]-1]);
+                                print(" use match to inspect a scalar Option or Result");
+                            }
+                            assert(0);
+                        }
                         expected[a] = common; expected[a+1] = common;
                     }
                     if code == 2 || code == 280 {
@@ -2060,6 +2071,7 @@ program {
                 print("(pop)");
             }
             f = f+1;
+        }
         }
     }
     assert(loaded);
