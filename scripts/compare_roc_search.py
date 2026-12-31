@@ -35,7 +35,7 @@ def main():
             vp = temp / 'candidate.vts'
             vp.write_text(vts.replace('accepted: state.active && ticket === state.epoch', 'accepted: '+v))
             js = temp / (label+'.mjs')
-            report = json.loads(run([root/'target/debug/gilt-web', 'build', vp,
+            report = json.loads(run([root/'scripts/gilt-web', 'build', vp,
                                      fixture/'transitions.contracts.json', js], label == 'reference'))
             if label == 'reference':
                 run(['node', '--input-type=module', '-e', f"""
