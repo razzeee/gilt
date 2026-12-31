@@ -10,8 +10,8 @@ program {
     let direct = byte_entry || arg_is(3,"direct");
     let library = arg_is(3,"library");
     let pe = arg_is(3,"pe");
-    let dll = arg_is(3,"dll");
-    let object = library || pe || dll || arg_is(3,"object");
+    let scalar_export = arg_is(3,"dll");
+    let object = library || pe || scalar_export || arg_is(3,"object");
     let shared = arg_is(3,"shared");
     let application = arg_is(3,"application-c") || shared;
     let llvm = arg_is(3,"llvm");
@@ -1765,41 +1765,55 @@ program {
                     }
                 }
                 let slot = 0;
+                let unsupported = 0;
                 if object && condition {
-                    if dll && params[begin] == boolean {
-                        assert(nodes == 1 && operator[0] == 1);
+                    if scalar_export && params[begin] == boolean {
+                        unsupported = nodes != 1 || operator[0] != 1;
                         minimum = 1;
                     } else {
-                        assert(pe == 0 && params[begin] == small && nodes == 3 && operator[0] == 62);
-                        assert(operator[1] == 1 && operator[2] == number && suffix[2] == 0 && literal[2] < 255);
+                        unsupported = pe || params[begin] != small || nodes != 3 || operator[0] != 62 ||
+                            operator[1] != 1 || operator[2] != number || suffix[2] || literal[2] >= 255;
                         if literal[2] >= minimum { minimum = literal[2]+1; }
                     }
                 }
+                if byte_entry && test == 0 {
+                    unsupported = condition || total != 1 || count != 1 || params[begin] != small || ret_ty != small || tail;
+                }
                 if object && body && test == 0 {
                     let input = params[begin];
-                    if dll { assert(input >= 16); }
-                    assert((library || total == 1) && count == 1 && input == ret_ty && tail == 0 && nodes == 1);
-                    assert(input == small || (pe && input == wide) || (pe == 0 && (input == boolean || input < 16)));
+                    let supported = input == small || (pe && input == wide) ||
+                        (pe == 0 && (input == boolean || (scalar_export == 0 && input < 16)));
+                    unsupported = supported == 0 || (library == 0 && total != 1) ||
+                        count != 1 || input != ret_ty || tail || nodes != 1;
+                    if operator[0] != 1 {
+                        unsupported = unsupported || input < 16 || (input != boolean && operator[0] != number) ||
+                            (input == boolean && operator[0] != true_kw && operator[0] != false_kw);
+                    }
+                }
+                if unsupported {
+                    write(first[left[0]]); write(" "); write(last[right[0]-1]); print(" unsupported expression");
+                    assert(0);
+                }
+                if object && body && test == 0 {
+                    let input = params[begin];
                     let value = 256;
                     if operator[0] != 1 {
-                        assert(input >= 16);
-                        if input != boolean { assert(operator[0] == number); value = literal[0]; }
-                        else { assert(operator[0] == true_kw || operator[0] == false_kw); value = operator[0] == true_kw; }
+                        if input != boolean { value = literal[0]; }
+                        else { value = operator[0] == true_kw; }
                     }
                     if library {
                         if ordinal[id] == 0 { print(301); print(total); print(0); }
                     } else { print(300); }
-                    if pe { minimum = operator[0] != 1; }
                     if input < 16 { print(input); minimum = limits[begin]; value = second[begin]; }
                     else { print(16+(input == boolean)+48*(input == wide)); }
                     print(text[label+1]-text[label]+1);
-                    print(minimum); print(value);
+                    if pe { print(operator[0] != 1); } else { print(minimum); }
+                    print(value);
                     j = text[label];
                     while j < text[label+1] { print(byte(j)); print(0); j = j+1; }
                     if library == 0 || ordinal[id]+1 == total { print("."); }
                 }
                 if direct && clause == 0 && test == 0 {
-                    if byte_entry { assert(total == 1 && count == 1 && params[begin] == small && ret_ty == small && tail == 0); }
                     if tail || count != 1 || before || ret_ty < 16 || params[begin] < 16 { framed = 1; }
                     if framed {
                         if ordinal[id] >= 256 { write(first[label]); write(" "); write(last[label]); print(" direct: at most 256 entries"); assert(0); }
@@ -1842,7 +1856,6 @@ program {
                     if framed { ir[pc] = 53; ir[pc+1] = ordinal[id]; pc = pc+2; }
                 }
                 if direct && (condition || body) && test == 0 {
-                    if byte_entry { assert(condition == 0); }
                     let math = 0;
                     n = 0;
                     while condition && n < nodes {
@@ -1922,12 +1935,11 @@ program {
                             if op == 62 { value = 7; }
                             if code == 0 && value > 0 { code = 32; }
                             if math && code == 32 && op != 33 && ty[child[n]] == 0 { code = integer; }
-                            if code == 0 {
+                            if code == 0 || (byte_entry && (code < 11 || code > 17)) {
                                 write(first[left[n]]); write(" "); write(last[right[n]-1]);
                                 print(" direct: unsupported expression");
                                 assert(0);
                             }
-                            if byte_entry { assert(code >= 11 && code <= 17); }
                             if op != 3 || degree[n] == 0 { ir[pc] = code; ir[pc+1] = value; pc = pc+2; }
                             if math && ty[n] == 0 {
                                 if op == number || op == 1 || op == 2 || op == 5 {

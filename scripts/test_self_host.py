@@ -243,6 +243,63 @@ fn quotient(a:u64,b:u64)->u64 {if b==0 {0} else {a/b}}
         return run(self.tool, "build", self.source, "--baseline", self.trusted,
                    "--target", target, *options, "--out", self.out, "--json")
 
+    def test_cross_build_expression_locations(self):
+        source = "fn f(x:u8)->u8 ensures result==x; {x}"
+        for target in ("macos-arm64", "windows-x86_64"):
+            for expression, flags in (("x>0", ()), ("x>=1", ("--emit", "sharedlib")),
+                                      ("x+0", ("--emit", "sharedlib")), ("x+0", ())):
+                if target == "macos-arm64" and not flags and expression == "x+0":
+                    expression = "if x==0 {0} else {x}"
+                with self.subTest(target=target, expression=expression, flags=flags):
+                    reviewed = source
+                    if expression.startswith("x>"):
+                        reviewed = source.replace("ensures", f"requires {expression}; ensures")
+                    candidate = reviewed if reviewed != source else source.replace("{x}", "{" + expression + "}")
+                    self.source.write_text(candidate)
+                    self.trusted.write_text(reviewed)
+                    rejected = "x==0" if expression.startswith("if ") else expression
+                    start = candidate.index(rejected)
+                    end = start + len(rejected)
+                    args = (self.tool, "build", self.source, "--baseline", self.trusted,
+                            "--target", target, *flags, "--out", self.out)
+                    result = run(*args, "--json")
+                    self.assertEqual(result.returncode, 2, result)
+                    report = json.loads(result.stdout)
+                    self.assertEqual(report["code"], "unsupported-backend")
+                    diagnostic, = report["diagnostics"]
+                    self.assertEqual((diagnostic["source"], diagnostic["start"], diagnostic["end"],
+                                      diagnostic["expression"]), (str(self.source), start, end, rejected))
+                    human = run(*args)
+                    self.assertEqual(human.returncode, 2)
+                    self.assertIn(f"{self.source}:", human.stderr)
+                    self.assertIn(f"at bytes {start}..{end}: {rejected}", human.stderr)
+                    self.assertFalse(self.out.exists())
+
+    def test_windows_project(self):
+        run(self.tool, "init", cwd=self.work, check=True)
+        name = "src/main.gilt"
+        (self.work / name).write_bytes((ROOT / "tests/fixed-reviewed.gilt").read_bytes())
+        run(self.tool, "baseline", name, "--out", "review.json", cwd=self.work, check=True)
+        baseline = json.loads((self.work / "review.json").read_text())
+        (self.work / "contracts.json").write_text(json.dumps({name: baseline}))
+        (self.work / name).write_text("fn fixed(x:u8)->u8 ensures result==213; {213}")
+        for arch, machine in (("x86_64", 0x8664), ("arm64", 0xaa64)):
+            target = "windows-" + arch
+            out = self.work / target
+            args = (self.tool, "--cli-version", "2", "build", ".", "--target", target, "--out", out)
+            result = run(*args, "--jsonl", cwd=self.work, check=True)
+            events = [json.loads(line) for line in result.stdout.splitlines()]
+            artifact, = [e["result"] for e in events if e.get("result", {}).get("phase") == "artifact"]
+            self.assertEqual(artifact["target"], target)
+            image = (out / name / "program.exe").read_bytes()
+            pe, = struct.unpack_from("<I", image, 60)
+            self.assertEqual(struct.unpack_from("<4sH", image, pe), (b"PE\0\0", machine))
+            failed = run(*args[:-1], self.out, "--target", "native", "--json", cwd=self.work)
+            self.assertEqual(failed.returncode, 2, failed)
+            self.assertFalse(self.out.exists())
+            self.assertEqual(run(*args, "--json", cwd=self.work).returncode, 2)
+            self.assertEqual((out / name / "program.exe").read_bytes(), image)
+
     def test_windows_refusals(self):
         source = "fn f(x:u8)->u8 ensures result==x; {x}"
         for arch, options in (("x86_64", ["--emit", "staticlib"]),
@@ -350,6 +407,8 @@ fn quotient(a:u64,b:u64)->u64 {if b==0 {0} else {a/b}}
             self.assertIn("Name: " + symbol, exports)
             self.assertIn("Symbol: " + symbol, imports)
 
+    @unittest.skipUnless(all(map(shutil.which, ("clang", "ld64.lld", "lld-link"))),
+                         "requires Clang and both cross-linkers")
     def test_truncated_link_products(self):
         source = "fn flag(x:bool)->bool requires x; ensures result; {x}"
         self.source.write_text(source)
@@ -360,8 +419,6 @@ fn quotient(a:u64,b:u64)->u64 {if b==0 {0} else {a/b}}
                 ("windows-x86_64", "lld-link", "implib", 1)):
             with self.subTest(target=target, product=product):
                 real = shutil.which(tool)
-                if not real or not shutil.which("clang"):
-                    self.skipTest(f"requires Clang and {tool}")
                 wrapper = self.work / tool
                 wrapper.write_text(f"""#!/bin/sh
 set -e
@@ -384,6 +441,12 @@ touch "{self.work}/truncated"
                 (self.work / "truncated").unlink()
                 self.assertEqual(result.returncode, 2, result)
                 self.assertFalse((self.work / product).exists())
+                (self.work / product).mkdir()
+                prior = self.work / product / "build.json"
+                prior.write_bytes(b"prior")
+                self.assertEqual(run(*args, env=env).returncode, 2)
+                self.assertEqual(list(prior.parent.iterdir()), [prior])
+                self.assertEqual(prior.read_bytes(), b"prior")
 
     def test_stage_compacts_long_variable_names(self):
         long_name = "input_" + "a" * 64
@@ -524,7 +587,7 @@ int call(uint8_t x, uint8_t *out) {
         for combination in ("macos-arm64 exe direct", "macos-x86_64 exe direct",
                             "macos-arm64 sharedlib llvm"):
             self.assertIn(combination, listing)
-        for other in ("windows-arm64", "windows-x86_64"):
+        for other in ("windows-arm64", "windows-x86_64", "native", "linux-arm64", "all"):
             result = run(self.tool, "build", self.source, "--baseline", self.trusted,
                          "--target", "macos-arm64", "--target", other, "--out", self.out, "--json")
             self.assertEqual(result.returncode, 2, result)

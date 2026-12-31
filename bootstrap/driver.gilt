@@ -149,6 +149,7 @@ program {
         }
     }
     let destination = 0;
+    let target_arg = 0;
     let required = 0;
     let replay_ms = 10000;
     let validate = 0;
@@ -164,7 +165,6 @@ program {
         if build == 0 { lines(38) { edited = 1; } }
         let json = 0;
         let index = 2;
-        let target_arg = 0;
         let backend_arg = 0;
         let emit_arg = 0;
         let timeout_arg = 0;
@@ -933,11 +933,12 @@ program {
         wasm = 1;
         if arg_is(42,"--out") { destination = 4; } else { destination = 6; }
     }
-    if win && arg(14) == 1 && problem == 0 { print("dispatch response windows"); }
-    if ((build && arg(14) == 1 && win == 0) || runtime_modules) && dispatch && problem == 0 && (inspect_text || decode || fields || parse) == 0 {
+    let win_rejected = arg_is(1,"winRejected");
+    if win && win_rejected == 0 && arg(14) == 1 && problem == 0 { print("dispatch response windows"); }
+    if ((build && arg(14) == 1 && (win == 0 || win_rejected)) || runtime_modules) && dispatch && problem == 0 && (inspect_text || decode || fields || parse) == 0 {
         let refusal = arg_is(1,"refusal") || arg_is(1,"decodedTV") || arg_is(1,"fieldsTV") || arg_is(1,"textTV");
         let outside = arg_is(1,"refusal") && ok;
-        if refusal { ok = 0; }
+        if refusal || win_rejected { ok = 0; }
         if ok == 0 { problem = 1; }
         let web_run = arg_is(1,"webStartup");
         let exports = arg_is(1,"exports");
@@ -1404,7 +1405,7 @@ program {
         if problem {
             let failure[];
             let saved = 0;
-            if header || arg_is(1,"lowered") {
+            if (header && mac == 0) || arg_is(1,"lowered") || arg_is(1,"macEntry") || arg_is(1,"armEntry") {
                 lines(15) {
                     if length && byte(0) >= 48 && byte(0) <= 57 {
                         saved = 0;
@@ -1412,7 +1413,7 @@ program {
                     }
                 }
             }
-            if wasm_src || exports {
+            if wasm_src || exports || win_rejected || (mac && header) {
                 lines(7) {
                     if length && byte(0) >= 48 && byte(0) <= 57 {
                         saved = 0;
@@ -1435,7 +1436,7 @@ program {
             let located = hi > lo && detail < saved && failure[detail] == 32;
             let hashing = arg_is(1,"components") || arg_is(1,"artifacts");
             let timed = (rejected && expired) || (hashing && (expired || arg_is(2,"142")));
-            let bad_body = located || arg_is(1,"armEntry") || arg_is(1,"armTree") ||
+            let bad_body = located || win_rejected || arg_is(1,"armEntry") || arg_is(1,"armTree") ||
                 arg_is(1,"macEntry") || arg_is(1,"macAssembly") || header || wasm_src || exports || decl || arg_is(1,"cSource") ||
                 ((object || llvm) && arg_is(1,"emitted")) || (object && arg_is(1,"ir"));
             let excerpt[];
@@ -1465,14 +1466,16 @@ program {
                 let target = 0;
                 let comma = 0;
                 while target < 3 {
-                    if (target == 0 && native) || (target == 1 && web && (in_web || in_wasm || finished)) ||
+                    if (target == 0 && (native || win)) || (target == 1 && web && (in_web || in_wasm || finished)) ||
                         (target == 2 && wasm && (in_wasm || finished)) {
                         if comma { emit(44); }
                         comma = 1;
                         emit(123); emit(34); write("target"); emit(34); emit(58); emit(34);
                         if target == 0 {
                             if mac { if mac == 1 { write("macos-arm64"); } else { write("macos-x86_64"); } }
-                            else { if arm { write("linux-arm64"); } else { write("native"); } }
+                            else { if arm { write("linux-arm64"); } else { if win {
+                                if arg_is(target_arg+39,"windows-arm64") { write("windows-arm64"); } else { write("windows-x86_64"); }
+                            } else { write("native"); } } }
                         }
                         if target == 1 { write("web"); }
                         if target == 2 { write("wasm"); }
@@ -1616,7 +1619,7 @@ program {
                     else { write(": unsupported web interface or body. Use bool or integers for general expressions. Option and Result payloads must be bool, u8 or u64"); }
                 }
             } else { if startup { write("native startup failed"); }
-            else { if direct && mac == 0 && arm == 0 {
+            else { if direct && mac == 0 && arm == 0 && win == 0 {
                 write("direct build failed");
                 if archive == 2 && built { write(": check ld on PATH"); }
                 if header {
@@ -1633,9 +1636,10 @@ program {
                 if bad_body {
                     if arm && object {
                         write("linux-arm64 requires a unary bool, u8 or u64 identity or literal. For u64 use only requires x > 0");
-                    } else { if mac || arm {
-                        if direct { write("expected one unary u8 arithmetic function without requires"); }
-                        else { write("expected one bool or u8 identity or literal with an optional boolean or lower bound precondition"); }
+                    } else { if mac || arm || win {
+                        if object { write("expected one bool or u8 identity or literal with optional requires x for bool or requires x > N for u8 with N < 255"); }
+                        else { if win { write("expected one u8 or u64 identity or literal without requires"); }
+                        else { write("expected one unary u8 arithmetic function without requires"); } }
                     }
                     else {
                     if object && llvm { write("expected Option or Result identities or constructor matches without requires or decreases"); }

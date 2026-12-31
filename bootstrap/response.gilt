@@ -26,18 +26,15 @@ program {
         }
         if backend && ((dll && arg_is(backend,"llvm") == 0) || (dll == 0 && arg_is(backend,"direct") == 0)) { invalid = 1; }
         if invalid || targets != 1 || (arm && dll) { print("dispatch response windowsTarget"); }
+        else { if arg_is(1,"winEntry") && arg_is(2,"0") == 0 { print("dispatch driver winRejected"); }
         else { if arg_is(2,"0") == 0 {
             if json {
                 print("report 2");
                 write("{"); emit(34); write("code"); emit(34); emit(58); emit(34);
-                if arg_is(1,"winEntry") { write("unsupported-backend"); } else { write("build-failed"); }
+                write("build-failed");
                 emit(34); emit(44); emit(34); write("message"); emit(34); emit(58); emit(34);
             } else { print("exit 2"); write("gilt: "); }
             if arm { write("windows-arm64"); } else { write("windows-x86_64"); }
-            if arg_is(1,"winEntry") {
-                if dll { write(": expected one bool or u8 identity or literal with no requires, requires x for bool or requires x > N for u8"); }
-                else { write(": expected one u8 or u64 identity or literal without requires"); }
-            }
             if arg_is(1,"winHeader") || arg_is(1,"winIR") { write(": cannot emit DLL interface"); }
             if arg_is(1,"winObject") { write(": cannot compile Windows object with clang"); }
             if arg_is(1,"winImage") {
@@ -172,7 +169,7 @@ program {
                     print("; source proof: passed; startup, execution and translation validation: not-run");
                 }
             }
-        } }
+        } } }
     }
     if arg_is(1,"trustedPins") || arg_is(1,"candidatePins") {
         let budget = 0;
