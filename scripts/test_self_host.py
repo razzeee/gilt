@@ -452,7 +452,7 @@ test expected { copy(Missing) == Missing }
         source = ("enum Flag { Off, On }\nfn same(x:Flag)->Flag ensures result==x; {helper(x)}\n" + helper)
         for tool in self.review_compilers():
             for body, error in ((helper, None), (helper.replace("ensures result==x; ", ""), "contract-insufficient"),
-                                (helper.replace("{x}", "{Off}"), "counterexample")):
+                                (helper.replace("{x}", "{Off}"), "postcondition")):
                 self.source.write_text(source.replace(helper, body))
                 with self.subTest(tool=tool, error=error):
                     result = run(tool, "prove", self.source, "--modular", "--json")
@@ -463,14 +463,66 @@ test expected { copy(Missing) == Missing }
                     if error:
                         issue = next(d for d in report["diagnostics"]
                                      if d.get("code") == "contract-insufficient" or "counterexample" in d)
-                        if error == "contract-insufficient":
-                            self.assertEqual(issue["code"], error)
-                        else:
-                            self.assertEqual(issue["expression"] if tool == self.tool else
-                                             self.source.read_text()[issue["start"]:issue["end"]], "result==x")
-                            self.assertEqual(issue["counterexample"]["x"], "On" if tool == self.tool else
-                                             {"case": "On", "payload": None})
+                        self.assertEqual(issue["code"], error)
+                        if error == "postcondition":
+                            self.assertEqual(self.source.read_text()[issue["start"]:issue["end"]], "result==x")
+                            self.assertEqual(issue["counterexample"], {"x": {"case": "On", "payload": None}})
             run(tool, "prove", ROOT / "examples/inventory-adjust.gilt", "--modular", check=True)
+
+    def test_named_modular_witnesses(self):
+        nested = ("enum Flag { Off, On } record Box { f: Flag, n: u8 } enum State { Empty, Full(Box) } "
+                  "fn same(x:State)->State requires x == Full(Box { f: On, n: 9 }); ensures result==x; {Empty}")
+        payload = {"record": "Box", "fields": {"f": {"case": "On", "payload": None}, "n": 9}}
+        overflow = "record Box { n: u8 } fn inc(x:Box,y:u8)->u8 requires y==1; {x.n+y}"
+        for tool in self.review_compilers():
+            for source, code, expression, witness in (
+                (nested, "postcondition", "result==x", {"x": {"case": "Full", "payload": payload}}),
+                (overflow, "arithmetic", "x.n+y", {"x": {"record": "Box", "fields": {"n": 255}}, "y": 1}),
+            ):
+                with self.subTest(tool=tool, code=code):
+                    self.source.write_text(source)
+                    result = run(tool, "prove", self.source, "--modular", "--json")
+                    self.assertEqual(result.returncode, 1, result)
+                    report = json.loads(result.stdout)
+                    self.assertEqual((report["proof_mode"], report["status"]), ("modular", "failed"))
+                    issue, = report["diagnostics"]
+                    self.assertEqual(issue["code"], code)
+                    self.assertEqual(source[issue["start"]:issue["end"]], expression)
+                    self.assertEqual(issue["counterexample"], witness)
+
+    def test_named_modular_admission(self):
+        source = "enum Flag { Off, On } fn same(x:Flag)->Flag requires false; {x}"
+        self.source.write_text(source)
+        for tool in self.review_compilers():
+            with self.subTest(tool=tool):
+                result = run(tool, "prove", self.source, "--modular", "--json")
+                self.assertEqual(result.returncode, 1, result)
+                report = json.loads(result.stdout)
+                self.assertEqual((report["proof_mode"], report["status"]), ("modular", "failed"))
+                issue, = report["diagnostics"]
+                self.assertEqual(issue["code"], "vacuous-contract")
+                self.assertEqual(source[issue["start"]:issue["end"]], "x")
+                self.assertNotIn("counterexample", issue)
+
+    def test_named_modular_model_must_replay(self):
+        self.source.write_text("enum Flag { Off, On } fn same(x:Flag)->Flag ensures result==x; {Off}")
+        solver = self.work / "solver"
+        solver.write_text('#!/bin/sh\nif [ "$1" = -version ]; then echo "Z3 version fixture"; exit; fi\n'
+                          'echo sat\nif grep -q get-value; then echo "((x0 $VALUE))"; fi\n')
+        solver.chmod(0o700)
+        for value, status in (("100000000000000000002", "failed"), ("100000000000000000001", "incomplete")):
+            result = run(self.tool, "prove", self.source, "--modular", "--json",
+                         env=dict(os.environ, GILT_Z3=str(solver), VALUE=value))
+            report = json.loads(result.stdout)
+            self.assertEqual(report["status"], status, result)
+            issue, = report["diagnostics"]
+            if status == "failed":
+                self.assertEqual(issue["code"], "postcondition")
+                self.assertEqual(issue["counterexample"], {"x": {"case": "On", "payload": None}})
+            else:
+                self.assertEqual(result.returncode, 2, result)
+                self.assertIn("could not confirm counterexample", issue["message"])
+                self.assertNotIn("counterexample", issue)
 
     def test_named_exhaustive_inputs(self):
         with patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):

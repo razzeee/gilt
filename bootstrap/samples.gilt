@@ -46,7 +46,8 @@ program {
     let strings = 0;
     let row[5];
     let field_slot[];
-    let concrete = arg_is(3,"named");
+    let modular = arg_is(3,"named-modular");
+    let concrete = modular || arg_is(3,"named");
     let domain[];
     let tagged[];
     let arity[];
@@ -557,6 +558,7 @@ program {
         used = 1;
         depth = depth+frame;
         let failure = 0;
+        let failed_clause = 0;
         let excluded = 0;
         while depth > frame && ok && excluded == 0 {
             let n = stack[depth-1];
@@ -579,6 +581,7 @@ program {
                         value[n] = value[r]; tag[n] = tag[r]; minus[n] = minus[r];
                     } else {
                         ok = value[r] || excluded;
+                        if concrete && ok == 0 { failed_clause = 3+(k <= body[n]); }
                         if (exhaustive || project) && ok == 0 {
                             issues[test] = 3+(k <= body[n]);
                             location[test] = r;
@@ -1119,10 +1122,16 @@ program {
         if confirm {
             assert(ok == 0 && failure);
             write(lo[failure]); write(" "); write(hi[failure]);
-            if op[failure] == 260 { write(" !"); }
-            if op[failure] == 264 || op[failure] == 274 || op[failure] == 277 || op[failure] == 278 { write(" >"); }
-            if signed_node[failure] && (op[failure] == 265 || op[failure] == 43 || op[failure] == 45 ||
-               op[failure] == 42 || op[failure] == 47 || op[failure] == 37) { write(" +"); }
+            if modular {
+                if failed_clause == 3 { write(" postcondition"); }
+                else { if failed_clause == 4 { write(" precondition"); }
+                else { if op[failure] == 264 { write(" conversion-range"); } else { write(" arithmetic"); } } }
+            } else {
+                if op[failure] == 260 { write(" !"); }
+                if op[failure] == 264 || op[failure] == 274 || op[failure] == 277 || op[failure] == 278 { write(" >"); }
+                if signed_node[failure] && (op[failure] == 265 || op[failure] == 43 || op[failure] == 45 ||
+                   op[failure] == 42 || op[failure] == 47 || op[failure] == 37) { write(" +"); }
+            }
             emit(10);
         }
         if project == 0 && frame == 0 && (ok == 0 || value[test] == 0) {
