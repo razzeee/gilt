@@ -184,7 +184,10 @@ The standalone formatter refuses files with comments.
 - `gilt --cli-version 2 build PATH --out DIR` uses project contracts.
   For a single file, supply `--baseline FILE`. Choose a new output directory.
 - `gilt --cli-version 2 verify PATH --trusted-ref HEAD` checks exact contracts
-  and pins their helpers. Add `--allow-compatible` to compare integer and
+  and pins their helpers. For a schema 2 snapshot, keep the definitions
+  and bindings produced by `baseline --pin-dependencies` on the reviewed
+  source. The driver checks them against the Git revision first.
+  Add `--allow-compatible` to compare integer and
   Boolean contracts before proving the candidate. A function named `invariant`
   requires proofs of the initial states and admitted steps.
   Protected builds require exact contracts. Use `--out DIR` with

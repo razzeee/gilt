@@ -1469,13 +1469,22 @@ program {
             if arg_is(1,"oldContracts") && ok { print("run oldDecoded 13 0 baseline $11 decode contracts"); }
             if arg_is(1,"oldDecoded") && ok { print("run oldSnapshot 11 0 baseline $13 contracts"); }
             if arg_is(1,"oldSnapshot") && ok { print("compare oldMatch 12 11"); }
+            if arg_is(1,"oldMatch") && ok == 0 { print("dispatch response trustedPins"); }
             if arg_is(1,"oldMatch") && ok {
                 write("run contracts 11 0 ");
                 if named { write("named "); } else { write("pure "); }
                 write("$2 $1 contracts 0 "); print(budgets[0]);
             }
             if (arg_is(1,"oldSource") || arg_is(1,"oldScan") || arg_is(1,"oldTokens") || arg_is(1,"oldContracts") ||
-                arg_is(1,"oldDecoded") || arg_is(1,"oldSnapshot") || arg_is(1,"oldMatch")) && ok == 0 { problem = 44; }
+                arg_is(1,"oldDecoded") || arg_is(1,"oldSnapshot")) && ok == 0 { problem = 44; }
+            if arg_is(1,"unsupportedPins") { problem = 45; }
+            if arg_is(1,"pinChange") {
+                if compatible { print("run oldCompare 20 0 project pins $29 $17"); }
+                else { print("run oldChange 20 0 project pins $29 $17"); }
+            }
+            if arg_is(1,"oldChange") && ok { print("run newChange 21 0 project pins $0 $1"); }
+            if arg_is(1,"newChange") && ok { print("run protection 29 0 project protect $20 $21 changed"); }
+            if (arg_is(1,"oldChange") || arg_is(1,"newChange")) && ok == 0 { problem = 8; }
             if arg_is(1,"contracts") {
                 if ok { print("run decodedCandidate 13 0 baseline $11 decode contracts"); } else { problem = 8; }
             }
@@ -2162,6 +2171,7 @@ program {
                     if problem == 42 { print("source already has configured examples"); }
                     if problem == 43 { print("protected verification requires --trusted-ref REF"); }
                     if problem == 44 { print("trusted revision does not match the reviewed contracts"); }
+                    if problem == 45 { print("unsupported pinned contract dependency or type"); }
                     if problem == 46 { print("expected --out DIRECTORY"); }
                     if problem == 47 { print("expected --baseline FILE"); }
                     if problem == 48 { print("project builds use gilt.json contracts; --baseline requires a file selection"); }

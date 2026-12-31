@@ -181,6 +181,13 @@
       "kind": "correctness",
       "need": "Allocate the comparison buffer before the loop. The direct compiler rejects growing tables declared inside loops, which blocked driver rebuilds.",
       "test": "scripts/test_self_host.py:test_gilt_project_driver"
+    },
+    {
+      "before": "5b7043fd4f5524a22da90753c0cf483c48dc35465d2eceed02629a98d56d7c3a",
+      "after": "575c435fb21b1c60689d8c48da9dc38270fde3a921aa8c50ae4608fa16c926c0",
+      "kind": "compatibility",
+      "need": "Verify schema 2 snapshots against the Git source before reviewing candidate edits. Check helper definitions, resolved calls, constructors and reachable layouts, then protect induction predicates separately.",
+      "test": "scripts/test_self_host.py:test_versioned_pinned_bindings"
     }
   ]
 }

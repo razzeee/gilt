@@ -1,4 +1,55 @@
 program {
+    if arg_is(1,"trustedPins") || arg_is(1,"candidatePins") {
+        let budget = 0;
+        let first = 1;
+        lines(5) {
+            if first {
+                let i = 0;
+                while i < length { budget = budget*10+byte(i)-48; i = i+1; }
+                first = 0;
+            }
+        }
+        if arg_is(1,"trustedPins") { write("run pinned 20 0 named $18 $17 pinned 0 "); }
+        else { write("run revised 20 0 named $2 $1 pinned 0 "); }
+        print(budget);
+    }
+    if arg_is(1,"pinned") || arg_is(1,"pinJson") || arg_is(1,"pinMap") ||
+       arg_is(1,"revised") || arg_is(1,"revisedJson") || arg_is(1,"revisedMap") ||
+       arg_is(1,"rootTokens") || arg_is(1,"revisedTokens") || arg_is(1,"roots") {
+        if arg_is(2,"0") {
+            if arg_is(1,"pinned") { print("run pinJson 21 0 baseline $20 decode contracts"); }
+            if arg_is(1,"pinJson") { print("run pinMap 20 0 baseline $21 contracts"); }
+            if arg_is(1,"pinMap") { print("compare pinMatch 12 20"); }
+            if arg_is(1,"revised") { print("run revisedJson 21 0 baseline $20 decode contracts"); }
+            if arg_is(1,"revisedJson") { print("run revisedMap 20 0 baseline $21 contracts"); }
+            if arg_is(1,"revisedMap") { print("compare revisedMatch 12 20"); }
+            if arg_is(1,"rootTokens") { print("run revisedTokens 21 0 project pins $0 $1"); }
+            if arg_is(1,"revisedTokens") { print("run roots 29 0 project protect $20 $21 roots"); }
+            if arg_is(1,"roots") { print("dispatch projects protection"); }
+        } else {
+            let cycle = 0;
+            if arg_is(1,"pinned") || arg_is(1,"revised") {
+                lines(26) {
+                    if length && byte(0) == 33 {
+                        cycle = 1;
+                        print("store compareFailed 29");
+                        let i = 0;
+                        while i < length { emit(byte(i)); i = i+1; }
+                        emit(10);
+                    }
+                }
+            }
+            if cycle == 0 { print("dispatch projects unsupportedPins"); }
+        }
+    }
+    if arg_is(1,"pinMatch") {
+        if arg_is(2,"0") { print("dispatch response candidatePins"); }
+        else { print("store compareFailed 29"); print("!trusted revision does not match the reviewed contracts"); }
+    }
+    if arg_is(1,"revisedMatch") {
+        if arg_is(2,"0") { print("run rootTokens 20 0 project pins $29 $17"); }
+        else { print("dispatch projects pinChange"); }
+    }
     if arg_is(1,"compareOld") || arg_is(1,"compareNew") || arg_is(1,"comparePair") ||
        arg_is(1,"compareQuery") || arg_is(1,"compareBase") || arg_is(1,"compareSolve") ||
        arg_is(1,"compareAnswers") || arg_is(1,"compareNext") || arg_is(1,"compareModel") ||
