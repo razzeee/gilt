@@ -438,13 +438,32 @@ test expected { copy(Missing) == Missing }
 
     def test_named_unsupported_proofs(self):
         self.source.write_text("enum Flag { Off, On }\nfn same(x:Flag)->Flag ensures result==x; {x}")
-        for args in (["check", self.source], ["prove", self.source, "--modular"]):
+        for args in (["prove", self.source, "--modular"],):
             result = run(self.tool, *args, "--json")
             self.assertEqual(result.returncode, 2, result)
             report = json.loads(result.stdout)
             self.assertEqual(report["status"], "invalid")
             self.assertEqual(report["diagnostics"][0]["code"], "unsupported-proof")
             self.assertIn("inline", run(self.tool, *args).stderr)
+
+    def test_named_exhaustive_inputs(self):
+        with patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
+            import check_reference
+
+        for name, steps in check_reference.named_checks():
+            for tool in self.review_compilers():
+                with self.subTest(name=name, tool=tool):
+                    step, = steps
+                    self.source.write_text(step.files["input.gilt"])
+                    result = run(tool, *step.command.split(), cwd=self.work)
+                    self.assertEqual(result.returncode, step.code, result)
+                    self.assertEqual(json.loads(result.stdout), step.stdout)
+        for tool in self.review_compilers():
+            result = run(tool, "test", ROOT / "examples/inventory-error.gilt", "--json", check=True)
+            report = json.loads(result.stdout)
+            self.assertEqual(report["tests_passed"], 2)
+            self.assertEqual([(f["name"], f["admitted_inputs"], f["total_inputs"]) for f in report["functions"]],
+                             [("code", 513, 513), ("report", 513, 513)])
 
     def test_inventory_review(self):
         source = ROOT / "examples/inventory-adjust.gilt"
@@ -8972,6 +8991,11 @@ fn empty(x:i8)->Option<u8> {None}
             self.source.write_text("fn keep(x:u64)->u64 {x}")
             self.assertEqual(run(self.tool, *args, cwd=self.work).returncode, 3)
         self.source.write_text("enum Flag { Off, On }\nfn same(x: Flag) -> Flag { x }\n")
+        result = run(self.tool, "--cli-version", "2", "exhaustive", self.source, "--json", cwd=self.work)
+        self.assertEqual(result.returncode, 0, result)
+        row = json.loads(result.stdout)["results"][-1]
+        self.assertEqual((row["total_inputs"], row["admitted_inputs"]), (2, 2))
+        self.source.write_text("fn keep(x:Option<bool>)->Option<bool> {x}")
         result = run(self.tool, "--cli-version", "2", "exhaustive", self.source, "--json", cwd=self.work)
         self.assertEqual(result.returncode, 3, result)
         self.assertEqual(json.loads(result.stdout)["results"][-1]["diagnostic"]["code"], "unsupported-domain")

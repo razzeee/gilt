@@ -717,6 +717,8 @@ program {
             print("- `gilt check FILE` enumerates up to 65,536 inputs before preconditions");
             print("  for bool, u8, i8, u16, i16 and `Option<u8>`. One optional byte has");
             print("  257 inputs: `None` and `Some(0)` through `Some(255)`.");
+            print("  For records, multiply the field counts. For enums, add the payload");
+            print("  counts and count each case without a payload once.");
             print("  `gilt test FILE` also runs examples.");
             print("- `gilt check FILE --json` runs the same exhaustive check as `gilt check FILE`.");
             print("  `gilt check FILE --jsonl` checks types only.");

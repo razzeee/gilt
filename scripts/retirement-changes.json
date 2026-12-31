@@ -205,14 +205,21 @@
     },
     {
       "before": "3a666938e7968636de1a8ded14afcfbf1cce173a26b644d54d7fb09f1c577c15",
-      "after": "71756b2532d317ae9d641e9504c74701cc372379c37c286e49c8624efabde3f4",
+      "after": "ea24f8c7a3fcd9d0174b8810ac170f2d1e3b445769025747ea6b4cfe8ce906ff",
+      "kind": "compatibility",
+      "need": "Enumerate record fields and enum payloads in declaration order. Preserve the exhaustive input limit and report the first failing value.",
+      "test": "scripts/test_self_host.py:test_named_exhaustive_inputs"
+    },
+    {
+      "before": "ea24f8c7a3fcd9d0174b8810ac170f2d1e3b445769025747ea6b4cfe8ce906ff",
+      "after": "83d0e3d047245bb37a4539882ff3a4f503b6a18963e62353a5b0d4cbd38dcb78",
       "kind": "correctness",
       "need": "Return 1 for insufficient modular contracts, replayed counterexamples and failed examples. Keep exit 2 for incomplete proofs.",
       "test": "scripts/test_self_host.py:test_modular_contracts"
     },
     {
-      "before": "71756b2532d317ae9d641e9504c74701cc372379c37c286e49c8624efabde3f4",
-      "after": "e536ddb9061d54822c620661da3c876a7e0a09e5aa177fae34537c81ef26cc77",
+      "before": "83d0e3d047245bb37a4539882ff3a4f503b6a18963e62353a5b0d4cbd38dcb78",
+      "after": "28403c337a123a8674b823512006c27f289e6cd351cda37fa105d91af616ec1c",
       "kind": "correctness",
       "need": "Return 1 when a modular proof rejects a changed contract against a source or JSON baseline.",
       "test": "scripts/test_self_host.py:test_driver_modular_recheck"

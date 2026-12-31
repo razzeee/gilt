@@ -2127,8 +2127,7 @@ program {
         }
     }
     if arg_is(1,"tokens") && obligation == 0 {
-        if named && exhaustive { print("dispatch response namedProof"); }
-        else { if ok && prove == 0 {
+        if ok && prove == 0 {
             write("run translated 3 0 ");
             if named { write("named "); } else { write("pure "); }
             write("$11 $1 ");
@@ -2136,7 +2135,7 @@ program {
             if exhaustive { write("exhaustive 0 "); }
             if samples { write("samples 0 "); }
             print(budgets[0]);
-        } else { if ok == 0 { error = 3; } } }
+        } else { if ok == 0 { error = 3; } }
     }
     if arg_is(1,"translated") {
         if ok {
