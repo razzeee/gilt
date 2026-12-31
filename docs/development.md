@@ -108,6 +108,11 @@ discovery must pass `test_native_backend_refusals`, `test_native_c_sharedlib`,
 `scripts/test_self_host.py`. The LLVM cases require Clang. These results
 cover only the tested revision and architecture.
 
+Three more Linux x86-64 cases check multiple inputs, signed argument
+limits and tagged matches. Run `test_linux_llvm_scalar_calls`,
+`test_linux_c_scalar_calls` and `test_linux_llvm_tagged_matches` in
+`scripts/test_self_host.py`. The LLVM cases require Clang.
+
 The macOS cases in `additional_checks` cover target selection, project
 builds, both Mach-O executables and the Apple silicon dylib. Run
 `test_macos_targets`, `test_macos_project`, `test_macos_direct_executables`

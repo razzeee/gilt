@@ -306,6 +306,9 @@ native sharedlib direct available ld
 native sharedlib c available gcc
 native exe llvm available clang, available ld.bfd
 native sharedlib llvm available clang, available ld.bfd
+macos-arm64 exe direct available clang, available ld64.lld
+macos-x86_64 exe direct available clang, available ld64.lld
+macos-arm64 sharedlib llvm available clang, missing ld64.lld
 native module unsupported
 web module javascript available node
 web exe unsupported
@@ -314,6 +317,7 @@ wasm exe unsupported
 """
         routes = check_support.advertised("installed", listing)
         self.assertEqual(routes["native object direct"], "available")
+        self.assertEqual(routes["macos-arm64 sharedlib llvm"], "missing")
         self.assertEqual(check_support.INSTALLED_ALL["all --emit object"], ("native object direct",))
         self.assertEqual(routes["wasm module c"], "missing")
         self.assertEqual(routes["web exe"], "unsupported")

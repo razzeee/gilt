@@ -45,6 +45,84 @@ def check_stage(stage):
 
 
 class SelfHost(BrowserCases, PackageRelease, unittest.TestCase):
+    @unittest.skipUnless(platform.machine() == "x86_64" and sys.platform == "linux" and shutil.which("clang"),
+                         "requires Linux x86-64 and Clang")
+    def test_linux_llvm_tagged_matches(self):
+        reviewed = """fn flip(x:Result<u8,u64>)->Result<u64,u8> {
+    match x { Err(n) => Ok(n), Ok(b) => Err(b) }
+}
+fn fallback(x:Option<bool>)->Result<bool,u8> {
+    match x { None => Err(42), Some(b) => Ok(b) }
+}
+fn clear(x:Option<u8>)->Option<u8> {match x {Some(n)=>None, None=>Some(5)}}
+"""
+        self.trusted.write_text(reviewed)
+        self.source.write_text(reviewed)
+        self.check_shared_client("llvm", ["gilt_abi_version", "gilt_v1_clear", "gilt_v1_fallback", "gilt_v1_flip"], """
+#include <string.h>
+typedef gilt_tagged_v1 value;
+int main(void) {
+    value out = {1,{0},17}, before = out;
+    if (gilt_abi_version() != 1) return 1;
+    if (gilt_v1_flip((value){0,{0},256}, &out) != 1 || memcmp(&out,&before,16)) return 2;
+    if (gilt_v1_fallback((value){1,{0},2}, &out) != 1 || memcmp(&out,&before,16)) return 3;
+    if (gilt_v1_fallback((value){0}, &out) || memcmp(&out,&(value){1,{0},42},16)) return 4;
+    if (gilt_v1_fallback((value){1,{0},1}, &out) || out.tag || out.payload != 1) return 5;
+    if (gilt_v1_flip((value){1,{0},UINT64_MAX}, &out) || out.tag || out.payload != UINT64_MAX) return 6;
+    for (int i = 0; i < 256; ++i) {
+        if (gilt_v1_flip((value){0,{0},i}, &out) || out.tag != 1 || out.payload != i) return 7;
+        if (gilt_v1_clear((value){1,{0},i}, &out) || memcmp(&out,&(value){0},16)) return 8;
+    }
+    return gilt_v1_clear((value){0}, &out) || out.tag != 1 || out.payload != 5;
+}
+""")
+
+    @unittest.skipUnless(platform.machine() == "x86_64" and sys.platform == "linux", "requires Linux x86-64")
+    def test_linux_c_scalar_calls(self):
+        reviewed = """fn difference(a:i8,b:i8)->i16 {convert<i16>(a)-convert<i16>(b)}
+fn divide(a:u64,b:u64)->u64 requires b>0; {a/b}
+fn c_v1_divide(x:u64)->u64 {divide(x,2)}
+"""
+        self.trusted.write_text(reviewed)
+        self.source.write_text(reviewed)
+        self.check_shared_client("c", ["gilt_c_v1_c_v1_divide", "gilt_c_v1_difference", "gilt_c_v1_divide"], """
+int main(void) {
+    int64_t delta = 9;
+    uint64_t out = 17;
+    if (gilt_c_v1_difference(-129,0,&delta) != 1 || delta != 9) return 1;
+    if (gilt_c_v1_difference(0,128,&delta) != 1 || delta != 9) return 2;
+    if (gilt_c_v1_divide(1,1,0) != 1) return 3;
+    if (gilt_c_v1_divide(1,0,&out) != 3 || out != 17) return 4;
+    if (gilt_c_v1_divide(UINT64_MAX,3,&out) || out != 6148914691236517205ULL) return 5;
+    if (gilt_c_v1_c_v1_divide(19,&out) || out != 9) return 7;
+    for (int a = -128; a <= 127; ++a)
+        for (int b = -128; b <= 127; ++b)
+            if (gilt_c_v1_difference(a,b,&delta) || delta != a-b) return 6;
+    return 0;
+}
+""")
+
+    @unittest.skipUnless(platform.machine() == "x86_64" and sys.platform == "linux" and shutil.which("clang"),
+                         "requires Linux x86-64 and Clang")
+    def test_linux_llvm_scalar_calls(self):
+        reviewed = """fn gap(a:u8,b:u8)->u8 {if a>b {a-b} else {b-a}}
+fn near(a:u8,b:u8)->bool {gap(a,b)<3}
+fn adjust(a:i8,b:i8)->i16 {convert<i16>(a)+convert<i16>(b)}
+fn quotient(a:u64,b:u64)->u64 {if b==0 {0} else {a/b}}
+"""
+        self.trusted.write_text(reviewed)
+        self.source.write_text(reviewed)
+        run(self.tool, "build", self.source, "--baseline", self.trusted, "--backend",
+            "llvm", "--out", self.out, "--json", check=True, env=dict(os.environ, CC="/bin/false"))
+        rebuilt = self.work / "rebuilt"
+        run("clang", "-O0", self.out / "program.ll", "-o", rebuilt, check=True)
+        for binary in (self.out / "program", rebuilt):
+            valid = f"0 1 255\n0 12 3\n1 2 4\n1 3 6\n2 -128 -128\n3 {MAX} 2\n"
+            for bad, status in (("", 0), ("0 1", 4), ("2 0 128", 4), ("3 1 -1", 4)):
+                result = run(binary, input=valid + bad)
+                self.assertEqual((result.returncode, result.stdout),
+                                 (status, "254\n9\n1\n0\n-256\n9223372036854775807\n"))
+
     def test_stage_compacts_long_variable_names(self):
         long_name = "input_" + "a" * 64
         self.source.write_text(
@@ -217,7 +295,11 @@ int call(uint8_t x, uint8_t *out) {
     def test_native_backend_refusals(self):
         for backend, emit, source in (
                 ("llvm", "exe", "fn lower(x:u8)->u8 requires x>0; ensures result==x; {x}"),
+                ("llvm", "exe", "fn echo(x:Option<u8>)->Option<u8> {x}"),
                 ("llvm", "sharedlib", "fn echo(x:u8)->u8 ensures result==x; {x}"),
+                ("llvm", "sharedlib", "fn pick(x:Option<u8>,y:Option<u8>)->Option<u8> {y}"),
+                ("llvm", "sharedlib", "fn swap(x:Option<u8>)->Option<u8> "
+                 "{match x {Some(n)=>Some(255-n), None=>None}}"),
                 ("c", "sharedlib", "fn maybe(x:Option<u8>)->Option<u8> {x}")):
             with self.subTest(backend=backend, emit=emit):
                 self.trusted.write_text(source)
