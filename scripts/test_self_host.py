@@ -438,13 +438,39 @@ test expected { copy(Missing) == Missing }
 
     def test_named_unsupported_proofs(self):
         self.source.write_text("enum Flag { Off, On }\nfn same(x:Flag)->Flag ensures result==x; {x}")
-        for args in (["prove", self.source, "--modular"],):
-            result = run(self.tool, *args, "--json")
-            self.assertEqual(result.returncode, 2, result)
-            report = json.loads(result.stdout)
-            self.assertEqual(report["status"], "invalid")
-            self.assertEqual(report["diagnostics"][0]["code"], "unsupported-proof")
-            self.assertIn("inline", run(self.tool, *args).stderr)
+        solver = self.work / "solver"
+        solver.write_text("#!/bin/sh\ncat >/dev/null\necho unknown\n")
+        solver.chmod(0o700)
+        refused = run(self.tool, "prove", self.source, "--modular", "--json",
+                      env=dict(os.environ, GILT_Z3=str(solver)))
+        self.assertEqual(refused.returncode, 2, refused)
+        self.assertEqual(json.loads(refused.stdout)["status"], "incomplete")
+        self.assertIn("unknown", refused.stdout)
+
+    def test_named_modular_contracts(self):
+        helper = "fn helper(x:Flag)->Flag ensures result==x; {x}"
+        source = ("enum Flag { Off, On }\nfn same(x:Flag)->Flag ensures result==x; {helper(x)}\n" + helper)
+        for tool in self.review_compilers():
+            for body, error in ((helper, None), (helper.replace("ensures result==x; ", ""), "contract-insufficient"),
+                                (helper.replace("{x}", "{Off}"), "counterexample")):
+                self.source.write_text(source.replace(helper, body))
+                with self.subTest(tool=tool, error=error):
+                    result = run(tool, "prove", self.source, "--modular", "--json")
+                    self.assertEqual(result.returncode, int(bool(error)), result)
+                    report = json.loads(result.stdout)
+                    self.assertEqual(report["proof_mode"], "modular")
+                    self.assertEqual(report["status"], "failed" if error else "passed")
+                    if error:
+                        issue = next(d for d in report["diagnostics"]
+                                     if d.get("code") == "contract-insufficient" or "counterexample" in d)
+                        if error == "contract-insufficient":
+                            self.assertEqual(issue["code"], error)
+                        else:
+                            self.assertEqual(issue["expression"] if tool == self.tool else
+                                             self.source.read_text()[issue["start"]:issue["end"]], "result==x")
+                            self.assertEqual(issue["counterexample"]["x"], "On" if tool == self.tool else
+                                             {"case": "On", "payload": None})
+            run(tool, "prove", ROOT / "examples/inventory-adjust.gilt", "--modular", check=True)
 
     def test_named_exhaustive_inputs(self):
         with patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):

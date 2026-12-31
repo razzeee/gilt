@@ -748,8 +748,9 @@ program {
             print("  Run `gilt baseline FILE --pin-dependencies --out TRUSTED.json` on");
             print("  reviewed code to pin the helpers called by contracts.");
             print("  For records and enums, keep the reviewed field order, case order and");
-            print("  payload types. Inline proofs replay counterexamples and report the");
-            print("  failing expression and input. Use a separate reviewed");
+            print("  payload types. Use `--modular` to prove callers against their helpers'");
+            print("  contracts. Both modes replay counterexamples and report the failing");
+            print("  expression and input. Use a separate reviewed");
             print("  source as the baseline to pin tests too.");
             print("  Put z3 on PATH or set GILT_Z3. Inline JSON and witness hashes need");
             print("  sha256sum. A timeout, unknown answer or inconclusive check leaves");
@@ -780,8 +781,7 @@ program {
     let exhausted = arg_is(1,"exhausted");
     let module = arg_is(1,"moduleBackend") || arg_is(1,"moduleEmit");
     let backend = arg_is(1,"badBackend") || arg_is(1,"moduleBackend") || arg_is(1,"objectBackend") || arg_is(1,"staticBackend");
-    let named = arg_is(1,"namedProof");
-    let proof = arg_is(1,"badProof") || arg_is(1,"validationScope") || named;
+    let proof = arg_is(1,"badProof") || arg_is(1,"validationScope");
     if usage || exhausted || module || backend || proof || arg_is(1,"badCommand") ||
        arg_is(1,"badOption") || arg_is(1,"badTarget") || arg_is(1,"badEmit") || arg_is(1,"badLimit") {
         let structured = 0;
@@ -818,8 +818,7 @@ program {
         if module { write("use --target web or --target wasm with --emit module and no native backend"); }
         if arg_is(1,"objectBackend") { write("--emit object requires --backend direct"); }
         if arg_is(1,"staticBackend") { write("--emit staticlib requires --backend direct"); }
-        if named { write("records and enums require an inline proof. Run gilt prove SOURCE without --modular"); }
-        if (named || exhausted || module || arg_is(1,"badCommand") || arg_is(1,"badLimit") ||
+        if (exhausted || module || arg_is(1,"badCommand") || arg_is(1,"badLimit") ||
             arg_is(1,"validationScope") || arg_is(1,"objectBackend") || arg_is(1,"staticBackend")) == 0 {
             if arg_is(4,"build") { write("expected build (SOURCE --baseline FILE | --source ID [--trusted-ref REF]) --out DIR [--target native|web|wasm|all]... [--backend c|direct|llvm] [--emit exe|object|staticlib|sharedlib|module] [--require-replay FILE [--replay-timeout-ms N]] [--require-translation-validation [--translation-timeout-ms N]] [--json]"); }
             if arg_is(4,"baseline") { write("expected SOURCE --out FILE"); }
@@ -1509,7 +1508,7 @@ program {
             }
             pos = pos+length+1;
         }
-        let replayed = arg_is(7,"counterexample");
+        let replayed = arg_is(7,"counterexample") || arg_is(7,"named-counterexample");
         let insufficient = arg_is(7,"contract-insufficient");
         let incomplete = arg_is(7,"incomplete");
         let unsupported = arg_is(7,"proof") && start[2] >= 2 && text[0] == 33 && text[1] == 32;
@@ -1579,7 +1578,7 @@ program {
                     }
                     i = i+2; c = text[i];
                 }
-                if field == 4 && c == 58 && arg_is(7,"named") == 0 { c = 32; } else {
+                if field == 4 && c == 58 && arg_is(7,"named") == 0 && arg_is(7,"named-counterexample") == 0 { c = 32; } else {
                     if field == 4 && human == 0 && (c == 61 || c == 32) {
                         emit(34);
                         if float { emit(125); float = 0; }

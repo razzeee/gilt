@@ -45,8 +45,12 @@ program {
     let interface = arg_is(3,"header");
     let entries_mode = arg_is(3,"entries");
     let native = shared || interface || entries_mode;
-    let smt = arg_is(3,"smt") || arg_is(3,"proof");
-    let locations = arg_is(3,"locations");
+    let modular = arg_is(3,"modular");
+    let reachable_query = arg_is(3,"admission");
+    let single = modular || reachable_query || arg_is(3,"concrete");
+    let smt = single || arg_is(3,"smt") || arg_is(3,"proof");
+    let ordered = arg_is(3,"modular-locations");
+    let locations = ordered || arg_is(3,"locations");
     let summary = arg_is(3,"proof-summary");
     let admission = arg_is(3,"expected");
     let baseline = arg_is(3,"baseline");
@@ -537,7 +541,7 @@ program {
         }
         let sequence = 0;
         let translate = 0;
-        let passes = 1+smt;
+        let passes = 1+(smt || ordered);
         let row = 0;
         let distinct = 0;
         if baseline {
@@ -596,7 +600,7 @@ program {
         let definitions = 0;
         let bindings = 0;
         while declarations || f < functions {
-        if translate { f = order[sequence]; }
+        if translate || (ordered && passes == 0) { f = order[sequence]; }
         let review = 0;
         if f < functions { review = contracts && definitions == 0 && word[header[f]-1] == fn_kw; }
         let limit = body_uses[f];
@@ -884,7 +888,7 @@ program {
                 if test == 0 { print("sat"); }
                 print("unsat");
             }
-            if locations {
+            if locations && passes == 0 {
                 let k = test;
                 while k < 2 {
                     let r = body;
@@ -909,7 +913,14 @@ program {
                 }
             }
             let lets = 0;
+            let abstract = modular && f != arg(4) && test == 0;
             if translate {
+                if abstract {
+                    write("(declare-fun result"); write(f); write(" (");
+                    let j = offset[f];
+                    while j < offset[f+1] { write(" Int"); j = j+1; }
+                    print(") Int)");
+                }
                 write("(define-fun f"); write(f); write(" ((dummy R)");
                 let i = offset[f];
                 while i < offset[f+1] { write("(a"); write(i); write(" R)"); i = i+1; }
@@ -920,7 +931,7 @@ program {
                     write(" (valid"); write(param_type[i]); write(" a"); write(i); write(")");
                     i = i+1;
                 }
-                print(")) (pre (num 1)) (post (num 1)))");
+                print(")) (pre (num 1)) (post (num 1)) (assumptions true))");
             }
             if identities && test {
                 let i = 0;
@@ -1512,7 +1523,17 @@ program {
                     }
                     print("memcpy(out,v0,sizeof v0);return 0;}");
                 }
-                if translate {
+                if translate && abstract && step == 1 {
+                    write("(let ((result (num ");
+                    if offset[f] < offset[f+1] { emit(40); }
+                    write("result"); write(f);
+                    let j = offset[f];
+                    while j < offset[f+1] { write(" (val a"); write(j); write(")"); j = j+1; }
+                    if offset[f] < offset[f+1] { emit(41); }
+                    print(")))");
+                    lets = lets+1;
+                }
+                if translate && (abstract == 0 || step != 1) {
                     n = 0;
                     cursor[0] = 0;
                     while n < nodes {
@@ -1588,6 +1609,10 @@ program {
                             } } } } } }
                             print("))");
                             lets = lets+1;
+                            if modular && code == 2 {
+                                write("(let ((assumptions (and assumptions (given v"); write(n); print("))))");
+                                lets = lets+1;
+                            }
                             if n { n = parent[n]; } else { n = nodes; }
                         }
                     }
@@ -1713,9 +1738,17 @@ program {
             }
             if review { write("}"); }
             if translate {
-                write("(finish domain pre result post)");
+                if abstract {
+                    write("(mk (val result) (and domain (holds pre)) true true (and assumptions ");
+                    write("(=> (and domain (holds pre)) (and (valid"); write(returns[f]); write(" result) (holds post)))))");
+                } else {
+                    if modular { write("(let ((out (finish domain pre result post))) (keep out (safe out) (defined out) (admitted out) assumptions))"); }
+                    else { write("(finish domain pre result post)"); }
+                }
+            }
+            if translate || (ordered && passes == 0) {
                 while lets { write(")"); lets = lets-1; }
-                print("))");
+                if translate { print("))"); }
                 sequence = sequence+1;
                 f = sequence;
             } else { f = f+1; }
@@ -1755,7 +1788,7 @@ program {
             print("}");
         }
         calls[functions] = edges;
-        if translate == 0 {
+        if translate == 0 && (ordered == 0 || passes) {
         depth = 0;
         pending = 1;
         while pending && depth <= 64 {
@@ -1779,7 +1812,7 @@ program {
         assert(pending == 0);
         }
         if passes {
-            translate = 1;
+            translate = smt;
             let level = 0;
             let k = 0;
             while k < functions {
@@ -1790,9 +1823,9 @@ program {
                 }
                 level = level+1;
             }
-            print("(define-fun size0 () Int 1)");
+            if smt { print("(define-fun size0 () Int 1)"); }
             level = 0;
-            while level <= 128 {
+            while smt && level <= 128 {
                 t = 1;
                 while t < types {
                     if (t <= 9 || t >= 16) && height[t] == level {
@@ -1984,7 +2017,7 @@ program {
                 }
                 emit(10);
             }
-            if smt && (test == 0 || arg_is(3,"smt")) {
+            if smt && (test == 0 || arg_is(3,"smt")) && (single == 0 || f == arg(4)) {
                 print("(push)");
                 let i = offset[f];
                 while i < offset[f+1] {
@@ -2000,11 +2033,11 @@ program {
                 print("))");
                 if test { print("(assert (not (holds answer)))"); }
                 else {
-                    print("(push)");
-                    print("(assert (admitted answer))");
-                    print("(check-sat)");
-                    print("(pop)");
-                    print("(assert (or (not (defined answer)) (and (admitted answer) (not (safe answer)))))");
+                    if single == 0 { print("(push)"); }
+                    if single == 0 || reachable_query { print("(assert (admitted answer))"); }
+                    if single == 0 { print("(check-sat)"); print("(pop)"); }
+                    if modular { print("(assert (given answer))"); }
+                    if reachable_query == 0 { print("(assert (or (not (defined answer)) (and (admitted answer) (not (safe answer)))))"); }
                 }
                 print("(check-sat)");
                 print("(pop)");
