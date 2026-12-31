@@ -12,6 +12,8 @@ SOURCE = ("fn caller(x:u8)->u8 ensures result==x; {pick(x)}\n"
 WEAK = SOURCE.replace("ensures result==x; {x}", "ensures true; {x}", 1)
 BROKEN = SOURCE.replace("{x}", "{if x==255 {0} else {x}}", 1)
 REPAIR = BROKEN.replace("{0}", "{255}")
+BLOCKED = {"code": "dependency-unverified", "start": 40, "end": 47,
+           "message": "`caller` depends on a function whose proof did not pass"}
 NAMES = ("caller", "pick", "other")
 CONTRACT = installed_builds.CONTRACT | {
     "functions": dict.fromkeys(NAMES, installed_builds.CONTRACT["functions"]["identity"])}
@@ -80,7 +82,7 @@ def report(text, source, baseline, modular, production=False):
                    "start": 75, "end": 84, "counterexample": {"x": 255},
                    "branch": {"guard": {"start": 90, "end": 96}, "condition": True,
                               "selected": {"start": 98, "end": 99}, "result": 0}}
-        return diagnostics == [failure, failure]
+        return diagnostics == [failure, BLOCKED if modular else failure]
     return diagnostics == [{"source": "edit.gilt", "message": "counterexample: "+name,
                             "start": start, "end": end, "expression": expr, "function": name,
                             "code": "counterexample", "counterexample": {"x": "255"}}
@@ -122,11 +124,23 @@ def proof(Step, source, modular, baseline, stream, cached=False, shared=False):
         start, end, expr = (40, 47, "pick(x)") if weak else (75, 84, "result==x")
         diagnostic = {"source": "edit.gilt", "message": message, "start": start, "end": end,
                       "expression": expr, "function": "caller" if weak else "pick", "code": message.split(":")[0]}
+        functions = [{"name": "pick", "status": "verified" if weak else "failed"},
+                     {"name": "caller", "status": "inconclusive" if weak else "blocked"},
+                     {"name": "other", "status": "verified"}]
+        diagnostics = [diagnostic]
         if not weak:
             diagnostic["counterexample"] = {"x": "255"}
-        stdout = {"status": "failed", "proof_mode": "modular", "diagnostics": [diagnostic]} if stream else ""
-        stderr = "" if stream else f"gilt: edit.gilt: {message} at bytes {start}..{end}: {expr}\n" + (
-            "" if weak else "x=255\n")
+            functions[1].update(non_vacuity="not-run", counterexample_query="not-run", counterexample_replayed=False)
+            diagnostics.append(BLOCKED | {"source": "edit.gilt", "expression": "pick(x)", "function": "caller"})
+        stdout = {"status": "failed", "proof_mode": "modular", "functions": functions,
+                  "diagnostics": diagnostics} if stream else ""
+        stderr = ""
+        if not stream:
+            stderr = "".join(f"{f['name']}: {f['status']}\n" for f in functions)
+            stderr += f"gilt: edit.gilt: {message} at bytes {start}..{end}: {expr}\n"
+            if not weak:
+                stderr += ("x=255\ngilt: edit.gilt: error[dependency-unverified]: "
+                           f"{BLOCKED['message']} at bytes 40..47: pick(x)\n")
     else:
         stdout = ""
         stderr = ("((x0 255))\ngilt: edit.gilt: counterexample: pick at bytes 75..84: result==x\nx=255\n"
@@ -138,6 +152,12 @@ def proof(Step, source, modular, baseline, stream, cached=False, shared=False):
         if passed:
             return all(f"{name}: verified (admitted input exists: sat; violation exists: unsat)" in text
                        for name in NAMES) and "passed; 0 tests passed; Z3" in text
+        if modular and source == BROKEN:
+            return (text.count("error[") == 2 and text.count("counterexample:") == 1
+                    and "error[postcondition]: postcondition of `pick` does not hold" in text
+                    and 'counterexample: {"x":255}' in text and "edit.gilt:2:27" in text
+                    and f"error[dependency-unverified]: {BLOCKED['message']}" in text
+                    and "edit.gilt:1:41" in text and "failed; 0 tests passed;" in text)
         expected = ("error[contract-changed]" if baseline else "error[contract-insufficient]") if source == WEAK else (
             'counterexample: {"x":255}')
         return expected in text and "failed; 0 tests passed;" in text
@@ -151,7 +171,7 @@ def cases(Step):
         flags = " --modular" if modular else ""
         baseline = BASES.get(kind, "")
         label = " --baseline " + kind if kind else ""
-        sources = ([WEAK] if baseline or modular else []) + ([BROKEN] if not modular else []) + [SOURCE]
+        sources = ([WEAK] if baseline or modular else []) + ([BROKEN] if baseline or not modular else []) + [SOURCE]
         if kind != "SOURCE":
             shared = f"prove FILE{flags}" + (" --baseline FILE" if kind else "") + stream
             steps = [proof(Step, s, modular, baseline, stream, shared=True) for s in sources]
