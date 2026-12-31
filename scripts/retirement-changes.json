@@ -195,6 +195,20 @@
       "kind": "correctness",
       "need": "Include the reviewed schema 2 definitions and bindings in offline guidance.",
       "test": "scripts/test_self_host.py:test_driver_help_and_targets"
+    },
+    {
+      "before": "a14f6d8466be5604f9321fc8020ece4c44a1920c6af47fb0cf4b33716d0af899",
+      "after": "a6050375bf71de08a2087459b92994020f2c71489a1082877199d9ea761c7ba7",
+      "kind": "correctness",
+      "need": "Return 1 for insufficient modular contracts, replayed counterexamples and failed examples. Keep exit 2 for incomplete proofs.",
+      "test": "scripts/test_self_host.py:test_modular_contracts"
+    },
+    {
+      "before": "a6050375bf71de08a2087459b92994020f2c71489a1082877199d9ea761c7ba7",
+      "after": "07e571772c4f0a19ce06654d85f8f031ba18806673f4ed173a96b36d3852af5c",
+      "kind": "correctness",
+      "need": "Return 1 when a modular proof rejects a changed contract against a source or JSON baseline.",
+      "test": "scripts/test_self_host.py:test_driver_modular_recheck"
     }
   ]
 }

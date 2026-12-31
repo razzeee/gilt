@@ -398,7 +398,7 @@ test expected { copy(Missing) == Missing }
                     if mode == "modular":
                         args.append("--modular")
                     result = run(self.tool, *args, "--json")
-                    self.assertEqual(result.returncode, 0 if status == "passed" else 1 + (mode == "modular"))
+                    self.assertEqual(result.returncode, 0 if status == "passed" else 1)
                     report = json.loads(result.stdout)
                     self.assertEqual(report["status"], status)
                     if mode == "exhaustive":
@@ -417,7 +417,7 @@ test expected { copy(Missing) == Missing }
         self.assertEqual((function["admitted_inputs"], function["total_inputs"]), (255, 256))
         for flags in ([], ["--modular"]):
             rejected = run(self.tool, "prove", self.source, "--baseline", self.trusted, *flags, "--json")
-            self.assertNotEqual(rejected.returncode, 0)
+            self.assertEqual(rejected.returncode, 1)
             self.assertEqual(json.loads(rejected.stdout)["diagnostics"][0]["expression"], "x<255")
         self.assertEqual(self.trusted.read_text(), reviewed)
 
@@ -1222,7 +1222,7 @@ fn adjust(x: Reading) -> Reading
 
         source.write_text("fn bad(x:Option<u64>)->u64 { match x { Some(n)=>n+1, None=>0 } }")
         failed = run(driver, "prove", source, "--modular", "--json", **context)
-        self.assertEqual(failed.returncode, 2)
+        self.assertEqual(failed.returncode, 1)
         error, = json.loads(failed.stdout)["diagnostics"]
         self.assertEqual(error["counterexample"], {"x": f"1 {MAX}"})
         self.assertEqual(error["expression"], "match x { Some(n)=>n+1, None=>0 }")
@@ -11126,18 +11126,24 @@ manifest.write_text(json.dumps(report))
         for tool in (self.tool, self.reference()):
             self.source.write_text(weak)
             run(tool, "prove", self.source, check=True)
-            failed = run(tool, "prove", self.source, "--modular", "--json")
-            self.assertNotEqual(failed.returncode, 0)
-            failure = json.loads(failed.stdout)
-            self.assertEqual(failure["status"], "failed")
-            self.assertNotIn("counterexample", failure["diagnostics"][0])
-            self.assertEqual(failure["diagnostics"][0]["code"], "contract-insufficient")
-            if tool == self.tool:
-                human = run(tool, "prove", self.source, "--modular")
-                self.assertIn("contract-insufficient", human.stderr)
-                self.assertIn("invariant", human.stderr)
+            args = (tool, "prove", self.source, "--modular")
+            with self.subTest(tool=tool, output="json"):
+                failed = run(*args, "--json")
+                self.assertEqual(failed.returncode, 1, failed)
+                failure = json.loads(failed.stdout)
+                self.assertEqual(failure["status"], "failed")
+                self.assertNotIn("counterexample", failure["diagnostics"][0])
+                self.assertEqual(failure["diagnostics"][0]["code"], "contract-insufficient")
+            with self.subTest(tool=tool, output="human"):
+                human = run(*args)
+                self.assertEqual(human.returncode, 1, human)
+                message = human.stderr if tool == self.tool else human.stdout
+                self.assertIn("contract-insufficient", message)
+                self.assertIn("invariant", message)
+                self.assertNotIn("counterexample:", message)
             self.source.write_text(weak.replace("result <= 1", "result == 0"))
-            run(tool, "prove", self.source, "--modular", check=True)
+            run(*args, check=True)
+            self.assertEqual(json.loads(run(*args, "--json", check=True).stdout)["status"], "passed")
 
     def test_modular_reviewed_caller_edits(self):
         self.trusted.write_text("fn caller(x:u8)->u8 ensures result==x; { x } "
@@ -11161,7 +11167,7 @@ manifest.write_text(json.dumps(report))
                 self.assertEqual(cached.returncode, clean.returncode)
                 report = json.loads(cached.stdout)
                 if reason:
-                    self.assertEqual(clean.returncode, 2)
+                    self.assertEqual(clean.returncode, 1)
                     self.assertEqual(cached.stdout, clean.stdout)
                     problem, = report["diagnostics"]
                     self.assertIn(reason, problem["message"])
@@ -11185,7 +11191,7 @@ manifest.write_text(json.dumps(report))
         flags = ("--modular", "--baseline", self.trusted)
         clean = run(self.tool, "prove", edit, *flags, "--json")
         cached = run(self.tool, "prove", self.source, *flags, "--recheck", edit, "--json")
-        self.assertEqual((clean.returncode, cached.returncode), (2, 2))
+        self.assertEqual((clean.returncode, cached.returncode), (1, 1))
         self.assertEqual(clean.stdout, cached.stdout)
         problem = json.loads(clean.stdout)["diagnostics"][0]
         self.assertEqual(problem["source"], str(edit))
@@ -11193,11 +11199,12 @@ manifest.write_text(json.dumps(report))
         self.assertEqual(problem["counterexample"], {"x": str(MAX)})
         self.assertEqual(problem["expression"], "result == x")
         human = run(self.tool, "prove", edit, *flags)
+        self.assertEqual(human.returncode, 1)
         self.assertIn(f"x={MAX}", human.stderr)
         self.assertIn(f"{edit}: ", human.stderr)
         self.assertIn("caller", human.stderr)
         reference = run(self.reference(), "prove", edit, "--modular", "--json")
-        self.assertNotEqual(reference.returncode, 0)
+        self.assertEqual(reference.returncode, 1)
         self.assertEqual(json.loads(reference.stdout)["diagnostics"][0]["counterexample"], {"x": MAX})
 
     def test_driver_modular_recheck(self):
@@ -11219,15 +11226,17 @@ manifest.write_text(json.dumps(report))
             self.assertEqual(json.loads(run(*args, "--baseline", baseline, check=True).stdout), passed)
             edit.write_text(source.replace("ensures result==x;", "ensures true;"))
             rejected = run(*args, "--baseline", baseline)
-            self.assertEqual(rejected.returncode, 2, rejected)
+            self.assertEqual(rejected.returncode, 1, rejected)
             self.assertIn("contract", json.loads(rejected.stdout)["diagnostics"][0]["message"])
             edit.write_text(source)
         for replacement, code in (("ensures true; {x}", "contract-insufficient"),
                                   ("ensures result==x; {0}", "counterexample")):
             edit.write_text(source.replace("ensures result==x; {x}", replacement))
             failed = run(*args)
-            self.assertEqual(failed.returncode, 2, failed)
-            self.assertEqual(failed.stdout, run(driver, "prove", edit, *flags).stdout)
+            self.assertEqual(failed.returncode, 1, failed)
+            clean = run(driver, "prove", edit, *flags)
+            self.assertEqual(clean.returncode, 1, clean)
+            self.assertEqual(failed.stdout, clean.stdout)
             problem, = json.loads(failed.stdout)["diagnostics"]
             self.assertEqual(problem["code"], code)
             self.assertEqual(problem["source"], str(edit))
@@ -11235,7 +11244,7 @@ manifest.write_text(json.dumps(report))
     def test_modular_false_example(self):
         self.source.write_text("fn one()->u8 {1} test passes { true } test wrong { 1 == 2 }")
         failed = run(self.tool, "prove", self.source, "--modular", "--json")
-        self.assertEqual(failed.returncode, 2)
+        self.assertEqual(failed.returncode, 1)
         problem, = json.loads(failed.stdout)["diagnostics"]
         self.assertEqual(problem["expression"], "1 == 2")
         self.assertIn("wrong", problem["message"])
@@ -11255,7 +11264,7 @@ manifest.write_text(json.dumps(report))
             with self.subTest(program=program):
                 self.source.write_text(program)
                 failed = run(self.tool, "prove", self.source, "--modular", "--json")
-                self.assertEqual(failed.returncode, 2)
+                self.assertEqual(failed.returncode, 1)
                 problem = json.loads(failed.stdout)["diagnostics"][0]
                 self.assertEqual(problem["code"], "counterexample", problem)
                 self.assertEqual(problem["counterexample"], inputs)
