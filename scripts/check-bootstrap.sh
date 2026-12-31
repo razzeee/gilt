@@ -62,6 +62,13 @@ set -- \
     scripts.test_self_host.SelfHost.test_installed_counterexample \
     scripts.test_self_host.SelfHost.test_installed_unsupported_scalar_ranges \
     scripts.test_self_host.SelfHost.test_driver_web_integers \
+    scripts.test_self_host.SelfHost.test_browser_byte_calls \
+    scripts.test_self_host.SelfHost.test_browser_scalar_gate \
+    scripts.test_self_host.SelfHost.test_browser_record_gate \
+    scripts.test_self_host.SelfHost.test_browser_demo \
+    scripts.test_self_host.SelfHost.test_browser_views \
+    scripts.test_self_host.SelfHost.test_browser_scalar_views \
+    scripts.test_self_host.SelfHost.test_browser_offline \
     scripts.test_self_host.SelfHost.test_driver_web_integer_parameters \
     scripts.test_self_host.SelfHost.test_driver_web_integer_proof_preserves_output \
     scripts.test_self_host.SelfHost.test_driver_web_integer_operations \

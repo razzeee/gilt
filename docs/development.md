@@ -840,10 +840,12 @@ timing or parallel workers.
 
 ## Browser form events
 
-With `playwright-core` available to Node and its Chromium installed, run:
+Build a standalone compiler with `scripts/dev build stage` or set `GILT_DRIVER`
+to the absolute path of an existing stage's `gilt-driver`. With Z3 on `PATH`,
+`playwright-core` available to Node and its Chromium installed, run:
 
 ```sh
-gilt build examples/transfer.gilt --baseline examples/transfer.contracts.json \
+scripts/gilt-web build examples/transfer.gilt --baseline examples/transfer.contracts.json \
   --target web --view tests/form-events.gilt --out app
 node tests/form-events.cjs app/program.mjs
 ```

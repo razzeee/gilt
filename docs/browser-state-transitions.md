@@ -1,7 +1,8 @@
 # Verified browser state transitions
 
-Run `python3 scripts/browser_search_demo.py` with Cargo, Node and `GILT_Z3`
-configured. Open `target/browser-state/prototype.html` directly; it includes all
+With Node.js and Z3 on `PATH`, run `scripts/dev build stage` once. Run
+`python3 scripts/browser_search_demo.py` from the repository root.
+Open `target/browser-state/prototype.html` directly. It includes all
 generated code and needs no server. Use `--out NEW_DIRECTORY` for another build.
 
 ## Design

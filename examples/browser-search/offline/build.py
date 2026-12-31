@@ -14,17 +14,18 @@ def main():
     if out.exists():
         parser.error(f"{out} already exists")
     here = Path(__file__).resolve().parent
+    compiler = here.parents[2] / "scripts/gilt-web"
     out.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=out.parent) as temp:
         stage = Path(temp) / "site"
         stage.mkdir()
         subprocess.run([
-            "gilt", "build", "query.gilt", "--baseline", "query.contracts.json",
+            compiler, "build", "query.gilt", "--baseline", "query.contracts.json",
             "--target", "web", "--view", "views.gilt", "--out", stage / "app"
         ], cwd=here, check=True)
         for source, module in (("transitions", "policy"), ("pair", "pair")):
             proof = subprocess.run([
-                "gilt-web", "build", f"{source}.vts", f"{source}.contracts.json",
+                compiler, "build", f"{source}.vts", f"{source}.contracts.json",
                 stage / f"{module}.mjs"
             ], cwd=here.parent, check=True, stdout=subprocess.PIPE)
             (stage / f"{source}.proof.json").write_bytes(proof.stdout)

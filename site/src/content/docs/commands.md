@@ -3501,8 +3501,17 @@ calls. The editor checks imports without selecting a target. Removing
 
 The `examples/reading` application shares a policy and JSON schemas
 between a browser and a native host. The browser supplies bytes to the
-policy adapter. Use the Cargo compiler for both builds because the
-installed self-hosted compiler lacks `--view`.
+policy adapter. In the source checkout, build the browser adapter with
+Python 3, Node.js, Z3 and a standalone compiler:
+
+```sh
+scripts/dev build stage
+GILT="$PWD/scripts/gilt-web" sh examples/reading/build-web.sh reading-web
+```
+
+The build checks the policy and JSON schemas against the reviewed baseline.
+Import `makeReport` from `reading-web/browser.mjs` to process the input bytes.
+The native adapter still uses the Cargo compiler.
 
 After reviewing `config.gilt` and the resulting `config/build.json`, keep
 that report separate. Run `gilt runtime config.gilt --review config/build.json

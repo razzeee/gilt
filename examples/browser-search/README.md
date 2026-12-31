@@ -1,9 +1,9 @@
 # Check two-source search
 
-Run from the repository root on Linux with the Cargo builds of `gilt`
-and `gilt-web`, Z3, Python, GCC, GNU ld, Node and the libcurl development
-files. Use a fresh output directory. The browser uses the reviewed policies.
-The native client implements the publication check in gilt.
+Run from the repository root on Linux with Z3, Python 3, GCC and Node.js.
+Build a standalone stage once with `scripts/dev build stage` or set
+`GILT_DRIVER` to the absolute path of an existing stage's `gilt-driver`.
+Use a fresh output directory.
 
 ```sh
 out=$(mktemp -d)
@@ -20,6 +20,9 @@ duplicate source. The Node check runs the emitted policies on boundary
 cases including the last request identity.
 
 ## Run the native client
+
+The separate native reference check uses the Cargo build of `gilt`,
+GNU ld and the libcurl development files.
 
 ```sh
 gilt runtime "$src/native.gilt" --backend c --out "$out/native"

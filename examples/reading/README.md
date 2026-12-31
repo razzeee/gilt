@@ -1,9 +1,9 @@
 # Check a local reading
 
-Use the Cargo build of gilt on Linux x86-64 with Z3, GCC, libcurl development
-files, GNU coreutils, Python 3, Node.js and `prlimit`. The installed
-self-hosted compiler can build scalar web modules but lacks `--view` for
-the reviewed JSON bindings. Use the Cargo compiler for both adapters.
+For the combined native and browser reference check, use the Cargo build
+of gilt on Linux x86-64 with Z3, GCC, libcurl development files, GNU
+coreutils, Python 3, Node.js and `prlimit`. The [browser check](#browser)
+also runs with a standalone stage.
 
 From the repository root, with Cargo dependencies cached, run:
 
@@ -22,11 +22,13 @@ that neither adapter accepts a malformed reading.
 
 ## Browser
 
-Build the web module and try the adapter offline:
+With Python 3, Node.js, GNU coreutils and Z3 available, run
+`scripts/dev build stage` once. Build the web module and try the adapter
+offline:
 
 ```sh
 web=$(mktemp -d)
-sh examples/reading/build-web.sh "$web/app"
+GILT="$PWD/scripts/gilt-web" sh examples/reading/build-web.sh "$web/app"
 (cd "$web/app" && node --input-type=module -e '
   import {makeReport} from "./browser.mjs";
   const utf8 = new TextEncoder();
