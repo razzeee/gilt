@@ -119,6 +119,8 @@ resolution, type layouts, integer aliases and induction predicates.
 file snapshots and reject a changed helper under the original snapshot.
 `test_named_exhaustive_inputs` checks counts, witnesses and the input limit
 for records and enums.
+`test_named_modular_contracts` distinguishes a missing helper guarantee
+from a helper that violates its guarantee.
 
 To audit the change, compare `01000adf` with `69798185` for the upstream
 diff and `e5cf7c51` with `c3367ef4` for the merge. The inventory records

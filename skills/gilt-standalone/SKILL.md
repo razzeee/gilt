@@ -201,8 +201,9 @@ The standalone formatter refuses files with comments.
   Run `gilt baseline FILE --pin-dependencies --out TRUSTED.json` on
   reviewed code to pin the helpers called by contracts.
   For records and enums, keep the reviewed field order, case order and
-  payload types. Inline proofs replay counterexamples and report the
-  failing expression and input. Use a separate reviewed
+  payload types. Use `--modular` to prove callers against their helpers'
+  contracts. Both modes replay counterexamples and report the failing
+  expression and input. Use a separate reviewed
   source as the baseline to pin tests too.
   Put z3 on PATH or set GILT_Z3. Inline JSON and witness hashes need
   sha256sum. A timeout, unknown answer or inconclusive check leaves

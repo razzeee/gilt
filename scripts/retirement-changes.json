@@ -212,14 +212,21 @@
     },
     {
       "before": "ea24f8c7a3fcd9d0174b8810ac170f2d1e3b445769025747ea6b4cfe8ce906ff",
-      "after": "83d0e3d047245bb37a4539882ff3a4f503b6a18963e62353a5b0d4cbd38dcb78",
+      "after": "ee2d9acecbf4fa336159061d8b16b1633d6cb1979ec1f1ffb7789af7dab143d0",
+      "kind": "compatibility",
+      "need": "Prove named callees before callers and constrain abstract results by published contracts. Replay concrete faults separately from insufficient contracts.",
+      "test": "scripts/test_self_host.py:test_named_modular_contracts"
+    },
+    {
+      "before": "ee2d9acecbf4fa336159061d8b16b1633d6cb1979ec1f1ffb7789af7dab143d0",
+      "after": "8bedb7c4bc9cbd14ed93dd3274e3abb41e61984457fccef99f3b2bbb3534ce5f",
       "kind": "correctness",
       "need": "Return 1 for insufficient modular contracts, replayed counterexamples and failed examples. Keep exit 2 for incomplete proofs.",
       "test": "scripts/test_self_host.py:test_modular_contracts"
     },
     {
-      "before": "83d0e3d047245bb37a4539882ff3a4f503b6a18963e62353a5b0d4cbd38dcb78",
-      "after": "28403c337a123a8674b823512006c27f289e6cd351cda37fa105d91af616ec1c",
+      "before": "8bedb7c4bc9cbd14ed93dd3274e3abb41e61984457fccef99f3b2bbb3534ce5f",
+      "after": "bfcd442b265040a4f203a809a62d3b48de7ff4ec7f069c020f50c0b4c3c2ab4a",
       "kind": "correctness",
       "need": "Return 1 when a modular proof rejects a changed contract against a source or JSON baseline.",
       "test": "scripts/test_self_host.py:test_driver_modular_recheck"

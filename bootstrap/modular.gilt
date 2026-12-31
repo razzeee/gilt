@@ -12,6 +12,7 @@ program {
     let json = 0;
     let recheck = 0;
     let edited = 0;
+    let named = 0;
     let path[];
     let size = 0;
     field = 0;
@@ -21,6 +22,7 @@ program {
         if field == 2 {
             while size < length { path[size] = byte(size); size = size+1; }
         }
+        if field == 3 { named = byte(0) == 49; }
         field = field+1;
     }
     lines(38) { edited = 1; }
@@ -77,16 +79,25 @@ program {
     let admission = kind == 97;
     let test = kind == 116;
     if arg_is(1,"start") { print("store reset 30"); }
-    if arg_is(1,"reset") { write("run locations 15 0 pure $2 $1 locations 0 "); print(budget[0]); }
+    if arg_is(1,"reset") {
+        if named { write("run locations 15 0 named $2 $1 modular-locations 0 "); }
+        else { write("run locations 15 0 pure $2 $1 locations 0 "); }
+        print(budget[0]);
+    }
     if arg_is(1,"locations") || arg_is(1,"next") {
         if ok == 0 || count == 0 || count != expected { failure = 1; }
         else {
-            if row == count { write("run samples 21 0 pure $2 $1 samples 0 "); print(budget[0]); }
+            if row == count {
+                if named { write("run samples 21 0 named $2 $1 samples 0 "); }
+                else { write("run samples 21 0 pure $2 $1 samples 0 "); }
+                print(budget[0]);
+            }
             else {
                 if test { advance = 1; }
                 else {
                     if admission || kind == 115 || kind == 105 {
-                        write("run query 3 0 pure $2 $1 ");
+                        if named { write("run query 3 0 named $2 $1 "); }
+                        else { write("run query 3 0 pure $2 $1 "); }
                         if admission { write("admission "); } else { write("modular "); }
                         write(id); write(" "); print(budget[0]);
                     } else { failure = 1; }
@@ -140,7 +151,11 @@ program {
     if arg_is(1,"opposite") { print("compare violation 4 14"); }
     if arg_is(1,"violation") && ok {
         if admission { issue = 5; }
-        else { write("run concrete 3 0 pure $2 $1 concrete "); write(id); write(" "); print(budget[0]); }
+        else {
+            if named { write("run concrete 3 0 named $2 $1 concrete "); }
+            else { write("run concrete 3 0 pure $2 $1 concrete "); }
+            write(id); write(" "); print(budget[0]);
+        }
     }
     if arg_is(1,"insufficient") {
         if ok { issue = 6; }
@@ -176,10 +191,15 @@ program {
     }
     if arg_is(1,"unknown") { print("compare malformed 4 14"); }
     if arg_is(1,"malformed") { issue = 8+ok; }
-    if arg_is(1,"arguments") && ok { write("run examples 21 0 pure $2 $1 samples 0 "); print(budget[0]); }
+    if arg_is(1,"arguments") && ok {
+        if named { write("run examples 21 0 named $2 $1 replay $20 "); write(budget[0]); emit(32); print(id); }
+        else { write("run examples 21 0 pure $2 $1 samples 0 "); print(budget[0]); }
+    }
     if arg_is(1,"examples") {
         if ok {
-            write("run span 22 10 samples $0 $21 replay "); write(id); write(" $20 "); print(budget[1]);
+            write("run span 22 10 samples $0 $21 ");
+            if named { write("named "); } else { write("replay "); }
+            write(id); write(" $20 "); print(budget[1]);
         } else { issue = 7; }
     }
     if arg_is(1,"span") {
@@ -229,7 +249,7 @@ program {
     }
     if arg_is(1,"edit") { print("dispatch driver edited"); }
     if issue { print("store issue 25"); print(issue); }
-    if arg_is(1,"diagnostic") || arg_is(1,"issue") {
+    if arg_is(1,"diagnostic") || arg_is(1,"issue") || arg_is(1,"failed") {
         lines(31) {
             let i = 0;
             while i < length { issue = issue*10+byte(i)-48; i = i+1; }
@@ -246,12 +266,13 @@ program {
                 while i < length && byte(i) != 32 { hi = hi*10+byte(i)-48; i = i+1; }
             }
         }
-        if failed { write("run failed "); } else { write("run incomplete "); }
-        write("4 0 response diagnostic ");
+        write("run failed 4 0 response diagnostic ");
         if json { write("modular "); } else { write("human "); }
         write(lo); write(" "); write(hi); write(" $24 $0 ");
         if issue == 6 { print("contract-insufficient"); }
-        if issue == 10 { print("counterexample"); }
+        if issue == 10 {
+            if named { print("named-counterexample"); } else { print("counterexample"); }
+        }
         if issue == 11 { print("test-failed"); }
         if issue == 1 { print("incomplete translate"); }
         if issue == 2 { print("incomplete failed"); }
@@ -295,7 +316,7 @@ program {
         while i < size { emit(path[i]); i = i+1; }
         emit(10);
     }
-    if arg_is(1,"failed") || arg_is(1,"incomplete") || arg_is(1,"success") {
+    if arg_is(1,"failed") || arg_is(1,"success") {
         if ok {
             if arg_is(1,"success") {
                 print("exit 0");
@@ -309,7 +330,7 @@ program {
             }
             else {
                 if json { write("report "); } else { write("exit "); }
-                if arg_is(1,"failed") { print(1); } else { print(2); }
+                if failed { print(1); } else { print(2); }
             }
             lines(7) {
                 let i = 0;

@@ -304,8 +304,7 @@ program {
             let stage = 0;
             if arg_is(1,"tokens") && ok { print("assign typed 26 2"); }
             if arg_is(1,"typed") && ok {
-                if named_proof && modular { print("dispatch response namedProof"); }
-                else { write("run expected 12 0 "); stage = 1; }
+                write("run expected 12 0 "); stage = 1;
             }
             if arg_is(1,"expected") {
                 if ok == 0 {
@@ -372,6 +371,7 @@ program {
                         let i = 0;
                         while i < size { emit(path[i]); i = i+1; }
                         emit(10);
+                        print(named_proof);
                     } else { write("run query 3 0 "); stage = 6; }
                 }
                 else { problem = 3; }
@@ -772,7 +772,7 @@ program {
                 }
             }
             if stage {
-                if (named_proof && modular == 0) || (stage == 3 && pins) { write("named "); } else { write("pure "); }
+                if named_proof || (stage == 3 && pins) { write("named "); } else { write("pure "); }
                 if stage == 2 { write("$9 $4 "); } else { write("$2 $1 "); }
                 if stage == 1 { write("expected"); }
                 if stage == 2 || stage == 4 { write("baseline"); }
