@@ -342,6 +342,13 @@
       "tool": "linux-arm64",
       "need": "Show the supported Linux ARM64 outputs and backend when a build requests a static library.",
       "test": "scripts/test_self_host.py:test_linux_arm64_staticlib_diagnostic"
+    },
+    {
+      "before": "68aa499a55deda4c22988cf8cd854d84a4f8c57f462242fb64804914ed515861",
+      "after": "03336d632215863b6a192f24a8df6db8813c8662e6094082e4eb198a80132591",
+      "kind": "correctness",
+      "need": "Require local ad hoc Mach-O signatures and reject truncated Mac and Windows products before publication. Report unsupported expressions in test_cross_build_expression_locations and check Windows project selection in test_windows_project.",
+      "test": "scripts/test_self_host.py:test_truncated_link_products"
     }
   ]
 }

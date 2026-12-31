@@ -75,7 +75,11 @@ class Production(unittest.TestCase):
     def test_upstream_cases_are_additive_and_require_the_default_target(self):
         report = scope.inventory()
         cases = report["additional_checks"]
-        self.assertEqual(sum(map(len, cases.values())), 64)
+        self.assertEqual(sum(map(len, cases.values())), 67)
+        for name in ("test_windows_project", "test_cross_build_expression_locations"):
+            self.assertEqual(cases["scripts/test_self_host.py"][name], "required")
+        self.assertEqual(cases["scripts/test_self_host.py"]["test_truncated_link_products"],
+                         "requires Clang and both cross-linkers")
         for name in ("executable", "object", "code_only_object", "sharedlib", "staticlib_diagnostic", "refusals", "project"):
             self.assertEqual(cases["scripts/test_self_host.py"][f"test_linux_arm64_{name}"], "required")
         self.assertEqual(cases["scripts/test_self_host.py"]["test_linux_arm64_instructions"], "requires Clang")

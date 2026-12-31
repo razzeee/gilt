@@ -284,6 +284,9 @@ ADDITIONAL_CHECKS = {
         "test_windows_console_instructions": "requires Clang and llvm-objcopy",
         "test_windows_dll": "requires Clang, lld-link and llvm-readobj",
         "test_windows_refusals": "required",
+        "test_windows_project": "required",
+        "test_cross_build_expression_locations": "required",
+        "test_truncated_link_products": "requires Clang and both cross-linkers",
         "test_macos_targets": "required",
         "test_stage_compacts_long_variable_names": "required",
         "test_macos_project": "requires macOS cross tools",
@@ -303,6 +306,10 @@ ADDITIONAL_CHECKS = {
 
 LINUX_X86 = "platform.machine() == 'x86_64' and sys.platform == 'linux'"
 CHECK_DECORATORS = {
+    "requires Clang and both cross-linkers": [
+        "unittest.skipUnless(all(map(shutil.which, ('clang', 'ld64.lld', 'lld-link'))), "
+        "'requires Clang and both cross-linkers')"
+    ],
     "requires Clang": ["unittest.skipUnless(shutil.which('clang'), 'requires Clang')"],
     "requires Clang and llvm-objcopy": [
         "unittest.skipUnless(shutil.which('clang') and shutil.which('llvm-objcopy'), 'requires Clang and llvm-objcopy')"
