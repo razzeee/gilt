@@ -251,6 +251,7 @@ ADDITIONAL_CHECKS = {
         "test_versioned_pinned_review": "required",
         "test_pinned_file_review": "required",
         "test_named_exhaustive_inputs": "required",
+        "test_named_exhaustive_callee_precondition": "required",
         "test_named_modular_contracts": "required",
         "test_modular_blocked_callers": "required",
         "test_scalar_modular_blocked_callers": "required",

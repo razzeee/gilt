@@ -240,7 +240,14 @@
     },
     {
       "before": "cd688d67cb3b09c3bc0b4b1c773ee3c319c586946a165863404dbf59eb64b942",
-      "after": "e6c61c33c9d0c8cc0b1b5df14490c291aaf28f64d7c21dbcce688d7808f82d09",
+      "after": "1921c55058aa472c47c7e0e6d31b8049f8991a629ae750b27bb4336de4ddb623",
+      "kind": "compatibility",
+      "need": "Report the call that violates a precondition and retain the exhaustive input for each caller.",
+      "test": "scripts/test_self_host.py:test_named_exhaustive_callee_precondition"
+    },
+    {
+      "before": "1921c55058aa472c47c7e0e6d31b8049f8991a629ae750b27bb4336de4ddb623",
+      "after": "4e4dbf7df5dbf4b97fbc2f99bbf739546f409e156c79763dfac633e8c3a7c80d",
       "kind": "correctness",
       "need": "Report dependency-unverified at each blocked caller's body after a failed or inconclusive modular proof. Continue checking independent functions.",
       "test": "scripts/test_self_host.py:test_modular_blocked_callers"
