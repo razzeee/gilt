@@ -178,7 +178,8 @@ def workflow_binary(row, step, tool, stages, parent):
                 if tool == "installed":
                     files["faulty/elf"] = inputs["files"]["faulty/elf"]
                     binary = None
-        elif tool == "installed" and step.command.startswith("build "):
+        if tool == "installed" and step.command.startswith("build ") and (
+                not isinstance(step, workflows.installed_gates.Required) or step.outcome in ("translation", "replay")):
             extra.add("stage_sha256")
             if not valid_digest(row.get("stage_sha256")):
                 raise ValueError("Missing installed stage digest")

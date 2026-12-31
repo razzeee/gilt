@@ -70,6 +70,14 @@ test formatting_uses_the_first_supported_position_encoding ... ok
                             self.assertIn("session-proof", result.stderr)
 
     def test_qualification_exercises_project_proof_and_executable_controls(self):
+        name = "unsupported exhaustive domain"
+        refusal, = dict(check_reference.cases())[name]
+        with tempfile.TemporaryDirectory() as work:
+            tool = Path(work) / "false-success"
+            tool.write_text("#!/bin/sh\necho '" + json.dumps(refusal.reference[1]) + "'\n")
+            tool.chmod(0o700)
+            with self.assertRaisesRegex(ValueError, "installed: .*expected exit 1, actual exit 0"):
+                check_reference.compare_cases(tool, tool, [(name, [refusal])])
         steps = [step for _, group in check_reference.cases() for step in group]
         commands = [step.command for step in steps]
         self.assertIn("verify . --trusted-ref HEAD^ --json", commands)

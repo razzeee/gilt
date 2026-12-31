@@ -125,6 +125,8 @@ class LinuxDefault(unittest.TestCase):
                             inputs["modes"] = {"faulty": 0o644}
                     rows.append(dict(input=inputs, argv=[driver, *fixtures.command_for(step, role).split()],
                                      exit=2, stdout="", stderr="failed", unchanged=True))
+                    if role == "installed" and step.outcome in ("translation", "replay"):
+                        rows[-1]["stage_sha256"] = "c" * 64
         workflows = {entry: observations}
         return dict(production_revision=compare_installed.REVISION,
                     production_sha256="a" * 64, input=compare_installed.SOURCE,

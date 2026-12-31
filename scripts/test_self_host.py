@@ -10930,6 +10930,25 @@ test minimum { remainder(-128, -1) == 0 }
             import check_reference
 
         fresh = json.loads(original)
+        for option, status in (("--require-translation-validation", "passed"), ("--require-replay FILE", "not-run")):
+            step = dict(check_reference.cases(check_reference.digest(reference)))["build FILE " + option][-1]
+            row, = check_reference.workflows.observe(self.tool, [step], "installed", reference)
+            self.assertTrue(check_reference.workflows.matches([row], [step]), row)
+            for key, value in (("translation_validation", "failed"), ("compiler_sha256", "0" * 64)):
+                with self.subTest(option=option, key=key):
+                    changed = dict(row, manifest=row["manifest"] | {key: value})
+                    self.assertFalse(check_reference.workflows.matches([changed], [step]))
+                    self.assertEqual(fresh["installed"][step.outcome][key], row["manifest"][key])
+            self.assertEqual(row["manifest"]["translation_validation"], status)
+        stage = self.work / "stage"
+        shutil.copytree(self.tool.parent, stage)
+        for component in ("imperative", "named", "modular"):
+            path = stage / component
+            data = path.read_bytes()
+            path.write_bytes(data + b"\0")
+            with self.subTest(component=component), self.assertRaisesRegex(ValueError, "stage_sha256"):
+                check_reference.check_record(dict(fresh, stage_sha256=check_reference.installation_digest(stage)), record)
+            path.write_bytes(data)
         for case, key, value in (
             ("translation", "program_sha256", "0" * 64),
             ("translation", "source_sha256", "0" * 64),

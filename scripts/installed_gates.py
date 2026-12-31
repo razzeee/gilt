@@ -228,6 +228,10 @@ def matches(row, case, role):
             return failure(row, case, production)
         replay = case.outcome == "replay"
         report = row["manifest"]
+        validation = "not-run" if replay else "passed"
+        if (report["compiler_sha256"] != (case.producer if production else row["stage_sha256"])
+                or report.get("translation_validation", validation if production else None) != validation):
+            return False
         project = "gilt.json" in case.files
         if project:
             source = case.files["src/main.gilt"]
@@ -288,7 +292,7 @@ def matches(row, case, role):
             if (artifact["path"] != path or artifact["sha256"] != row["digests"][path]
                     or artifact["backend"] != ("javascript" if target == "web" else case.backend)
                     or artifact["certificate_replay"] != report["certificate_replay"] or artifact["execution"] != "not-run"
-                    or artifact["translation_validation"] != ("not-run" if replay else "passed")
+                    or artifact["translation_validation"] != validation
                     or (not production and artifact["startup"] != "passed")
                     or (target == "web" and artifact["abi"] != ("es-module" if production else "gilt-js-v2"))):
                 return False

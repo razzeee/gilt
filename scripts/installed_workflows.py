@@ -1092,7 +1092,8 @@ def observe(tool, steps, role="installed", production=None):
                     opener.chmod(0o700)
                     inputs["files"]["xdg-open"] = opener.read_text()
                     inputs["env"]["PATH"] = work + os.pathsep + env["PATH"]
-                if build and not gate and role == "installed" and step.command.startswith("build "):
+                if build and role == "installed" and step.command.startswith("build ") and (
+                        not gate or step.outcome in ("translation", "replay")):
                     row["stage_sha256"] = installed_builds.stage_digest(Path(tool).parent)
                 if gate:
                     env["GILT_TRANSLATION_CHECKER"] = str(production)

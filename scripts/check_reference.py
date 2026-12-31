@@ -4,10 +4,11 @@ from pathlib import Path
 
 from compiler_version import reference_version
 import installed_workflows as workflows
-from installed_builds import BUILD, OUTPUT, SHARED, Build, native_cases, runtime_failure, stage_digest
+from installed_builds import BUILD, OUTPUT, SHARED, Build, native_cases, runtime_failure
 from linux_manifest import digest
 from linux_notices import strict_json
 from release_policy import require_compatibility
+from trial_stages import installation_digest
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -64,7 +65,7 @@ def cases(producer=""):
     yield valid, [dict(workflows.file_cases())[valid]]
     exhaustive = dict(workflows.exhaustive_cases())
     for name in ("check FILE --json (byte witnesses)", "check FILE --json (arithmetic)",
-                 "vacuous precondition", "exhaustive domain above 65536"):
+                 "vacuous precondition", "exhaustive domain above 65536", "unsupported exhaustive domain"):
         yield name, exhaustive[name][1]
     yield "check Option<u8> identity", list(workflows.optional_byte_cases())
     yield from scalar_cases()
@@ -147,11 +148,13 @@ def gate_result(step, row):
     report = row["manifest"]
     artifact, = report["artifacts"]
     result = dict(source_sha256=report["source_sha256"], baseline_sha256=report["baseline_sha256"],
+                  compiler_sha256=report["compiler_sha256"], translation_validation=report.get("translation_validation"),
+                  artifact_translation_validation=artifact["translation_validation"],
                   program_sha256=row["digests"]["program"], output=row["results"]["native"],
                   command=step.command, source_proof=report["source_proof"]["status"])
     if step.outcome == "translation":
         return result | {key: artifact[key] for key in (
-            "translation_validation", "translation_checker", "translation_timeout_ms", "inputs_checked")}
+            "translation_checker", "translation_timeout_ms", "inputs_checked")}
     return result | {key: report["replay"][key] for key in (
         "certificate_sha256", "checker", "status", "limits")}
 
@@ -213,7 +216,7 @@ if __name__ == "__main__":
         gates = None
         if args.record_gates or args.replay_gates:
             gates = {"reference_sha256": digest(reference), "standalone_sha256": digest(standalone),
-                     "stage_sha256": stage_digest(standalone.parent),
+                     "stage_sha256": installation_digest(standalone.parent),
                      "production": {}, "installed": {}}
         count, differences = compare(reference, standalone, gates)
         require_compatibility(version, differences)
