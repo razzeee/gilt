@@ -139,7 +139,8 @@ int main(void) {
         self.assertEqual((artifact["backend"], artifact["startup"]), ("llvm", "passed"))
         self.assertEqual(report["source_proof"]["status"], "passed")
         rebuilt = self.work / "rebuilt"
-        run("clang", self.out / "program.ll", "-o", rebuilt, check=True)
+        run("clang", "--target=x86_64-linux-gnu", "-Werror=override-module",
+            self.out / "program.ll", "-o", rebuilt, check=True)
         for binary in (self.out / "program", rebuilt):
             for bad in ("2 0", "0 256", "0", "1 2", "0 1x", "0 -1"):
                 result = run(binary, input="0 0\n0 255\n1 0\n" + bad)

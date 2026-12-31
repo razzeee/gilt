@@ -210,6 +210,9 @@ program {
     let member = 0;
     let llvm_exe = operation == 301 && arg_is(3,"llvmExe");
     let llvm_shared = operation == 301 && arg_is(3,"llvmShared");
+    if llvm_exe || llvm_shared {
+        write("target triple = "); emit(34); write("x86_64-unknown-linux-gnu"); emit(34); emit(10);
+    }
     let c_header = operation == 301 && arg_is(3,"cHeader");
     let c_shared = c_header || (operation == 301 && arg_is(3,"cShared"));
     if c_header { print("#pragma once"); }

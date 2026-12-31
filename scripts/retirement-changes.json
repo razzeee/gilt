@@ -129,6 +129,14 @@
       "tool": "linux-x86_64",
       "need": "Replace Rust for the LLVM executable, LLVM tagged identity and C scalar shared library consumers. Emit LLVM IR or C from the reviewed interface and check the binaries with independent inputs in test_native_llvm_executable, test_native_llvm_sharedlib and test_native_c_sharedlib. Move file diagnostics to the response stage to fit the seed compiler limit and retain test_exhaustive_file_error_spans.",
       "test": "scripts/test_self_host.py:test_native_llvm_executable"
+    },
+    {
+      "before": "add66aea0f123ea095d19842c3991eeb47bc2323f5abb880cfc94986b7ebce1c",
+      "after": "2ad2bef3a9f64104111683e0b0a0eeb7d1fb1098e104fa8e0c0d739accbd88c2",
+      "kind": "correctness",
+      "tool": "linux-x86_64",
+      "need": "Declare the Linux x86-64 target in LLVM modules so Clang can link them without overriding the target. Recompile the published IR with target override warnings treated as errors.",
+      "test": "scripts/test_self_host.py:test_native_llvm_executable"
     }
   ]
 }
