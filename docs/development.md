@@ -119,6 +119,8 @@ resolution, type layouts, integer aliases and induction predicates.
 file snapshots and reject a changed helper under the original snapshot.
 `test_named_exhaustive_inputs` checks counts, witnesses and the input limit
 for records and enums.
+`test_named_exhaustive_callee_precondition` checks the failing call and
+each caller's input when a helper rejects an enum value.
 `test_named_modular_contracts` distinguishes a missing helper guarantee
 from a helper that violates its guarantee.
 
