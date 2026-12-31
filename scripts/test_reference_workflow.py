@@ -15,6 +15,20 @@ WORKFLOWS = Path(__file__).resolve().parents[1] / ".github/workflows"
 
 
 class ReferenceWorkflow(unittest.TestCase):
+    def test_failed_runtime_build_reports_compiler_stderr_locally(self):
+        name = "runtime modules"
+        steps = dict(check_reference.cases())[name]
+        gates = {"production": {}, "installed": {}}
+        with tempfile.TemporaryDirectory() as work:
+            tool = Path(work) / "compiler"
+            tool.write_text("#!/bin/sh\necho 'gilt: runtime module: web startup failed' >&2\nexit 2\n")
+            tool.chmod(0o700)
+            with self.assertRaises(ValueError) as failure:
+                check_reference.compare_cases(tool, tool, [(name, steps)], gates=gates)
+        self.assertIn("installed: runtime identity.gilt --emit module --out app: expected exit 0, actual exit 2; "
+                      r"stderr: 'gilt: runtime module: web startup failed\n'", str(failure.exception))
+        self.assertEqual(gates, {"production": {}, "installed": {}})
+
     def test_comparison_requires_reviewed_inputs(self):
         for groups in ([], [("boundary", [])]):
             with self.subTest(groups=groups), self.assertRaisesRegex(ValueError, "no reviewed"):
