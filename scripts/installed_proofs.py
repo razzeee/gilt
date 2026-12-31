@@ -124,7 +124,7 @@ def proof(Step, source, modular, baseline, stream, cached=False, shared=False):
                       "expression": expr, "function": "caller" if weak else "pick", "code": message.split(":")[0]}
         if not weak:
             diagnostic["counterexample"] = {"x": "255"}
-        stdout = {"status": "failed", "diagnostics": [diagnostic]} if stream else ""
+        stdout = {"status": "failed", "proof_mode": "modular", "diagnostics": [diagnostic]} if stream else ""
         stderr = "" if stream else f"gilt: edit.gilt: {message} at bytes {start}..{end}: {expr}\n" + (
             "" if weak else "x=255\n")
     else:

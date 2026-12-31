@@ -288,13 +288,18 @@ class Coverage(unittest.TestCase):
                      "functions": functions, "diagnostics": diagnostics}
             row = {"argv": ["gilt", *step.command.split()], "stderr": ""}
             rows["production"].append(row | {"exit": int(failed), "stdout": json.dumps(proof)})
-            rows["installed"].append(row | {"exit": step.code, "stdout": json.dumps(step.stdout)})
+            installed = step.stdout | {"proof_mode": "modular"}
+            rows["installed"].append(row | {"exit": step.code, "stdout": json.dumps(installed)})
         report = comparison.audit({}, {entry: rows})
         self.assertEqual(report["inventory"]["production"][entry], "passing")
         self.assertNotIn(entry, report["blocking"]["shell_retirement"]["production"])
         self.assertEqual(report["blocking"]["default_promotion"]["production"][entry], "incompatible")
         self.assertEqual(report["reviewed_tests"][entry]["differences"],
                          [{"step": 0, "fields": ["exit", "stdout"]}, {"step": 1, "fields": ["stdout"]}])
+        for mode in ({}, {"proof_mode": "inline"}):
+            failure = {"status": "failed", "diagnostics": weak.stdout["diagnostics"]} | mode
+            rows["installed"][0]["stdout"] = json.dumps(failure)
+            self.assertFalse(workflows.matches(rows["installed"], [weak, passed]))
 
     def test_workspace_preview_requires_dependency_failure_and_repair(self):
         workflows = comparison.installed_workflows
