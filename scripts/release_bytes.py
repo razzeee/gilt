@@ -13,7 +13,7 @@ import release_inventory
 
 
 CALLER = Path(__file__).resolve().with_name("release_integers.mjs")
-CASE = dict(builds.shared())["build FILE --target TARGET ..."]
+CASE = dict(builds.shared(pinned=False))["build FILE --target TARGET ..."]
 
 
 def run(argv, cwd, env, data=""):

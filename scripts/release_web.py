@@ -18,7 +18,7 @@ SOURCE = "release_integers.gilt"
 TYPES = "u8 i8 u16 i16 u32 i32 u64 i64".split()
 SUBSET = ["u8", "u16", "u64"]
 FORMS = {"build FILE --target TARGET": [], "web module javascript": ["--emit", "module"]}
-SUMMARY = builds.human(dict(builds.shared())["web module javascript"])
+SUMMARY = builds.human(dict(builds.shared(pinned=False))["web module javascript"])
 
 
 def inputs(types, source):
