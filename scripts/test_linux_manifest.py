@@ -100,7 +100,20 @@ class LinuxManifest(unittest.TestCase):
                     shutil.copyfile(repo / PACKAGE_SOURCES[name], root / name)
                 else:
                     (root / name).touch()
-            inventory(root, writing=True)
+            for writing in (True, False):
+                inventory(root, writing)
+                for name, argument in (
+                    ("bootstrap/driver.gilt", "-x ir - -o /proc/self/fd/10"),
+                    ("bootstrap/driver.gilt", "-x ir - -o /proc/self/fd/1/private"),
+                    ("bootstrap/driver.gilt", "/proc/self/fd/1"),
+                    ("bootstrap/driver.c", "-x ir - -o /proc/self/fd/1"),
+                ):
+                    with self.subTest(name=name, argument=argument, writing=writing):
+                        with (root / name).open("a") as driver:
+                            driver.write(f'print("{argument}");\n')
+                        with self.assertRaisesRegex(SystemExit, f"{name}: machine path"):
+                            inventory(root, writing)
+                        shutil.copyfile(repo / PACKAGE_SOURCES[name], root / name)
             with (root / "bootstrap/driver.c").open("a") as driver:
                 driver.write('"/opt/tools/sha256sum"\n')
             with self.assertRaisesRegex(SystemExit, "bootstrap/driver.c: machine path"):
