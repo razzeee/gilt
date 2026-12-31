@@ -149,7 +149,7 @@
       "formats": ["human", "json", "jsonl"],
       "requires": ["Z3", "Git"],
       "proof": "protected project verification",
-      "limits": "Require --trusted-ref and exact contracts. Protected builds require replay or direct executable validation. No compatibility proofs, contract dependencies or induction."
+      "limits": "Require --trusted-ref. Pin contract helpers and check scalar induction. Use --allow-compatible for integer and Boolean contracts. Protected builds require exact contracts and replay or direct executable validation."
     },
     "test [PATH]": {
       "formats": ["human", "json", "jsonl"],

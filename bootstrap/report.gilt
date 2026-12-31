@@ -387,6 +387,28 @@ program {
                     pass_number = pass_number+1;
                 }
                 if human { emit(10); }
+                if kind == phase && word[header+1] == 8320802056087300451 && header+7 == header_end {
+                    let j = 0;
+                    while j < 4 {
+                        if human == 0 { emit(44); emit(34); }
+                        if j == 0 { write("initial"); }
+                        if j == 1 { write("step"); }
+                        if j == 2 { write("state_type"); }
+                        if j == 3 { write("event_type"); }
+                        if human { write(": "); } else { emit(34); emit(58); emit(34); }
+                        i = field[header+3+j];
+                        while i+1 < field[header+4+j] { emit(text[i]); i = i+1; }
+                        if human { emit(10); } else { emit(34); }
+                        j = j+1;
+                    }
+                }
+                if kind == phase && word[header+1] == 7165065861608401267 {
+                    if human == 0 { emit(44); emit(34); write("comparison"); emit(34); emit(58); }
+                    i = offset[row];
+                    while i < offset[row+1] { emit(raw[i]); i = i+1; }
+                    if human { emit(10); }
+                    row = row+1;
+                }
                 if kind == phase && word[header+1] == 7597120008260775524 {
                     let part = human;
                     while part < 2 {

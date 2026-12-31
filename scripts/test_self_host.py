@@ -8535,6 +8535,137 @@ fn empty(x:i8)->Option<u8> {None}
         self.assertEqual(rows["artifact"]["source_sha256"], obligation["source_sha256"])
         self.assertTrue((self.work / "products" / name / "program.mjs").is_file())
 
+    def reviewed_source(self, original, example, functions):
+        run(self.tool, "init", cwd=self.work, check=True)
+        manifest = self.work / "gilt.json"
+        policy = json.loads(manifest.read_text())
+        policy["verify"]["denyWarnings"] = False
+        manifest.write_text(json.dumps(policy))
+        name = "src/main.gilt"
+        source = self.work / name
+        source.write_text(original)
+        run(self.tool, "fmt", source, check=True)
+        (self.work / "expected.gilt").write_text(example + "\n")
+        snapshot = {"schema_version": 1, "semantics": "proof-pure-unsigned-v2", "functions": functions}
+        (self.work / "contracts.json").write_text(json.dumps({name: snapshot}))
+        run("git", "init", "-q", cwd=self.work, check=True)
+        run("git", "add", ".", cwd=self.work, check=True)
+        run("git", "-c", "user.name=Test", "-c", "user.email=test@example.org",
+            "-c", "commit.gpgsign=false", "commit", "-qm", "Reviewed project", cwd=self.work, check=True)
+        return source
+
+    def review_compilers(self):
+        if "GILT_REFERENCE" in os.environ:
+            yield self.reference()
+        yield self.tool
+
+    def test_versioned_protected_dependencies(self):
+        original = """fn valid(x:u8)->bool ensures result == (x == 7); {x == 7}
+            fn rule(x:u8)->bool ensures result == (x == 7); {valid(x)}
+            fn accept(x:u8)->bool ensures result == rule(x); {x == 7}
+            test first {accept(7)}"""
+        contract = {"parameters": [["x", "u8"]], "returns": "bool", "requires": [],
+                    "ensures": ["(result == (x == 7))"]}
+        source = self.reviewed_source(original, "test allowed {accept(7)}", {
+            "valid": contract, "rule": contract, "accept": contract | {"ensures": ["(result == rule(x))"]}})
+        for edit, status in ((original, 0), (original.replace("{x == 7}", "{7 == x}", 1), 1),
+                             (original.replace("{x == 7}\n            test", "{7 == x}\n            test"), 0)):
+            source.write_text(edit)
+            run(self.tool, "fmt", source, check=True)
+            for selection in ((), ("src/main.gilt", "--allow-compatible")):
+                for tool in self.review_compilers():
+                    result = run(tool, "--cli-version", "2", "verify", "--trusted-ref", "HEAD",
+                                 *selection, "--json", cwd=self.work)
+                    self.assertEqual(result.returncode, status, result)
+                    rows = {r["phase"]: r["status"] for r in json.loads(result.stdout)["results"]}
+                    self.assertEqual(rows["proof"], "blocked" if status else "passed")
+                    if status:
+                        issues = [r["diagnostic"] for r in json.loads(result.stdout)["results"] if "diagnostic" in r]
+                        issue = next(d for d in issues if d["code"] == "review-required")
+                        self.assertIn("valid", issue["message"])
+                        self.assertIn("7 == x", source.read_text()[issue["start"]:issue["end"]])
+
+    def test_versioned_protected_induction(self):
+        original = """fn initial(s:u8)->bool {s == 0}
+            fn valid(s:u8)->bool {s == 0}
+            fn invariant(s:u8)->bool {valid(s)}
+            fn admitted(s:u8,e:bool)->bool {true}
+            fn step(s:u8,e:bool)->u8 {s}
+            test first {initial(0)}"""
+        predicate = {"parameters": [["s", "u8"]], "returns": "bool", "requires": [], "ensures": []}
+        admitted = predicate | {"parameters": [["s", "u8"], ["e", "bool"]]}
+        source = self.reviewed_source(original, "test allowed {admitted(0,true)}", {
+            "initial": predicate, "valid": predicate, "invariant": predicate,
+            "admitted": admitted, "step": admitted | {"returns": "u8"}})
+        for edit, status, phase in ((original, 0, "passed"), (original.replace("{s}", "{1}"), 1, "failed"),
+                                    (original.replace("valid(s)", "true"), 1, "blocked")):
+            source.write_text(edit)
+            run(self.tool, "fmt", source, check=True)
+            for tool in self.review_compilers():
+                result = run(tool, "--cli-version", "2", "verify", "--trusted-ref", "HEAD", "--json", cwd=self.work)
+                self.assertEqual(result.returncode, status, result)
+                rows = {r["phase"]: r["status"] for r in json.loads(result.stdout)["results"]}
+                self.assertEqual(rows["symbolic-induction"], phase)
+                if phase != "blocked":
+                    proof = next(r for r in json.loads(result.stdout)["results"] if r["phase"] == "symbolic-induction")
+                    self.assertEqual((proof["initial"], proof["step"]), ("passed", phase))
+                    self.assertEqual((proof["state_type"], proof["event_type"]), ("u8", "bool"))
+                if phase == "failed":
+                    self.assertIn("step-invariant", result.stdout)
+
+    def test_versioned_compatible_review(self):
+        original = """fn seven(x:u8)->bool ensures result == (x == 7); {x == 7}
+            fn accept(x:u8)->bool ensures result == (x == 7); {seven(x)}
+            fn any(x:u8)->bool ensures x != 7 || result; {x == 7}
+            test first {accept(7)}"""
+        contract = {"parameters": [["x", "u8"]], "returns": "bool", "requires": [],
+                    "ensures": ["(result == (x == 7))"]}
+        source = self.reviewed_source(original, "test allowed {accept(7)}", {
+            "seven": contract, "accept": contract, "any": contract | {"ensures": ["((x != 7) || result)"]}})
+        saved = (self.work / "contracts.json").read_bytes()
+        rewrite = original.replace("result == (x == 7)", "(7 == x) == result")
+        for edit, status, comparison in (
+                (rewrite, 0, "equivalent"),
+                (rewrite.replace("{seven(x)}", "{x == 7 || x == 9}"), 1, "equivalent"),
+                (original.replace("ensures", "requires x != 0; ensures", 1), 1, "lost-input"),
+                (original.replace("ensures", "ensures x == 9 ||", 1), 1, "new-result")):
+            source.write_text(edit)
+            run(self.tool, "fmt", source, check=True)
+            for tool in self.review_compilers():
+                args = (tool, "--cli-version", "2", "verify", "--trusted-ref", "HEAD")
+                exact = run(*args, cwd=self.work)
+                self.assertEqual(exact.returncode, 1, exact)
+                result = run(*args, "--allow-compatible", "--json", cwd=self.work)
+                self.assertEqual(result.returncode, status, result)
+                rows = json.loads(result.stdout)["results"]
+                outcomes = {r["id"]: r["status"] for r in rows if r["phase"] == "comparison"}
+                self.assertEqual(outcomes["src/main.gilt::seven"], comparison)
+                if comparison == "new-result":
+                    evidence = next(r["comparison"] for r in rows if r["phase"] == "comparison")
+                    self.assertEqual(evidence["inputs"], {"x": "9"})
+                    self.assertIs(evidence["result"], True)
+                    issues = [r["diagnostic"] for r in rows if "diagnostic" in r]
+                    issue = next(d for d in issues if d["code"] == "review-required")
+                    self.assertIn("x == 9", source.read_text()[issue["start"]:issue["end"]])
+                if comparison == "equivalent":
+                    self.assertEqual(outcomes["src/main.gilt::accept"], comparison)
+                self.assertEqual((self.work / "contracts.json").read_bytes(), saved)
+        incomplete = run(*args, "--allow-compatible", "--jsonl", cwd=self.work,
+                         env=dict(os.environ, GILT_Z3="/missing"))
+        self.assertEqual(incomplete.returncode, 3, incomplete)
+        self.assertIn("incomplete", incomplete.stdout)
+        source.write_text(original.replace("x != 7 || result", "result == (x == 7)"))
+        run(self.tool, "fmt", source, check=True)
+        for tool in self.review_compilers():
+            args = (tool, "verify", "src/main.gilt", "--cli-version", "2", "--trusted-ref", "HEAD",
+                    "--allow-compatible")
+            result = run(*args, "--jsonl", cwd=self.work, check=True)
+            *events, summary = map(json.loads, result.stdout.splitlines())
+            self.assertEqual(summary["exit"], 0)
+            row = next(e["result"] for e in events if e.get("result", {}).get("phase") == "comparison")
+            self.assertEqual((row["id"], row["status"]), ("src/main.gilt::any", "compatible"))
+            self.assertIn("compatible  comparison", run(*args, cwd=self.work, check=True).stdout)
+
     def test_versioned_protected_review(self):
         run(self.tool, "init", cwd=self.work, check=True)
         run("git", "init", "-q", cwd=self.work, check=True)

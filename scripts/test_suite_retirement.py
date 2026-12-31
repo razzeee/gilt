@@ -24,7 +24,8 @@ class Retirement(unittest.TestCase):
                  ("backend_refusals", "c_sharedlib", "llvm_sharedlib", "llvm_executable")]
         cli = [f"test_self_host.SelfHost.test_versioned_{case}" for case in
                ("build", "build_replay", "protected_build", "protected_review", "symbolic_scope",
-                "proof_incomplete", "exhaustive_scope", "examples")]
+                "proof_incomplete", "exhaustive_scope", "examples", "protected_dependencies",
+                "protected_induction", "compatible_review")]
         report = dict(profile="full", revision="selected", selection=[first, second, *linux, *cli], skips=[])
 
         def discovery():
