@@ -169,7 +169,7 @@ Exhaustive checks cover bool, u8, i8, u16, i16, Option<u8> with at most 65,536 c
 | `native object direct` | none | One bool or u8 identity or literal, or a tagged identity with bool, u8 or u64 payloads. Only u8 accepts requires x > N with N below 255. No execution. |
 | `native staticlib direct` | none | One or more functions with the same restrictions as native object direct. Link libprogram.a after the caller objects. No execution. |
 | `native sharedlib direct` | ld | Same functions as native staticlib direct. Load libprogram.so and check gilt_abi_version() == 1 before calling gilt_v1_*. No execution. |
-| `web module javascript` | Node.js | Load and run examples. Use scalar parameter returns for signed integers and u32. Tagged payloads support bool, u8 or u64. |
+| `web module javascript` | Node.js | Load and run examples. Use Number through 32 bits and BigInt for 64-bit integers. Tagged payloads support bool, u8 or u64. |
 | `wasm module c` | Clang with Wasm multivalue, wasm-ld, Node.js | No preconditions or string signatures. Validate the module without running it. |
 
 - `--target all`: native exe c, web module javascript, wasm module c

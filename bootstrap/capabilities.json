@@ -369,7 +369,7 @@
     },
     "web module javascript": {
       "requires": ["Node.js"],
-      "limits": "Load and run examples. Use scalar parameter returns for signed integers and u32. Tagged payloads support bool, u8 or u64."
+      "limits": "Load and run examples. Use Number through 32 bits and BigInt for 64-bit integers. Tagged payloads support bool, u8 or u64."
     },
     "wasm module c": {
       "requires": ["Clang with Wasm multivalue", "wasm-ld", "Node.js"],

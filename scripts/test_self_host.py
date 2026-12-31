@@ -7467,6 +7467,35 @@ fn agreed(x:i8,y:int8)->i8 requires x==y; ensures result==x; ensures y==result; 
                     self.assertTrue(proof["functions"][0]["counterexample_replayed"])
                 self.assertEqual({p.name: p.read_bytes() for p in self.out.iterdir()}, before)
 
+    @unittest.skipIf(MISSING, "missing " + ", ".join(MISSING))
+    def test_web_runtime_integer_operations(self):
+        self.source.write_text("""fn quotient(x:i64,y:i64)->i64 {x/y}
+fn remainder(x:i64,y:i64)->i64 {x%y}
+fn flip(x:i8)->i8 {-x}
+fn widen(x:i8)->i16 {convert<i16>(x)+1}
+fn narrow(x:i64)->u32 {convert<u32>(x)}
+fn product(x:u64,y:u64)->u64 {x*y}
+""")
+        built = run(self.tool, "runtime", self.source, "--emit", "module", "--out", self.out, check=True)
+        self.assertEqual(json.loads(built.stdout)["evidence_kind"], "runtime-checks-only")
+        run("node", "--input-type=module", "-e", """
+            import assert from 'node:assert/strict';
+            import {quotient, remainder, flip, widen, narrow, product} from './program.mjs';
+            const min = -9223372036854775808n;
+            assert.equal(quotient(-7n, 3n), -2n);
+            assert.equal(remainder(-7n, 3n), -1n);
+            assert.equal(remainder(min, -1n), 0n);
+            assert.equal(widen(127), 128);
+            assert.equal(narrow(4294967295n), 4294967295);
+            assert.equal(product(4294967295n, 4294967297n), 18446744073709551615n);
+            for (const bad of [() => quotient(min, -1n), () => quotient(1n, 0n),
+                               () => remainder(1n, 0n), () => flip(-128),
+                               () => narrow(-1n), () => narrow(4294967296n),
+                               () => product(4294967296n, 4294967296n),
+                               () => widen(0n), () => flip(1.5), () => product(1n)])
+                assert.throws(bad, RangeError);
+        """, cwd=self.out, check=True)
+
     def test_driver_web_integer_operations(self):
         self.trusted.write_text("fn flip(x:i8)->i8 {x}")
         self.source.write_text("fn flip(x:i8)->i8 {-x}")
@@ -7478,28 +7507,34 @@ fn agreed(x:i8,y:int8)->i8 requires x==y; ensures result==x; ensures y==result; 
         self.assertEqual(diagnostic["counterexample"], {"x": "-128"})
         self.assertFalse(self.out.exists())
 
-        for source, expression in (
-            ("fn f(x:i8)->i8 {-0}", "-0"),
-            ("fn f(x:uint32)->u32 {x + 0}", "x + 0"),
-            ("fn f(x:i16)->i16 ensures result==x+0; {x}", "result==x+0"),
-            ("fn f(x:u8)->i16 {convert<i16>(x)}", "convert<i16>(x)"),
-            ("fn f(x:i8)->i8 {x} fn g()->bool {f(0)==0}", "f(0)==0"),
-        ):
-            with self.subTest(source=source):
-                self.trusted.write_text(source)
-                self.source.write_text(source)
-                failed = self.build(("--target", "web", "--json"))
-                self.assertEqual(failed.returncode, 2, failed)
-                report = json.loads(failed.stdout)
-                self.assertEqual(report["source_proof"]["status"], "passed", report)
-                diagnostic, = report["diagnostics"]
-                self.assertEqual(diagnostic["expression"], expression)
-                self.assertIn("parameter", diagnostic["message"])
-                human = self.build(("--target", "web"))
-                self.assertEqual(human.returncode, 2, human)
-                self.assertIn(diagnostic["message"], human.stderr)
-                self.assertIn(f": {expression}", human.stderr)
-                self.assertFalse(self.out.exists())
+        reviewed = """fn flip(x:i8)->i8 requires x > -128; ensures result == -x; {-x}
+fn zero()->i8 {-0}
+fn extend(x:u8)->i16 ensures result==convert<i16>(x+0); {convert<i16>(x)}
+fn offset(x:uint32)->u64 {convert<u64>(x + 0) + 9007199254740992}
+fn shift(x:i64)->i64 requires x < 9223372036854775807; ensures result==x+1; {x+1}
+fn low(x:u64)->u32 requires x <= 4294967295; {convert<u32>(x)}
+fn check()->bool {flip(0)==0}
+"""
+        self.trusted.write_text(reviewed)
+        self.source.write_text(reviewed)
+        built = self.build(("--target", "web", "--json"))
+        self.assertEqual(built.returncode, 0, built)
+        self.assertEqual(json.loads(built.stdout)["source_proof"]["status"], "passed")
+        run("node", "--input-type=module", "-e", """
+            import assert from 'node:assert/strict';
+            import {flip, zero, extend, offset, shift, low, check} from './program.mjs';
+            assert.equal(zero(), 0);
+            assert.equal(check(), true);
+            assert.equal(flip(-127), 127);
+            assert.equal(extend(255), 255);
+            assert.equal(offset(4294967295), 9007203549708287n);
+            assert.equal(shift(-9223372036854775808n), -9223372036854775807n);
+            assert.equal(shift(9007199254740992n), 9007199254740993n);
+            assert.equal(low(4294967295n), 4294967295);
+            for (const bad of [() => flip(-128), () => shift(9223372036854775807n),
+                               () => low(4294967296n), () => offset(1n), () => shift(1),
+                               () => shift(), () => shift(0n, 1n)]) assert.throws(bad);
+        """, cwd=self.out, check=True)
 
     def check_web_rejection(self, source, expression, message):
         self.out = Path(tempfile.mkdtemp(dir=self.work)) / "app"
@@ -7522,14 +7557,25 @@ fn agreed(x:i8,y:int8)->i8 requires x==y; ensures result==x; ensures y==result; 
         self.assertFalse(self.out.exists())
 
     def test_driver_web_integer_tagged_signatures(self):
-        for source, expression in (
-            ("fn f(x:i8,y:Option<u8>)->i8 {x}", "Option<u8>"),
-            ("fn f(y:Result<u8,bool>,x:u32)->u32 {x}", "Result<u8,bool>"),
-            ("fn f(x:i8)->Option<u8> {None}", "Option<u8>"),
-        ):
-            with self.subTest(source=source):
-                self.check_web_rejection(source, expression,
-                                         "web requires scalar parameters and return types with signed integers or u32")
+        source = """fn first(x:i8,y:Option<u8>)->i8 {x}
+fn second(y:Result<u8,bool>,x:u32)->u32 {x}
+fn empty(x:i8)->Option<u8> {None}
+"""
+        self.trusted.write_text(source)
+        self.source.write_text(source)
+        self.build(("--target", "web"), check=True)
+        run("node", "--input-type=module", "-e", """
+            import assert from 'node:assert/strict';
+            import {first, second, empty} from './program.mjs';
+            assert.equal(first(-128, [1, 255]), -128);
+            assert.equal(second([1, true], 4294967295), 4294967295);
+            assert.deepEqual(empty(-1), [0, 0n]);
+            assert.throws(() => first(0, [1, 256]), RangeError);
+        """, cwd=self.out, check=True)
+
+    def test_driver_web_float_diagnostic(self):
+        self.check_web_rejection("fn echo(x:f32)->f32 {x}", "f32",
+                                 "use the native C backend for f32 or f64")
 
     def test_driver_web_integer_result_equality(self):
         for ty, clauses in (
@@ -7538,8 +7584,16 @@ fn agreed(x:i8,y:int8)->i8 requires x==y; ensures result==x; ensures y==result; 
             ("i8", "requires x==y; ensures result==result; ensures result==y;"),
         ):
             with self.subTest(clauses=clauses):
-                self.check_web_rejection(f"fn f(x:{ty},y:{ty})->{ty} {clauses} {{x}}", "result==result",
-                                         "web requires at least one parameter in each signed integer or u32 equality")
+                source = f"fn f(x:{ty},y:{ty})->{ty} {clauses} {{x}}"
+                self.out = Path(tempfile.mkdtemp(dir=self.work)) / "app"
+                self.trusted.write_text(source)
+                self.source.write_text(source)
+                self.build(("--target", "web"), check=True)
+                run("node", "--input-type=module", "-e", """
+                    import assert from 'node:assert/strict';
+                    import {f} from './program.mjs';
+                    assert.equal(f(127, 127), 127);
+                """, cwd=self.out, check=True)
 
     def test_driver_web_unsupported_interfaces(self):
         for ty, expression in (("Option<i32>", "i32"), ("Option<u32>", "u32"), ("Option<u16>", "u16"),

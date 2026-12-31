@@ -123,8 +123,16 @@
       "test": "scripts/test_self_host.py:test_named_counterexample"
     },
     {
+      "kind": "compatibility",
+      "tool": "browser",
+      "need": "Match the Rust JavaScript emitter for integer calls, arithmetic and conversions. Check negation and conversion at the declared width and preserve exact 64-bit results.",
+      "test": "scripts/test_self_host.py:test_driver_web_integer_operations",
       "before": "bb17268b38665432fc37f3761d7aa33292d61f4f0d075520407d94935e15eafe",
-      "after": "f0f2f7649f2d895fbec0e142c0258e7d197f86aa105e5073d84f64e5a9346401",
+      "after": "dc894e72efed7b8f67ecfce89abc86d04f8d0f308fe257d40ce9d90bd9810529"
+    },
+    {
+      "before": "dc894e72efed7b8f67ecfce89abc86d04f8d0f308fe257d40ce9d90bd9810529",
+      "after": "560953f63085f7ab00542d237c5279340ea834a5863f38f44cce15c510f0da8e",
       "kind": "compatibility",
       "need": "Preserve file and project scope for CLI version 2 proofs, exhaustive checks, examples, builds and protected review. Check published module hashes independently and keep prior outputs intact when a later source fails.",
       "test": "scripts/test_self_host.py:test_versioned_build"
