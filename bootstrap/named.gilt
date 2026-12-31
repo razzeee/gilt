@@ -1,7 +1,8 @@
 program {
     let trusted = arg_is(3,"trusted-tests") || arg_is(3,"trusted-ids");
     let exhaustive = arg_is(3,"exhaustive");
-    let replay = arg_is(3,"replay");
+    let structured = arg_is(3,"replay-json");
+    let replay = structured || arg_is(3,"replay");
     let samples = exhaustive || replay || arg_is(3,"samples") || arg_is(3,"tests") || arg_is(3,"trusted-tests");
     let model[];
     let model_end[];
@@ -892,7 +893,7 @@ program {
                 let k = test;
                 while k < 2 {
                     let r = body;
-                    if k == 0 && before[f] { r = clause[f]; }
+                    if ordered == 0 && k == 0 && before[f] { r = clause[f]; }
                     write(f); write(" "); write(first[lo[r]]); write(" "); write(last[hi[r]-1]);
                     if test { write(" test "); } else {
                         if k { write(" safety-named "); } else { write(" admission "); }
@@ -1929,6 +1930,7 @@ program {
                                 assert(x && x <= count[u]);
                                 let j = begin[u]+x-1;
                                 op[n] = 282; operand[n] = x;
+                                if structured { write("{"); emit(34); write("case"); emit(34); emit(58); emit(34); }
                                 if builtin[u] {
                                     let d = 1;
                                     while variant[j]/d > 255 { d = d*256; }
@@ -1937,7 +1939,11 @@ program {
                                     let k = text[member[j]];
                                     while k < text[member[j]+1] { emit(byte(k)); k = k+1; }
                                 }
-                                if member_type[j] { degree[n] = 1; write("("); }
+                                if structured {
+                                    emit(34); emit(44); emit(34); write("payload"); emit(34); emit(58);
+                                    if member_type[j] == 0 { write("null"); }
+                                }
+                                if member_type[j] { degree[n] = 1; if structured == 0 { write("("); } }
                             } else {
                                 op[n] = 256;
                                 if u >= 6 {
@@ -1952,8 +1958,10 @@ program {
                             }
                         } else {
                             op[n] = 280; operand[n] = count[u]; degree[n] = count[u];
+                            if structured { write("{"); emit(34); write("record"); emit(34); emit(58); emit(34); }
                             let k = text[label[u]];
                             while k < text[label[u]+1] { emit(byte(k)); k = k+1; }
+                            if structured { emit(34); emit(44); emit(34); write("fields"); emit(34); emit(58); }
                             write("{");
                         }
                         nodes = nodes+degree[n];
@@ -1965,8 +1973,10 @@ program {
                         if tagged[u] { j = begin[u]+operand[n]-1; }
                         else {
                             if cursor[n] { write(","); }
+                            if structured { emit(34); }
                             let m = text[member[j]];
                             while m < text[member[j]+1] { emit(byte(m)); m = m+1; }
+                            if structured { emit(34); }
                             write(":");
                             slot[k] = cursor[n]+1;
                         }
@@ -1975,7 +1985,8 @@ program {
                         n = k;
                     } else {
                         if op[n] == 280 { write("}"); }
-                        if op[n] == 282 && degree[n] { write(")"); }
+                        if structured && u > 9 { write("}"); }
+                        if structured == 0 && op[n] == 282 && degree[n] { write(")"); }
                         n = parent[n];
                     }
                 }

@@ -398,7 +398,7 @@ test expected { copy(Missing) == Missing }
                     if mode == "modular":
                         args.append("--modular")
                     result = run(self.tool, *args, "--json")
-                    self.assertEqual(result.returncode, 0 if status == "passed" else 1 + (mode == "modular"))
+                    self.assertEqual(result.returncode, 0 if status == "passed" else 1)
                     report = json.loads(result.stdout)
                     self.assertEqual(report["status"], status)
                     if mode == "exhaustive":
@@ -417,7 +417,7 @@ test expected { copy(Missing) == Missing }
         self.assertEqual((function["admitted_inputs"], function["total_inputs"]), (255, 256))
         for flags in ([], ["--modular"]):
             rejected = run(self.tool, "prove", self.source, "--baseline", self.trusted, *flags, "--json")
-            self.assertNotEqual(rejected.returncode, 0)
+            self.assertEqual(rejected.returncode, 1)
             self.assertEqual(json.loads(rejected.stdout)["diagnostics"][0]["expression"], "x<255")
         self.assertEqual(self.trusted.read_text(), reviewed)
 
@@ -452,7 +452,7 @@ test expected { copy(Missing) == Missing }
         source = ("enum Flag { Off, On }\nfn same(x:Flag)->Flag ensures result==x; {helper(x)}\n" + helper)
         for tool in self.review_compilers():
             for body, error in ((helper, None), (helper.replace("ensures result==x; ", ""), "contract-insufficient"),
-                                (helper.replace("{x}", "{Off}"), "counterexample")):
+                                (helper.replace("{x}", "{Off}"), "postcondition")):
                 self.source.write_text(source.replace(helper, body))
                 with self.subTest(tool=tool, error=error):
                     result = run(tool, "prove", self.source, "--modular", "--json")
@@ -463,14 +463,66 @@ test expected { copy(Missing) == Missing }
                     if error:
                         issue = next(d for d in report["diagnostics"]
                                      if d.get("code") == "contract-insufficient" or "counterexample" in d)
-                        if error == "contract-insufficient":
-                            self.assertEqual(issue["code"], error)
-                        else:
-                            self.assertEqual(issue["expression"] if tool == self.tool else
-                                             self.source.read_text()[issue["start"]:issue["end"]], "result==x")
-                            self.assertEqual(issue["counterexample"]["x"], "On" if tool == self.tool else
-                                             {"case": "On", "payload": None})
+                        self.assertEqual(issue["code"], error)
+                        if error == "postcondition":
+                            self.assertEqual(self.source.read_text()[issue["start"]:issue["end"]], "result==x")
+                            self.assertEqual(issue["counterexample"], {"x": {"case": "On", "payload": None}})
             run(tool, "prove", ROOT / "examples/inventory-adjust.gilt", "--modular", check=True)
+
+    def test_named_modular_witnesses(self):
+        nested = ("enum Flag { Off, On } record Box { f: Flag, n: u8 } enum State { Empty, Full(Box) } "
+                  "fn same(x:State)->State requires x == Full(Box { f: On, n: 9 }); ensures result==x; {Empty}")
+        payload = {"record": "Box", "fields": {"f": {"case": "On", "payload": None}, "n": 9}}
+        overflow = "record Box { n: u8 } fn inc(x:Box,y:u8)->u8 requires y==1; {x.n+y}"
+        for tool in self.review_compilers():
+            for source, code, expression, witness in (
+                (nested, "postcondition", "result==x", {"x": {"case": "Full", "payload": payload}}),
+                (overflow, "arithmetic", "x.n+y", {"x": {"record": "Box", "fields": {"n": 255}}, "y": 1}),
+            ):
+                with self.subTest(tool=tool, code=code):
+                    self.source.write_text(source)
+                    result = run(tool, "prove", self.source, "--modular", "--json")
+                    self.assertEqual(result.returncode, 1, result)
+                    report = json.loads(result.stdout)
+                    self.assertEqual((report["proof_mode"], report["status"]), ("modular", "failed"))
+                    issue, = report["diagnostics"]
+                    self.assertEqual(issue["code"], code)
+                    self.assertEqual(source[issue["start"]:issue["end"]], expression)
+                    self.assertEqual(issue["counterexample"], witness)
+
+    def test_named_modular_admission(self):
+        source = "enum Flag { Off, On } fn same(x:Flag)->Flag requires false; {x}"
+        self.source.write_text(source)
+        for tool in self.review_compilers():
+            with self.subTest(tool=tool):
+                result = run(tool, "prove", self.source, "--modular", "--json")
+                self.assertEqual(result.returncode, 1, result)
+                report = json.loads(result.stdout)
+                self.assertEqual((report["proof_mode"], report["status"]), ("modular", "failed"))
+                issue, = report["diagnostics"]
+                self.assertEqual(issue["code"], "vacuous-contract")
+                self.assertEqual(source[issue["start"]:issue["end"]], "x")
+                self.assertNotIn("counterexample", issue)
+
+    def test_named_modular_model_must_replay(self):
+        self.source.write_text("enum Flag { Off, On } fn same(x:Flag)->Flag ensures result==x; {Off}")
+        solver = self.work / "solver"
+        solver.write_text('#!/bin/sh\nif [ "$1" = -version ]; then echo "Z3 version fixture"; exit; fi\n'
+                          'echo sat\nif grep -q get-value; then echo "((x0 $VALUE))"; fi\n')
+        solver.chmod(0o700)
+        for value, status in (("100000000000000000002", "failed"), ("100000000000000000001", "incomplete")):
+            result = run(self.tool, "prove", self.source, "--modular", "--json",
+                         env=dict(os.environ, GILT_Z3=str(solver), VALUE=value))
+            report = json.loads(result.stdout)
+            self.assertEqual(report["status"], status, result)
+            issue, = report["diagnostics"]
+            if status == "failed":
+                self.assertEqual(issue["code"], "postcondition")
+                self.assertEqual(issue["counterexample"], {"x": {"case": "On", "payload": None}})
+            else:
+                self.assertEqual(result.returncode, 2, result)
+                self.assertIn("could not confirm counterexample", issue["message"])
+                self.assertNotIn("counterexample", issue)
 
     def test_named_exhaustive_inputs(self):
         with patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
@@ -1267,7 +1319,7 @@ fn adjust(x: Reading) -> Reading
 
         source.write_text("fn bad(x:Option<u64>)->u64 { match x { Some(n)=>n+1, None=>0 } }")
         failed = run(driver, "prove", source, "--modular", "--json", **context)
-        self.assertEqual(failed.returncode, 2)
+        self.assertEqual(failed.returncode, 1)
         error, = json.loads(failed.stdout)["diagnostics"]
         self.assertEqual(error["counterexample"], {"x": f"1 {MAX}"})
         self.assertEqual(error["expression"], "match x { Some(n)=>n+1, None=>0 }")
@@ -11204,18 +11256,24 @@ manifest.write_text(json.dumps(report))
         for tool in (self.tool, self.reference()):
             self.source.write_text(weak)
             run(tool, "prove", self.source, check=True)
-            failed = run(tool, "prove", self.source, "--modular", "--json")
-            self.assertNotEqual(failed.returncode, 0)
-            failure = json.loads(failed.stdout)
-            self.assertEqual(failure["status"], "failed")
-            self.assertNotIn("counterexample", failure["diagnostics"][0])
-            self.assertEqual(failure["diagnostics"][0]["code"], "contract-insufficient")
-            if tool == self.tool:
-                human = run(tool, "prove", self.source, "--modular")
-                self.assertIn("contract-insufficient", human.stderr)
-                self.assertIn("invariant", human.stderr)
+            args = (tool, "prove", self.source, "--modular")
+            with self.subTest(tool=tool, output="json"):
+                failed = run(*args, "--json")
+                self.assertEqual(failed.returncode, 1, failed)
+                failure = json.loads(failed.stdout)
+                self.assertEqual(failure["status"], "failed")
+                self.assertNotIn("counterexample", failure["diagnostics"][0])
+                self.assertEqual(failure["diagnostics"][0]["code"], "contract-insufficient")
+            with self.subTest(tool=tool, output="human"):
+                human = run(*args)
+                self.assertEqual(human.returncode, 1, human)
+                message = human.stderr if tool == self.tool else human.stdout
+                self.assertIn("contract-insufficient", message)
+                self.assertIn("invariant", message)
+                self.assertNotIn("counterexample:", message)
             self.source.write_text(weak.replace("result <= 1", "result == 0"))
-            run(tool, "prove", self.source, "--modular", check=True)
+            run(*args, check=True)
+            self.assertEqual(json.loads(run(*args, "--json", check=True).stdout)["status"], "passed")
 
     def test_modular_reviewed_caller_edits(self):
         self.trusted.write_text("fn caller(x:u8)->u8 ensures result==x; { x } "
@@ -11239,7 +11297,7 @@ manifest.write_text(json.dumps(report))
                 self.assertEqual(cached.returncode, clean.returncode)
                 report = json.loads(cached.stdout)
                 if reason:
-                    self.assertEqual(clean.returncode, 2)
+                    self.assertEqual(clean.returncode, 1)
                     self.assertEqual(cached.stdout, clean.stdout)
                     problem, = report["diagnostics"]
                     self.assertIn(reason, problem["message"])
@@ -11263,7 +11321,7 @@ manifest.write_text(json.dumps(report))
         flags = ("--modular", "--baseline", self.trusted)
         clean = run(self.tool, "prove", edit, *flags, "--json")
         cached = run(self.tool, "prove", self.source, *flags, "--recheck", edit, "--json")
-        self.assertEqual((clean.returncode, cached.returncode), (2, 2))
+        self.assertEqual((clean.returncode, cached.returncode), (1, 1))
         self.assertEqual(clean.stdout, cached.stdout)
         problem = json.loads(clean.stdout)["diagnostics"][0]
         self.assertEqual(problem["source"], str(edit))
@@ -11271,11 +11329,12 @@ manifest.write_text(json.dumps(report))
         self.assertEqual(problem["counterexample"], {"x": str(MAX)})
         self.assertEqual(problem["expression"], "result == x")
         human = run(self.tool, "prove", edit, *flags)
+        self.assertEqual(human.returncode, 1)
         self.assertIn(f"x={MAX}", human.stderr)
         self.assertIn(f"{edit}: ", human.stderr)
         self.assertIn("caller", human.stderr)
         reference = run(self.reference(), "prove", edit, "--modular", "--json")
-        self.assertNotEqual(reference.returncode, 0)
+        self.assertEqual(reference.returncode, 1)
         self.assertEqual(json.loads(reference.stdout)["diagnostics"][0]["counterexample"], {"x": MAX})
 
     def test_driver_modular_recheck(self):
@@ -11297,15 +11356,17 @@ manifest.write_text(json.dumps(report))
             self.assertEqual(json.loads(run(*args, "--baseline", baseline, check=True).stdout), passed)
             edit.write_text(source.replace("ensures result==x;", "ensures true;"))
             rejected = run(*args, "--baseline", baseline)
-            self.assertEqual(rejected.returncode, 2, rejected)
+            self.assertEqual(rejected.returncode, 1, rejected)
             self.assertIn("contract", json.loads(rejected.stdout)["diagnostics"][0]["message"])
             edit.write_text(source)
         for replacement, code in (("ensures true; {x}", "contract-insufficient"),
                                   ("ensures result==x; {0}", "counterexample")):
             edit.write_text(source.replace("ensures result==x; {x}", replacement))
             failed = run(*args)
-            self.assertEqual(failed.returncode, 2, failed)
-            self.assertEqual(failed.stdout, run(driver, "prove", edit, *flags).stdout)
+            self.assertEqual(failed.returncode, 1, failed)
+            clean = run(driver, "prove", edit, *flags)
+            self.assertEqual(clean.returncode, 1, clean)
+            self.assertEqual(failed.stdout, clean.stdout)
             problem, = json.loads(failed.stdout)["diagnostics"]
             self.assertEqual(problem["code"], code)
             self.assertEqual(problem["source"], str(edit))
@@ -11313,7 +11374,7 @@ manifest.write_text(json.dumps(report))
     def test_modular_false_example(self):
         self.source.write_text("fn one()->u8 {1} test passes { true } test wrong { 1 == 2 }")
         failed = run(self.tool, "prove", self.source, "--modular", "--json")
-        self.assertEqual(failed.returncode, 2)
+        self.assertEqual(failed.returncode, 1)
         problem, = json.loads(failed.stdout)["diagnostics"]
         self.assertEqual(problem["expression"], "1 == 2")
         self.assertIn("wrong", problem["message"])
@@ -11333,7 +11394,7 @@ manifest.write_text(json.dumps(report))
             with self.subTest(program=program):
                 self.source.write_text(program)
                 failed = run(self.tool, "prove", self.source, "--modular", "--json")
-                self.assertEqual(failed.returncode, 2)
+                self.assertEqual(failed.returncode, 1)
                 problem = json.loads(failed.stdout)["diagnostics"][0]
                 self.assertEqual(problem["code"], "counterexample", problem)
                 self.assertEqual(problem["counterexample"], inputs)

@@ -269,6 +269,7 @@ class Coverage(unittest.TestCase):
         workflows = comparison.installed_workflows
         entry = "prove FILE --modular --json"
         weak, passed = workflows.reviewed()[entry][1]
+        self.assertEqual(weak.code, 1)
         rows = {"production": [], "installed": []}
         for step in (weak, passed):
             source = step.files["edit.gilt"]
@@ -295,7 +296,13 @@ class Coverage(unittest.TestCase):
         self.assertNotIn(entry, report["blocking"]["shell_retirement"]["production"])
         self.assertEqual(report["blocking"]["default_promotion"]["production"][entry], "incompatible")
         self.assertEqual(report["reviewed_tests"][entry]["differences"],
+                         [{"step": 0, "fields": ["stdout"]}, {"step": 1, "fields": ["stdout"]}])
+        rows["installed"][0]["exit"] = 2
+        self.assertFalse(workflows.matches(rows["installed"], [weak, passed]))
+        self.assertEqual(comparison.audit({}, {entry: rows})["inventory"]["production"][entry], "failing")
+        self.assertEqual(workflows.differences(rows, [weak, passed]),
                          [{"step": 0, "fields": ["exit", "stdout"]}, {"step": 1, "fields": ["stdout"]}])
+        rows["installed"][0]["exit"] = 1
         for mode in ({}, {"proof_mode": "inline"}):
             failure = {"status": "failed", "diagnostics": weak.stdout["diagnostics"]} | mode
             rows["installed"][0]["stdout"] = json.dumps(failure)
@@ -737,6 +744,7 @@ for edit in sys.stdin:
     def test_modular_recheck_needs_clean_and_cached_results(self):
         entry = "prove SOURCE --modular --recheck SOURCE --baseline JSON --json"
         steps = comparison.installed_workflows.reviewed()[entry][1]
+        self.assertEqual([s.code for s in steps], [1, 1, 1, 1, 0, 0])
         self.assertIn("prove edit.gilt --modular --baseline trusted.json --json", [s.command for s in steps])
         rows = [{"argv": ["gilt", *s.command.split()], "exit": s.code, "stderr": "",
                  "stdout": json.dumps(s.stdout)} for s in steps]
