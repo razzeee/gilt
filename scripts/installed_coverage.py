@@ -120,9 +120,9 @@ OPTIONS = {
 def current_check(group, entry, task):
     if entry == "check FILE --json (domains)":
         return ("Check ordered byte pairs and Boolean negation with counts 32896 and 2, vacuity, "
-                "limits for 131072 inputs and u64, and all 257 Option<u8> witnesses.")
+                "limits for 131072 inputs and u64, all 257 Option<u8> witnesses and all 3 Option<bool> witnesses.")
     if entry == "unsupported exhaustive domain":
-        return "Check Option<bool> identity. Require unsupported-domain and inconclusive status with zero admitted inputs."
+        return "Check Result<bool,bool> identity. Require unsupported-domain and inconclusive status with zero admitted inputs."
     return check_for(group, entry, task)
 
 

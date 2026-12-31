@@ -258,6 +258,13 @@
       "kind": "correctness",
       "need": "Report dependency-unverified at each blocked caller's body after a failed or inconclusive modular proof. Continue checking independent functions.",
       "test": "scripts/test_self_host.py:test_modular_blocked_callers"
+    },
+    {
+      "before": "46472dd9bbb7027c8d30d19ede3e1e84a861c6d0f41501b9d1a92592418e6987",
+      "after": "ee98b3630f7acbcd8a61ba12cc14293b8ae9ca2fc1e2817dbd8cd5f667de45b5",
+      "kind": "compatibility",
+      "need": "Check None, Some(false) and Some(true) for Option<bool>. Preserve Boolean payloads in counterexamples and count all combinations before preconditions.",
+      "test": "scripts/test_self_host.py:test_exhaustive_optional_bool_identity"
     }
   ]
 }
