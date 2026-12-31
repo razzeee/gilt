@@ -3,8 +3,10 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 class Dev(unittest.TestCase):
@@ -232,18 +234,26 @@ class Dev(unittest.TestCase):
             (self.root / "ran").unlink()
 
     def test_retirement_requires_exact_full_revision_and_compiler(self):
+        with patch.object(sys, "path", [str(Path(__file__).parent), *sys.path]):
+            from retirement_inventory import ADDITIONAL_CHECKS
+
         self.install_tools()
         for path in Path(__file__).parent.glob("*.py"):
             if not path.name.startswith("test_"):
                 shutil.copy2(path, self.main / "scripts")
         compiler = self.executable(self.root / "compiler", "exit 0")
         self.env["GILT_REFERENCE"] = str(compiler)
+        (self.main / "scripts/test_self_host.py").write_text(
+            "import unittest\nclass SelfHost(unittest.TestCase):\n"
+            + "".join(f"    def {case}(self): pass\n"
+                      for case in ADDITIONAL_CHECKS["scripts/test_self_host.py"]))
         path, git = self.clean_run(self.main, "    def test_once(self): pass\n")
 
         def discovery():
             run = self.dev(self.main, "suite", "retirement", "--full-summary", path, check=False)
             self.assertEqual(run.returncode, 1, run)
             results = json.loads(run.stdout)["requirements"]
+            self.assertEqual(results["freeze"]["status"], "incomplete")
             self.assertEqual(results["reference"]["status"], "missing")
             return results["full"]
 

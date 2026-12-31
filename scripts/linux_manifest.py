@@ -191,6 +191,9 @@ def inventory(root, writing):
                     continue
                 if name == "bootstrap/driver.c" and data.startswith(b'"/proc/self/fd/%d"', start - 1):
                     continue
+                if (name == "bootstrap/driver.gilt" and data.endswith(b'"-x ir - -o ', 0, start)
+                        and data.startswith(b'/proc/self/fd/1"', start)):
+                    continue
                 reject_path(name, data, "absolute", start)
             entry.update(type="file", size=len(data), sha256=hashlib.sha256(data).hexdigest())
         else:
