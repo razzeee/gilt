@@ -286,6 +286,14 @@
       "kind": "compatibility",
       "need": "Serialize exhaustive counterexample integers as decimal strings in CLI v2 JSON and JSONL, including nested fields and payloads. Keep the original file check numeric.",
       "test": "scripts/test_self_host.py:test_exhaustive_decimal_witnesses"
+    },
+    {
+      "before": "2e0ee053ad3fe834332d1bc143096ceb0a616581cf18fc9cdfc60d20c41a879a",
+      "after": "87f35637b578c20b86864ddfbea3d200992f59e6a627311e5bcaaac0d72c3f3a",
+      "kind": "feature",
+      "tool": "linux-x86_64",
+      "need": "Build multi-input LLVM executables and C shared libraries on Linux x86-64 without Rust. Check signed limits and error recovery in test_linux_c_scalar_calls and tagged constructor matches in test_linux_llvm_tagged_matches.",
+      "test": "scripts/test_self_host.py:test_linux_llvm_scalar_calls"
     }
   ]
 }

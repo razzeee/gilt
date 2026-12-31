@@ -2021,10 +2021,11 @@ Runtime checks remain.
   0 or 1 for `bool`. For the selected 8, 16, 32 or 64-bit integer type,
   sign-extend signed values and zero-extend unsigned values to 64 bits.
   Invalid values return 1 without a write.
-- The standalone Linux x86-64 driver accepts unary `bool` or `u8` identities
-  and literals of the same type for LLVM executables and C shared libraries.
-  Its LLVM shared libraries accept `Option` and `Result` identities with
-  `bool`, `u8` or `u64` payloads. Omit `requires` and `decreases`.
+- The standalone Linux x86-64 driver accepts `bool` and integer functions
+  for LLVM executables and C shared libraries. Clang translates the checked
+  C expressions to `program.ll` for LLVM executables. Its LLVM shared
+  libraries accept the tagged functions below with `bool`, `u8` or `u64`
+  payloads. Omit `requires` and `decreases` for LLVM.
 - On Linux x86-64, the production compiler's `--backend llvm --emit sharedlib` uses the same tagged
   ABI with Clang 15 or newer. Return the single `Option` or `Result`
   argument unchanged or match it and return a constructor in each arm.

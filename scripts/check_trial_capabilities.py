@@ -397,16 +397,19 @@ def check_limits(data):
             "Default. Run examples at startup. Only this route builds string labels. C callers must satisfy preconditions.",
         "native exe direct": "Up to 256 functions. Check startup with empty input. Run examples separately.",
         "native exe llvm": (
-            "Up to 256 unary bool or u8 functions returning their input or a literal of the same type. "
-            "No requires or decreases. Check startup with empty input."
+            "Functions over bool and signed or unsigned 8, 16, 32 or 64-bit integers. "
+            "No requires or decreases. Clang lowers the checked C expressions to program.ll. "
+            "Check startup with empty input."
         ),
         "native sharedlib llvm": (
-            "Option or Result identities with bool, u8 or u64 payloads. No requires or decreases. "
+            "One Option or Result input with bool, u8 or u64 payloads. Return it unchanged or match it "
+            "and construct each result with a bound payload, a literal or None. No requires or decreases. "
             "Check gilt_abi_version() == 1 before calling gilt_v1_*. No execution."
         ),
         "native sharedlib c": (
-            "Unary bool or u8 functions returning their input or a literal of the same type. "
-            "No requires or decreases. Call gilt_c_v1_* with uint64_t input and output storage. No execution."
+            "Functions over bool and signed or unsigned 8, 16, 32 or 64-bit integers. "
+            "Call gilt_c_v1_* with int64_t for signed values and uint64_t otherwise. "
+            "Pass the output pointer last. No execution."
         ),
         "native object direct": (
             "One bool or u8 identity or literal, or a tagged identity with bool, u8 or u64 payloads. "
