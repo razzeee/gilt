@@ -121,6 +121,13 @@ file snapshots and reject a changed helper under the original snapshot.
 for records and enums.
 `test_exhaustive_optional_bool_identity` checks all three `Option<bool>`
 witnesses and applies the input limit before preconditions.
+`test_exhaustive_result_bool_identity` checks each of the four Boolean
+`Result` inputs against the same identity contract.
+`test_exhaustive_composite_domains` checks mixed payloads, nested types
+and counts too large to represent. `test_exhaustive_result_order` checks
+all 512 `Result<i8,u8>` witnesses, nested payloads and parameter order.
+`test_exhaustive_result_limit` checks 65,536 inputs and refuses 131,072
+before applying a precondition.
 `test_named_exhaustive_callee_precondition` checks the failing call and
 each caller's input when a helper rejects an enum value.
 `test_named_modular_contracts` distinguishes a missing helper guarantee

@@ -92,6 +92,7 @@ def cases(producer=""):
         yield name, exhaustive[name][1]
     yield "check Option<u8> identity", list(workflows.optional_byte_cases())
     yield "check Option<bool> identity", list(workflows.optional_bool_cases())
+    yield "check Result<bool,bool> identity", list(workflows.result_bool_cases())
     yield from scalar_cases()
     yield "verified Wasm byte", [Build(BUILD + " --target wasm --emit module --out app", SHARED, ("wasm",), "c")]
     yield "runtime modules", [Build("runtime identity.gilt --emit module --out app",
@@ -194,8 +195,11 @@ def check_record(gates, path):
 
 def compare(reference, standalone, gates=None):
     inventory = json.loads((ROOT / "bootstrap/capabilities.json").read_text())
-    if inventory.get("exhaustive", {}).get("types") != ["bool", "u8", "i8", "u16", "i16", "Option<bool>", "Option<u8>"]:
-        raise ValueError("Option<bool> and Option<u8> exhaustive domains: trial limit changed, review the comparison")
+    payloads = ("bool", "u8", "i8")
+    types = [*payloads, "u16", "i16", *(f"Option<{t}>" for t in payloads),
+             *(f"Result<{t},{e}>" for t in payloads for e in payloads)]
+    if inventory.get("exhaustive", {}).get("types") != types:
+        raise ValueError("Option<u8> or related exhaustive domains changed, review the comparison")
     return compare_cases(reference, standalone, cases(digest(reference)), gates=gates)
 
 
