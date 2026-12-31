@@ -11277,14 +11277,16 @@ test minimum { remainder(-128, -1) == 0 }
         reference = self.reference()
         with patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
             import check_reference
+            from installed_builds import stage_digest
 
         name = "build FILE --require-translation-validation"
-        step = dict(check_reference.cases())[name][-1]
-        faulty = self.work / "faulty"
+        step = dict(check_reference.cases(check_reference.digest(reference)))[name][-1]
+        stage = shutil.copytree(self.tool.parent, self.work / "stage")
+        faulty = stage / "faulty"
         faulty.write_text(f"""#!{sys.executable}
 import hashlib, json, subprocess, sys
 from pathlib import Path
-subprocess.run([{str(self.tool)!r}, *sys.argv[1:]], check=True)
+subprocess.run([Path(__file__).with_name("gilt-driver"), *sys.argv[1:]], check=True)
 program = Path("app/program")
 program.write_text('''#!{sys.executable}
 import sys
@@ -11296,12 +11298,15 @@ for line in sys.stdin:
 ''')
 manifest = Path("app/build.json")
 report = json.loads(manifest.read_bytes())
+assert report["compiler_sha256"] == {stage_digest(stage)!r}
+assert report["translation_validation"] == report["artifacts"][0]["translation_validation"] == "passed"
 report["artifacts"][0]["sha256"] = hashlib.sha256(program.read_bytes()).hexdigest()
 manifest.write_text(json.dumps(report))
 """)
         faulty.chmod(0o700)
-        with self.assertRaisesRegex(ValueError, "installed: .*input 255: expected 255, actual 254"):
+        with self.assertRaisesRegex(ValueError, "installed: .*input 255: expected 255, actual 254") as failure:
             check_reference.compare_cases(reference, faulty, [(name, [step])])
+        self.assertNotIn("production:", str(failure.exception))
 
     def test_shared_runtime_fault(self):
         reference = self.reference()
