@@ -108,11 +108,13 @@ discovery must pass `test_native_backend_refusals`, `test_native_c_sharedlib`,
 `scripts/test_self_host.py`. The LLVM cases require Clang. These results
 cover only the tested revision and architecture.
 
-Full discovery must also pass the eleven CLI version 2 cases listed under
+Full discovery must also pass the seventeen CLI version 2 cases listed under
 `additional_checks` in `scripts/retirement_inventory.py`. They cover builds,
 replay, protected review and publication, contract dependencies,
 compatibility proofs, induction, proof scope and incomplete proofs,
-exhaustive checks and examples.
+exhaustive checks and examples. Six cases check schema 2 snapshots against
+reviewed Git sources, including transitive helpers, cycles, constructor
+resolution, type layouts, integer aliases and induction predicates.
 
 To audit the change, compare `01000adf` with `69798185` for the upstream
 diff and `e5cf7c51` with `c3367ef4` for the merge. The inventory records

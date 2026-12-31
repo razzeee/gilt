@@ -25,7 +25,8 @@ class Retirement(unittest.TestCase):
         cli = [f"test_self_host.SelfHost.test_versioned_{case}" for case in
                ("build", "build_replay", "protected_build", "protected_review", "symbolic_scope",
                 "proof_incomplete", "exhaustive_scope", "examples", "protected_dependencies",
-                "protected_induction", "compatible_review")]
+                "protected_induction", "compatible_review", "pinned_review", "pinned_bindings",
+                "pinned_constructor", "pinned_integer_types", "pinned_cycle", "pinned_induction")]
         report = dict(profile="full", revision="selected", selection=[first, second, *linux, *cli], skips=[])
 
         def discovery():

@@ -1080,7 +1080,11 @@ to see a failing proof. The type check passes, but `x + 1` overflows at
 baseline checks. Omit the path inside a project to prove all selected
 sources. In a reviewed project, run
 `second/gilt-driver --cli-version 2 verify --trusted-ref HEAD` to check
-exact contracts and their helpers. Add `--allow-compatible` to compare
+exact contracts and their helpers. If the project uses schema 2 snapshots
+from `baseline --pin-dependencies`, the driver first checks the Git source
+against the reviewed definitions, call targets and type layouts. A mismatch
+blocks proof even if the candidate matches the snapshot.
+Add `--allow-compatible` to compare
 integer and Boolean contracts. A passing comparison preserves every reviewed
 input and excludes new results on those inputs. The driver then proves the
 candidate bodies. If the file defines `invariant`, read `initial` and `step`

@@ -8535,7 +8535,7 @@ fn empty(x:i8)->Option<u8> {None}
         self.assertEqual(rows["artifact"]["source_sha256"], obligation["source_sha256"])
         self.assertTrue((self.work / "products" / name / "program.mjs").is_file())
 
-    def reviewed_source(self, original, example, functions):
+    def reviewed_source(self, original, example, functions, **review):
         run(self.tool, "init", cwd=self.work, check=True)
         manifest = self.work / "gilt.json"
         policy = json.loads(manifest.read_text())
@@ -8547,6 +8547,7 @@ fn empty(x:i8)->Option<u8> {None}
         run(self.tool, "fmt", source, check=True)
         (self.work / "expected.gilt").write_text(example + "\n")
         snapshot = {"schema_version": 1, "semantics": "proof-pure-unsigned-v2", "functions": functions}
+        snapshot.update(review)
         (self.work / "contracts.json").write_text(json.dumps({name: snapshot}))
         run("git", "init", "-q", cwd=self.work, check=True)
         run("git", "add", ".", cwd=self.work, check=True)
@@ -8558,6 +8559,182 @@ fn empty(x:i8)->Option<u8> {None}
         if "GILT_REFERENCE" in os.environ:
             yield self.reference()
         yield self.tool
+
+    def test_versioned_pinned_review(self):
+        original = """fn key(x:u8)->u8 {x}
+            fn valid(x:u8)->bool {convert<uint16>(x) == 7}
+            fn rule(x:u8)->bool {valid(key(x))}
+            fn accept(x:u8)->bool requires rule(key(x)); ensures result == rule(x); {x == 7}
+            test first {accept(7)}"""
+        predicate = {"parameters": [["x", "u8"]], "returns": "bool", "requires": [], "ensures": []}
+        valid = ["function:valid", "bool"]
+        rule = ["function:rule", "bool"]
+        source = self.reviewed_source(original, "test allowed {accept(7)}", {
+            "key": predicate | {"returns": "u8"}, "valid": predicate, "rule": predicate,
+            "accept": predicate | {"requires": ["rule(key(x))"], "ensures": ["(result == rule(x))"]}},
+            schema_version=2, definitions={"key": "x", "valid": "(convert<u16>(x) == 7)", "rule": "valid(key(x))"},
+            bindings={name: {"layouts": {}, "targets": targets} for name, targets in
+                      (("key", []), ("valid", []), ("rule", [valid, ["function:key", "u8"]]),
+                       ("accept", [rule, ["function:key", "int"], rule]))})
+        for edit, status in ((original, 0), (original.replace("uint16", "uint32"), 1)):
+            source.write_text(edit)
+            run(self.tool, "fmt", source, check=True)
+            for tool in self.review_compilers():
+                result = run(tool, "--cli-version", "2", "verify", "--trusted-ref", "HEAD",
+                             "--json", cwd=self.work)
+                self.assertEqual(result.returncode, status, result)
+                rows = {r["phase"]: r["status"] for r in json.loads(result.stdout)["results"]}
+                self.assertEqual(rows["proof"], "blocked" if status else "passed")
+
+    def test_versioned_pinned_bindings(self):
+        layouts = {"Gate": {"record": ["flag: Flag"]}, "Flag": {"enum": ["Off", "On(bool)"]}}
+        predicate = {"parameters": [["x", "bool"]], "returns": "bool", "requires": [], "ensures": []}
+        source = self.reviewed_source("""record Gate { flag: Flag }
+            enum Flag { Off, On(bool) }
+            fn gate(x:bool)->Gate {Gate { flag: On(x) }}
+            fn rule(x:bool)->bool {gate(x).flag == On(x)}
+            fn accept(x:bool)->bool ensures result == rule(x); {true}
+            test first {accept(true)}""", "test allowed {accept(false)}", {
+                "gate": predicate | {"returns": "Gate", "layouts": layouts}, "rule": predicate,
+                "accept": predicate | {"ensures": ["(result == rule(x))"]}},
+            schema_version=2, definitions={"gate": "Gate { flag: On(x) }", "rule": "(gate(x).flag == On(x))"},
+            bindings={
+                "gate": {"layouts": layouts, "targets": [["constructor:1", "Flag"]]},
+                "rule": {"layouts": layouts, "targets": [["function:gate", "Gate"], ["constructor:1", "Flag"]]},
+                "accept": {"layouts": {}, "targets": [["function:rule", "bool"]]}})
+        name = str(source.relative_to(self.work))
+        contracts = self.work / "contracts.json"
+        original = contracts.read_text()
+        for change in ("none", "order", "type", "tag", "layout", "definition", "extra", "schema", "semantics",
+                       "candidate"):
+            review = json.loads(original)[name]
+            binding = review["bindings"]["rule"]
+            if change == "order":
+                binding["targets"].reverse()
+            if change == "type":
+                binding["targets"][0][1] = "Flag"
+            if change == "tag":
+                binding["targets"][1][0] = "constructor:0"
+            if change == "layout":
+                binding["layouts"]["Flag"]["enum"].reverse()
+            if change == "definition":
+                del review["definitions"]["gate"]
+            if change == "extra":
+                review["definitions"]["accept"] = "true"
+            if change == "schema":
+                review["schema_version"] = 1
+            if change == "semantics":
+                review["semantics"] = "proof-pure-unsigned-v1"
+            if change == "candidate":
+                body = "(On(x) == gate(x).flag)"
+                source.write_text(source.read_text().replace(review["definitions"]["rule"], body))
+                review["definitions"]["rule"] = body
+                binding["targets"].reverse()
+            contracts.write_text(json.dumps({name: review}))
+            run("git", "add", "contracts.json", cwd=self.work, check=True)
+            tree = run("git", "write-tree", cwd=self.work, check=True).stdout.strip()
+            for tool in self.review_compilers():
+                with self.subTest(change=change, tool=tool):
+                    result = run(tool, "verify", "--cli-version", "2", name, "--trusted-ref", tree,
+                                 "--allow-compatible", "--json", cwd=self.work)
+                    self.assertEqual(result.returncode, int(change != "none"), result)
+                    rows = {r["phase"]: r["status"] for r in json.loads(result.stdout)["results"]}
+                    self.assertEqual(rows["proof"], "passed" if change == "none" else "blocked")
+
+    def test_versioned_pinned_constructor(self):
+        predicate = {"parameters": [["x", "bool"]], "returns": "bool", "requires": [], "ensures": []}
+        layout = {"Flag": {"enum": ["Choice(bool)"]}}
+        original = """enum Flag { Choice(bool) }
+            fn Choice(x:bool)->bool {true}
+            fn wrap(x:bool)->Flag {Choice(x)}
+            fn accept(x:bool)->bool ensures wrap(x) == Choice(x); {true}
+            test first {accept(true)}"""
+        source = self.reviewed_source(original, "test allowed {accept(false)}", {
+            "Choice": predicate, "wrap": predicate | {"returns": "Flag", "layouts": layout},
+            "accept": predicate | {"ensures": ["(wrap(x) == Choice(x))"]}},
+            schema_version=2, definitions={"wrap": "Choice(x)"}, bindings={
+                "Choice": {"targets": [], "layouts": {}},
+                "wrap": {"targets": [["constructor:0", "Flag"]], "layouts": layout},
+                "accept": {"targets": [["function:wrap", "Flag"], ["constructor:0", "Flag"]], "layouts": layout}})
+        source.write_text(original.replace("{true}", "{false}", 1))
+        run(self.tool, "fmt", source, check=True)
+        for tool in self.review_compilers():
+            result = run(tool, "verify", "--cli-version", "2", "--trusted-ref", "HEAD", "--jsonl", cwd=self.work)
+            self.assertEqual(result.returncode, 0, result)
+
+    def test_versioned_pinned_integer_types(self):
+        layout = {"u16": {"record": ["v: bool"]}}
+        source = self.reviewed_source("""record u16 { v: bool }
+            fn same(a:u16,c:uint16)->bool {true}
+            fn tagged(a:Option<u16>,b:Option<u16>)->bool {true}
+            fn accept(x:bool)->bool ensures result == same(u16 { v: x },1); {true}
+            test first {accept(true)}""", "test allowed {accept(false)}", {
+                "same": {"parameters": [["a", "u16"], ["c", "uint16"]], "returns": "bool",
+                         "requires": [], "ensures": [], "layouts": layout},
+                "tagged": {"parameters": [["a", "Option<u16>"], ["b", "Option<u16>"]], "returns": "bool",
+                           "requires": [], "ensures": [],
+                           "layouts": layout | {"Option<u16>": {"enum": ["None", "Some(u16)"]}}},
+                "accept": {"parameters": [["x", "bool"]], "returns": "bool", "requires": [],
+                           "ensures": ["(result == same(u16 { v: x }, 1))"]}},
+            schema_version=2, distinct_integer_types=True, definitions={"same": "true"}, bindings={
+                "same": {"targets": [], "layouts": {}},
+                "tagged": {"targets": [], "layouts": {}},
+                "accept": {"targets": [["function:same", "bool"]], "layouts": layout}})
+        contracts = self.work / "contracts.json"
+        review = json.loads(contracts.read_text())
+        for ambiguous in (False, True):
+            if ambiguous:
+                del review[str(source.relative_to(self.work))]["distinct_integer_types"]
+                contracts.write_text(json.dumps(review))
+                run("git", "add", "contracts.json", cwd=self.work, check=True)
+            tree = run("git", "write-tree", cwd=self.work, check=True).stdout.strip()
+            for tool in self.review_compilers():
+                result = run(tool, "verify", "--cli-version", "2", "--trusted-ref", tree, cwd=self.work)
+                self.assertEqual(result.returncode, int(ambiguous), result)
+
+    def test_versioned_pinned_cycle(self):
+        predicate = {"parameters": [["n", "u8"]], "returns": "bool", "requires": [], "ensures": []}
+        self.reviewed_source("""fn rule(n:u8)->bool decreases n; {if n == 0 {true} else {rule(n-1)}}
+            fn policy(n:u8)->bool requires rule(n); {true}
+            test first {policy(0)}""", "test allowed {policy(1)}", {
+                "rule": predicate | {"decreases": "n"}, "policy": predicate | {"requires": ["rule(n)"]}},
+            schema_version=2, definitions={"rule": "if (n == 0) { true } else { rule((n - 1)) }"},
+            bindings={name: {"targets": [["function:rule", "bool"]], "layouts": {}} for name in ("rule", "policy")})
+        for tool in self.review_compilers():
+            result = run(tool, "verify", "--cli-version", "2", "--trusted-ref", "HEAD", "--json", cwd=self.work)
+            self.assertEqual(result.returncode, 1, result)
+            rows = {r["phase"]: r["status"] for r in json.loads(result.stdout)["results"]}
+            self.assertEqual(rows["proof"], "blocked")
+
+    def reviewed_induction(self, pinned):
+        original = """fn initial(s:u8)->bool {s == 0}
+            fn valid(s:u8)->bool {s == 0}
+            fn invariant(s:u8)->bool {valid(s)}
+            fn admitted(s:u8,e:bool)->bool {true}
+            fn step(s:u8,e:bool)->u8 {s}
+            test first {initial(0)}"""
+        predicate = {"parameters": [["s", "u8"]], "returns": "bool", "requires": [], "ensures": []}
+        admitted = predicate | {"parameters": [["s", "u8"], ["e", "bool"]]}
+        functions = {"initial": predicate, "valid": predicate, "invariant": predicate,
+                     "admitted": admitted, "step": admitted | {"returns": "u8"}}
+        review = {}
+        if pinned:
+            review = dict(schema_version=2, definitions={},
+                          bindings={name: {"targets": [], "layouts": {}} for name in functions})
+        source = self.reviewed_source(original, "test allowed {admitted(0,true)}", functions, **review)
+        return original, source
+
+    def test_versioned_pinned_induction(self):
+        original, source = self.reviewed_induction(True)
+        for edit, status in ((original, 0), (original.replace("valid(s)", "true"), 1),
+                             (original.replace("valid(s:u8)->bool {s == 0}", "valid(s:u8)->bool {true}"), 1)):
+            source.write_text(edit)
+            run(self.tool, "fmt", source, check=True)
+            for tool in self.review_compilers():
+                result = run(tool, "verify", "--cli-version", "2", "--trusted-ref", "HEAD", "--json", cwd=self.work)
+                self.assertEqual(result.returncode, status, result)
+                rows = {r["phase"]: r["status"] for r in json.loads(result.stdout)["results"]}
+                self.assertEqual(rows["symbolic-induction"], "blocked" if status else "passed")
 
     def test_versioned_protected_dependencies(self):
         original = """fn valid(x:u8)->bool ensures result == (x == 7); {x == 7}
@@ -8586,17 +8763,7 @@ fn empty(x:i8)->Option<u8> {None}
                         self.assertIn("7 == x", source.read_text()[issue["start"]:issue["end"]])
 
     def test_versioned_protected_induction(self):
-        original = """fn initial(s:u8)->bool {s == 0}
-            fn valid(s:u8)->bool {s == 0}
-            fn invariant(s:u8)->bool {valid(s)}
-            fn admitted(s:u8,e:bool)->bool {true}
-            fn step(s:u8,e:bool)->u8 {s}
-            test first {initial(0)}"""
-        predicate = {"parameters": [["s", "u8"]], "returns": "bool", "requires": [], "ensures": []}
-        admitted = predicate | {"parameters": [["s", "u8"], ["e", "bool"]]}
-        source = self.reviewed_source(original, "test allowed {admitted(0,true)}", {
-            "initial": predicate, "valid": predicate, "invariant": predicate,
-            "admitted": admitted, "step": admitted | {"returns": "u8"}})
+        original, source = self.reviewed_induction(False)
         for edit, status, phase in ((original, 0, "passed"), (original.replace("{s}", "{1}"), 1, "failed"),
                                     (original.replace("valid(s)", "true"), 1, "blocked")):
             source.write_text(edit)

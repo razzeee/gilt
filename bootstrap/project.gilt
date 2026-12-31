@@ -638,6 +638,7 @@ program {
                 f = first;
                 while f < functions {
                     i = pre[f];
+                    if arg_is(4,"roots") { i = body[f]; }
                     let limit = body[f];
                     if pinned[f] { limit = stop[f]; }
                     while i < limit {
@@ -817,6 +818,7 @@ program {
             f = f+1;
         }
         if arg_is(4,"compare") && comparisons == 0 { print("!unmatched contracts"); }
+        if arg_is(4,"changed") { print("!protected contract or dependency changed"); }
     }
     if arg_is(1,"induct") {
         let skip = 1;
