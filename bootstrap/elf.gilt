@@ -208,6 +208,76 @@ program {
     let strings = code+80;
     let object_size = strings+48;
     let member = 0;
+    let llvm_exe = operation == 301 && arg_is(3,"llvmExe");
+    let llvm_shared = operation == 301 && arg_is(3,"llvmShared");
+    let c_header = operation == 301 && arg_is(3,"cHeader");
+    let c_shared = c_header || (operation == 301 && arg_is(3,"cShared"));
+    if c_header { print("#pragma once"); }
+    if c_shared { print("#include <stdint.h>"); }
+    if llvm_shared { print("define i32 @gilt_abi_version() { ret i32 1 }"); }
+    if llvm_exe {
+        print("declare i32 @getchar()");
+        print("declare i32 @ferror(ptr)");
+        print("declare i32 @printf(ptr, ...)");
+        print("declare i32 @fflush(ptr)");
+        print("declare void @exit(i32) noreturn");
+        print("@stdin = external global ptr");
+        print("@format = private constant [4 x i8] [i8 37, i8 117, i8 10, i8 0]");
+        print("define internal i1 @space(i32 %c) {");
+        print("  %blank = icmp eq i32 %c, 32");
+        print("  %offset = sub i32 %c, 9");
+        print("  %control = icmp ult i32 %offset, 5");
+        print("  %yes = or i1 %blank, %control");
+        print("  ret i1 %yes");
+        print("}");
+        print("define internal i32 @number(i32 %max) {");
+        print("  br label %skip");
+        print("skip:");
+        print("  %first = call i32 @getchar()");
+        print("  %white = call i1 @space(i32 %first)");
+        print("  br i1 %white, label %skip, label %start");
+        print("start:");
+        print("  switch i32 %first, label %digit [i32 -1, label %end i32 43, label %plus]");
+        print("end:");
+        print("  ret i32 -1");
+        print("plus:");
+        print("  %after = call i32 @getchar()");
+        print("  br label %digit");
+        print("digit:");
+        print("  %c = phi i32 [%first, %start], [%after, %plus], [%next, %read]");
+        print("  %n = phi i32 [0, %start], [0, %plus], [%value, %read]");
+        print("  %d = sub i32 %c, 48");
+        print("  %invalid = icmp ugt i32 %d, 9");
+        print("  %tens = mul i32 %n, 10");
+        print("  %value = add i32 %tens, %d");
+        print("  %large = icmp ugt i32 %value, %max");
+        print("  %bad = or i1 %large, %invalid");
+        print("  br i1 %bad, label %fail, label %read");
+        print("read:");
+        print("  %next = call i32 @getchar()");
+        print("  %eof = icmp eq i32 %next, -1");
+        print("  %separator = call i1 @space(i32 %next)");
+        print("  %done = or i1 %eof, %separator");
+        print("  br i1 %done, label %return, label %digit");
+        print("return:");
+        print("  ret i32 %value");
+        print("fail:");
+        print("  call void @exit(i32 4)");
+        print("  unreachable");
+        print("}");
+        print("define i32 @main() {");
+        print("  br label %loop");
+        print("loop:");
+        assert(export_count <= 256);
+        write("  %index = call i32 @number(i32 "); write(export_count-1); print(")");
+        print("  switch i32 %index, label %invalid [i32 -1, label %finish");
+        let i = 0;
+        while i < export_count {
+            write("    i32 "); write(i); write(", label %run"); print(i);
+            i = i+1;
+        }
+        print("  ]");
+    }
     if archive { print("!<arch>"); }
     while member < export_count+archive+shared {
         let index = archive && member == 0;
@@ -289,7 +359,75 @@ program {
             if tagged_input { print("(gilt_tagged_v1 input, gilt_tagged_v1 *output);"); }
             else { print("(uint8_t input, uint8_t *output);"); }
         }
-        if index == 0 && declaration == 0 {
+        if llvm_exe {
+            assert(tagged_input == 0 && words[base] == 0);
+            write("run"); write(member); print(":");
+            write("  %x"); write(member); write(" = call i32 @number(i32 ");
+            if parameter == 17 { print("1)"); } else { print("255)"); }
+            write("  %missing"); write(member); write(" = icmp eq i32 %x"); write(member); print(", -1");
+            write("  br i1 %missing"); write(member); write(", label %invalid, label %output"); print(member);
+            write("output"); write(member); print(":");
+            write("  %written"); write(member); write(" = call i32 (ptr, ...) @printf(ptr @format, i32 ");
+            if words[base+1] == 256 { write("%x"); write(member); } else { write(words[base+1]); }
+            print(")");
+            write("  %error"); write(member); write(" = icmp slt i32 %written"); write(member); print(", 0");
+            write("  br i1 %error"); write(member); print(", label %failed, label %loop");
+            if member+1 == export_count {
+                print("failed: ret i32 1");
+                print("invalid: ret i32 4");
+                print("finish:");
+                print("  %input = load ptr, ptr @stdin");
+                print("  %read_error = call i32 @ferror(ptr %input)");
+                print("  %status = call i32 @fflush(ptr null)");
+                print("  %errors = or i32 %read_error, %status");
+                print("  %bad = icmp ne i32 %errors, 0");
+                print("  %exit = zext i1 %bad to i32");
+                print("  ret i32 %exit");
+                print("}");
+            }
+        }
+        if llvm_shared {
+            assert(tagged_input);
+            write("define i32 @gilt_v1_");
+            let i = 0;
+            while i < name_length { emit(words[base+2+i*2]); i = i+1; }
+            print("(i64 %tag, i64 %payload, ptr %out) {");
+            print("  %null = icmp eq ptr %out, null");
+            print("  %badtag = icmp ugt i64 %tag, 1");
+            print("  %bad = or i1 %null, %badtag");
+            print("  %first = icmp eq i64 %tag, 0");
+            write("  %limit = select i1 %first, i64 "); write(words[base]); write(", i64 "); print(words[base+1]);
+            print("  %large = icmp ugt i64 %payload, %limit");
+            print("  %invalid = or i1 %large, %bad");
+            print("  br i1 %invalid, label %fail, label %store");
+            print("fail: ret i32 1");
+            print("store:");
+            print("  store i64 %tag, ptr %out");
+            print("  %second = getelementptr i64, ptr %out, i64 1");
+            print("  store i64 %payload, ptr %second");
+            print("  ret i32 0");
+            print("}");
+        }
+        if c_shared {
+            assert(tagged_input == 0 && words[base] == 0);
+            write("int32_t gilt_c_v1_");
+            let i = 0;
+            while i < name_length { emit(words[base+2+i*2]); i = i+1; }
+            write("(uint64_t input, uint64_t *output)");
+            if c_header { print(";"); }
+            else {
+                print(" {");
+                write("    if (!output || input > ");
+                if parameter == 17 { write(1); } else { write(255); }
+                print(") return 1;");
+                write("    *output = ");
+                if words[base+1] == 256 { write("input"); } else { write(words[base+1]); }
+                print(";");
+                print("    return 0;");
+                print("}");
+            }
+        }
+        if index == 0 && declaration == 0 && llvm_exe == 0 && llvm_shared == 0 && c_shared == 0 {
             let clear = 0;
             while clear < strings { image[clear] = 0; clear = clear+1; }
             let pc = code;

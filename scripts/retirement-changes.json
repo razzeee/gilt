@@ -121,6 +121,14 @@
       "tool": "verification",
       "need": "Replace Rust counterexample replay for record and enum parameters in file and project proofs. Check the exact input and failing clause with the interpreter, identify modular failures and reject unsupported proof modes. Test proof outcomes against the full byte domain and a reviewed contract that excludes no inputs.",
       "test": "scripts/test_self_host.py:test_named_counterexample"
+    },
+    {
+      "before": "bb17268b38665432fc37f3761d7aa33292d61f4f0d075520407d94935e15eafe",
+      "after": "add66aea0f123ea095d19842c3991eeb47bc2323f5abb880cfc94986b7ebce1c",
+      "kind": "feature",
+      "tool": "linux-x86_64",
+      "need": "Replace Rust for the LLVM executable, LLVM tagged identity and C scalar shared library consumers. Emit LLVM IR or C from the reviewed interface and check the binaries with independent inputs in test_native_llvm_executable, test_native_llvm_sharedlib and test_native_c_sharedlib. Move file diagnostics to the response stage to fit the seed compiler limit and retain test_exhaustive_file_error_spans.",
+      "test": "scripts/test_self_host.py:test_native_llvm_executable"
     }
   ]
 }

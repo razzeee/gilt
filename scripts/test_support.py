@@ -15,7 +15,7 @@ class Support(unittest.TestCase):
         module = "use --target web or --target wasm with --emit module and no native backend"
         errors = {
             "--target web --emit exe": ("emit", module),
-            "--emit sharedlib --backend c": ("backend", "--emit sharedlib requires --backend direct"),
+            "--emit staticlib --backend llvm": ("backend", "--emit staticlib requires --backend direct"),
             "--target web --target wasm --backend c": ("backend", module),
             "--target native --require-translation-validation": (
                 "proof", "translation validation requires one native direct executable"),
@@ -303,6 +303,9 @@ native exe direct available x86_64-linux
 native object direct available x86_64-linux-sysv-gilt-v1
 native staticlib direct available x86_64-linux-sysv-gilt-v1
 native sharedlib direct available ld
+native sharedlib c available gcc
+native exe llvm available clang
+native sharedlib llvm available clang
 native module unsupported
 web module javascript available node
 web exe unsupported
@@ -314,7 +317,7 @@ wasm exe unsupported
         self.assertEqual(check_support.INSTALLED_ALL["all --emit object"], ("native object direct",))
         self.assertEqual(routes["wasm module c"], "missing")
         self.assertEqual(routes["web exe"], "unsupported")
-        with self.assertRaisesRegex(ValueError, "native exe llvm"):
-            check_support.advertised("installed", listing + "native exe llvm available clang\n")
+        with self.assertRaisesRegex(ValueError, "native staticlib llvm"):
+            check_support.advertised("installed", listing + "native staticlib llvm available clang\n")
         with self.assertRaisesRegex(ValueError, "web exe"):
             check_support.advertised("installed", listing.replace("web exe unsupported", ""))

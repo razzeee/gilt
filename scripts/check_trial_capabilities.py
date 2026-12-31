@@ -368,6 +368,18 @@ def check_limits(data):
         "native exe c":
             "Default. Run examples at startup. Only this route builds string labels. C callers must satisfy preconditions.",
         "native exe direct": "Up to 256 functions. Check startup with empty input. Run examples separately.",
+        "native exe llvm": (
+            "Up to 256 unary bool or u8 functions returning their input or a literal of the same type. "
+            "No requires or decreases. Check startup with empty input."
+        ),
+        "native sharedlib llvm": (
+            "Option or Result identities with bool, u8 or u64 payloads. No requires or decreases. "
+            "Check gilt_abi_version() == 1 before calling gilt_v1_*. No execution."
+        ),
+        "native sharedlib c": (
+            "Unary bool or u8 functions returning their input or a literal of the same type. "
+            "No requires or decreases. Call gilt_c_v1_* with uint64_t input and output storage. No execution."
+        ),
         "native object direct": (
             "One bool or u8 identity or literal, or a tagged identity with bool, u8 or u64 payloads. "
             "Only u8 accepts requires x > N with N below 255. No execution."
@@ -429,6 +441,9 @@ def check_requirements(data):
         "--require-translation-validation":
             ["GILT_TRANSLATION_CHECKER pointing to an absolute path to an independent checker"],
         "native exe c": ["CC or GCC", "assembler", "linker"],
+        "native exe llvm": ["Clang 15 or newer", "linker"],
+        "native sharedlib llvm": ["Clang 15 or newer", "linker"],
+        "native sharedlib c": ["CC or GCC", "assembler", "linker"],
         "native sharedlib direct": ["ld"],
         "web module javascript": ["Node.js"],
         "wasm module c": ["Clang with Wasm multivalue", "wasm-ld", "Node.js"],
@@ -455,8 +470,8 @@ def check_unsupported(data):
         },
         "unsupported-target": {"both", "linux-x86_64", "linux-arm64", "macos-arm64", "macos-x86_64",
                                "windows-arm64", "windows-x86_64"},
-        "unsupported-backend": {"llvm", "web with explicit backend", "wasm with explicit backend",
-                                "native object c", "native staticlib c", "native sharedlib c"},
+        "unsupported-backend": {"runtime llvm", "web with explicit backend", "wasm with explicit backend",
+                                "native object c", "native staticlib c", "native object llvm", "native staticlib llvm"},
         "unsupported-emit": check_support.UNSUPPORTED | {
             "web object", "wasm object", "web sharedlib", "wasm sharedlib", "web staticlib", "wasm staticlib",
             "runtime module with --verify or --backend", "prove --emit",

@@ -135,7 +135,7 @@ class TrialCapabilities(unittest.TestCase):
             trial.check(self.inventory)
 
     def test_guide_cannot_advertise_an_unavailable_route(self):
-        stale = trial.GUIDE.read_text() + "\n`native exe llvm` is available.\n"
+        stale = trial.GUIDE.read_text() + "\n`native staticlib llvm` is available.\n"
         with self.assertRaisesRegex(ValueError, "stale"):
             trial.check_guide(self.inventory, stale)
 
