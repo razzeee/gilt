@@ -165,7 +165,7 @@ Exhaustive checks cover bool, u8, i8, u16, i16, Option<u8> with at most 65,536 c
 | `native sharedlib direct` | ld | Same functions as native staticlib direct. Load libprogram.so and check gilt_abi_version() == 1 before calling gilt_v1_*. No execution. |
 | `native sharedlib llvm` | Clang 15 or newer, linker | Option or Result identities with bool, u8 or u64 payloads. No requires or decreases. Check gilt_abi_version() == 1 before calling gilt_v1_*. No execution. |
 | `native sharedlib c` | CC or GCC, assembler, linker | Unary bool or u8 functions returning their input or a literal of the same type. No requires or decreases. Call gilt_c_v1_* with uint64_t input and output storage. No execution. |
-| `web module javascript` | Node.js | Load and run examples. Use scalar parameter returns for signed integers and u32. Tagged payloads support bool, u8 or u64. |
+| `web module javascript` | Node.js | Load and run examples. Use Number through 32 bits and BigInt for 64-bit integers. Tagged payloads support bool, u8 or u64. |
 | `wasm module c` | Clang with Wasm multivalue, wasm-ld, Node.js | No preconditions or string signatures. Validate the module without running it. |
 
 - `--target all`: native exe c, web module javascript, wasm module c

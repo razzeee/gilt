@@ -123,16 +123,24 @@
       "test": "scripts/test_self_host.py:test_named_counterexample"
     },
     {
+      "kind": "compatibility",
+      "tool": "browser",
+      "need": "Match the Rust JavaScript emitter for integer calls, arithmetic and conversions. Check negation and conversion at the declared width and preserve exact 64-bit results.",
+      "test": "scripts/test_self_host.py:test_driver_web_integer_operations",
       "before": "bb17268b38665432fc37f3761d7aa33292d61f4f0d075520407d94935e15eafe",
-      "after": "add66aea0f123ea095d19842c3991eeb47bc2323f5abb880cfc94986b7ebce1c",
+      "after": "dc894e72efed7b8f67ecfce89abc86d04f8d0f308fe257d40ce9d90bd9810529"
+    },
+    {
+      "before": "dc894e72efed7b8f67ecfce89abc86d04f8d0f308fe257d40ce9d90bd9810529",
+      "after": "92ce5ec96a7afbabdaeffdea5d4c9c69d3a5e2461794d04a33268d7029f106cc",
       "kind": "feature",
       "tool": "linux-x86_64",
       "need": "Replace Rust for the LLVM executable, LLVM tagged identity and C scalar shared library consumers. Emit LLVM IR or C from the reviewed interface and check the binaries with independent inputs in test_native_llvm_executable, test_native_llvm_sharedlib and test_native_c_sharedlib. Move file diagnostics to the response stage to fit the seed compiler limit and retain test_exhaustive_file_error_spans.",
       "test": "scripts/test_self_host.py:test_native_llvm_executable"
     },
     {
-      "before": "add66aea0f123ea095d19842c3991eeb47bc2323f5abb880cfc94986b7ebce1c",
-      "after": "2ad2bef3a9f64104111683e0b0a0eeb7d1fb1098e104fa8e0c0d739accbd88c2",
+      "before": "92ce5ec96a7afbabdaeffdea5d4c9c69d3a5e2461794d04a33268d7029f106cc",
+      "after": "0da5906af50ddd2bbe1251b82251f8e8392e6fdba045ae0ff0a26fc83b69f1b4",
       "kind": "correctness",
       "tool": "linux-x86_64",
       "need": "Declare the Linux x86-64 target in LLVM modules so Clang can link them without overriding the target. Recompile the published IR with target override warnings treated as errors.",

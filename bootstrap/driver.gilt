@@ -1483,7 +1483,7 @@ program {
                 write("web build failed");
                 if exports {
                     if runtime_modules { write(": expected pure functions without contracts, generics or recursion"); }
-                    else { write(": unsupported web interface or body. Use bool, u8, u16 or u64 for general expressions. Option and Result payloads must be bool, u8 or u64"); }
+                    else { write(": unsupported web interface or body. Use bool or integers for general expressions. Option and Result payloads must be bool, u8 or u64"); }
                 }
             } else { if startup { write("native startup failed"); }
             else { if direct {

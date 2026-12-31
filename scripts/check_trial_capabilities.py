@@ -393,7 +393,7 @@ def check_limits(data):
             "before calling gilt_v1_*. No execution."
         ),
         "web module javascript": (
-            "Load and run examples. Use scalar parameter returns for signed integers and u32. "
+            "Load and run examples. Use Number through 32 bits and BigInt for 64-bit integers. "
             "Tagged payloads support bool, u8 or u64."
         ),
         "wasm module c": "No preconditions or string signatures. Validate the module without running it.",
