@@ -245,7 +245,7 @@
       "formats": ["human"],
       "requires": ["Z3"],
       "proof": "inline",
-      "limits": "Write new JSON contracts after proof. Review independently before use."
+      "limits": "Write new JSON contracts after proof. Add --pin-dependencies to record helper definitions and bindings. Review independently before use."
     },
     "prove SOURCE": {
       "formats": ["human", "json"],
@@ -402,7 +402,7 @@
     "unsupported-target": ["both", "linux-x86_64", "linux-arm64", "macos-arm64", "macos-x86_64", "windows-arm64", "windows-x86_64"],
     "unsupported-backend": ["runtime llvm", "web with explicit backend", "wasm with explicit backend", "native object c", "native staticlib c", "native object llvm", "native staticlib llvm"],
     "unsupported-emit": ["native module", "web exe", "wasm exe", "web object", "wasm object", "web sharedlib", "wasm sharedlib", "web staticlib", "wasm staticlib", "runtime module with --verify or --backend", "prove --emit"],
-    "unsupported-proof": ["preview --prove", "verify --modular", "verify.proof other than required", "unsupported runtime verification", "runtime verification without obligations", "baseline --modular", "baseline --pin-dependencies", "obligation --generate", "obligation --check", "build --modular", "translation outside native exe direct", "Boolean translation input", "replay outside the Boolean fragment", "string content reasoning"],
+    "unsupported-proof": ["preview --prove", "verify --modular", "verify.proof other than required", "unsupported runtime verification", "runtime verification without obligations", "baseline --modular", "obligation --generate", "obligation --check", "build --modular", "translation outside native exe direct", "Boolean translation input", "replay outside the Boolean fragment", "string content reasoning"],
     "unsupported-limit": ["multi-file replay", "arithmetic budget exhausted"]
   },
   "diagnostics": {

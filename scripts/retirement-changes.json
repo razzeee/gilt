@@ -247,7 +247,14 @@
     },
     {
       "before": "1921c55058aa472c47c7e0e6d31b8049f8991a629ae750b27bb4336de4ddb623",
-      "after": "d7d2ec043005962f6f577f335bcd5cf8a1dc52c7e018e222ddbd7839ad29b4a8",
+      "after": "7d2e255720e4d5e8af55c93f64ff3f6df9a37d956c1db1bf0aaf9730ce9607f1",
+      "kind": "correctness",
+      "need": "Show the supported --pin-dependencies option in baseline help and include the reviewed modular proof guidance in gilt skills.",
+      "test": "scripts/test_self_host.py:test_driver_help_and_targets"
+    },
+    {
+      "before": "7d2e255720e4d5e8af55c93f64ff3f6df9a37d956c1db1bf0aaf9730ce9607f1",
+      "after": "599897b049cf8704913b2e68df7bf89839d8bf0b4e69c64fd7652f41b3595601",
       "kind": "compatibility",
       "need": "Check None, Some(false) and Some(true) for Option<bool>. Preserve Boolean payloads in counterexamples and count all combinations before preconditions.",
       "test": "scripts/test_self_host.py:test_exhaustive_optional_bool_identity"

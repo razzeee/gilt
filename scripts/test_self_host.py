@@ -2415,6 +2415,7 @@ fn check(x:u64)->u64
             with self.subTest(args=args):
                 help_text = run(driver, *args, cwd=self.work, env=env, check=True)
                 self.assertEqual(help_text.stderr, "")
+                self.assertIn("gilt baseline SOURCE [--pin-dependencies] --out FILE", help_text.stdout.splitlines())
                 for request in ("--version", "-V", "skills", "init DIR --app counter|checklist|catalog"):
                     self.assertIn(f"gilt {request}", help_text.stdout.splitlines())
                 for command in ("bootstrap", "rebuild", "init", "check", "test", "verify", "workspace", "build"):
@@ -8726,6 +8727,19 @@ fn empty(x:i8)->Option<u8> {None}
         source = ("fn helper(x:bool)->bool {x}\n"
                   "fn accept(x:bool)->bool ensures result == helper(x); {x}\n")
         self.source.write_text(source)
+        refused = self.work / "refused.json"
+        for flag, code in (("--modular", "unsupported-proof"), ("--json", "unsupported-option"),
+                           ("--pin-dependencies", "unsupported-option")):
+            with self.subTest(flag=flag):
+                result = run(self.tool, "baseline", self.source, "--pin-dependencies", "--out", refused, flag)
+                self.assertEqual(result.returncode, 2, result)
+                if flag == "--json":
+                    report = json.loads(result.stdout)
+                    self.assertEqual(report["status"], "invalid")
+                    self.assertEqual(report["diagnostics"][0]["code"], code)
+                else:
+                    self.assertIn(f"invalid [{code}]", result.stderr)
+                self.assertFalse(refused.exists())
         paths = []
         for index, tool in enumerate(self.review_compilers()):
             path = self.work / f"snapshot{index}.json"

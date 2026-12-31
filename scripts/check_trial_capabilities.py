@@ -154,6 +154,7 @@ def check_guidance(data, response):
         "check FILE --json", "check FILE --jsonl", "--cli-version 2 check PATH",
         "--cli-version 2 prove PATH", "exhaustive PATH", "--cli-version 2 test PATH",
         "--cli-version 2 build PATH --out DIR", "--cli-version 2 verify PATH --trusted-ref HEAD",
+        "baseline FILE --pin-dependencies --out TRUSTED.json",
         "prove FILE --baseline TRUSTED.json", "build --list-targets",
         "runtime probe.gilt --backend c --library ABSOLUTE_PATH --out probe",
         "runtime narrow.gilt --emit module --out modules",
@@ -329,7 +330,10 @@ def check_limits(data):
             "At most 65536 messages per activation."
         ),
         "fmt SOURCE": "Refuse comments. Use --check to avoid rewriting the file.",
-        "baseline SOURCE --out FILE": "Write new JSON contracts after proof. Review independently before use.",
+        "baseline SOURCE --out FILE": (
+            "Write new JSON contracts after proof. Add --pin-dependencies to record helper definitions and bindings. "
+            "Review independently before use."
+        ),
         "prove SOURCE": (
             "Optional --baseline FILE pins signatures and contracts. A reviewed source also pins examples. "
             "--recheck SOURCE requires --modular. String proofs require inline mode and exclude calls in "
@@ -507,7 +511,7 @@ def check_unsupported(data):
             "preview --prove", "verify --modular", "baseline --modular", "build --modular",
             "verify.proof other than required", "unsupported runtime verification",
             "runtime verification without obligations",
-            "baseline --pin-dependencies", "obligation --generate", "obligation --check",
+            "obligation --generate", "obligation --check",
             "translation outside native exe direct", "Boolean translation input",
             "replay outside the Boolean fragment", "string content reasoning",
         },

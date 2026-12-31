@@ -53,12 +53,26 @@ class TrialCapabilities(unittest.TestCase):
         with tempfile.TemporaryDirectory() as work:
             skill = Path(work) / "SKILL.md"
             original = trial.SKILL.read_text()
-            for request in ("gilt build --emit static", "gilt samples --json", "gilt samples keep.gilt --json"):
+            for request in ("gilt build --emit static", "gilt samples --json", "gilt samples keep.gilt --json",
+                            "gilt baseline FILE --pin-dependencies",
+                            "gilt baseline FILE --pin-dependencies --out TRUSTED.json --modular",
+                            "gilt baseline FILE --pin-dependencies --out TRUSTED.json --json"):
                 with self.subTest(request=request), patch.object(trial, "SKILL", skill):
                     skill.write_text(original + f"\nRun `{request}`.\n")
                     response = trial.render_guidance(trial.RESPONSE.read_text())
-                    with self.assertRaisesRegex(ValueError, "unavailable"):
+                    with self.assertRaises(ValueError) as error:
                         trial.check_guidance(self.inventory, response)
+                    self.assertEqual(str(error.exception),
+                                     "unavailable standalone skill command: " + request.removeprefix("gilt "))
+
+    def test_pinned_baseline_is_an_optional_inline_request(self):
+        baseline = self.inventory["operations"]["baseline SOURCE --out FILE"]
+        self.assertIn("--pin-dependencies", baseline["limits"])
+        self.assertEqual(baseline["proof"], "inline")
+        self.assertEqual(baseline["formats"], ["human"])
+        self.inventory["unsupported"]["unsupported-proof"].append("baseline --pin-dependencies")
+        with self.assertRaisesRegex(ValueError, "baseline --pin-dependencies"):
+            trial.check(self.inventory)
 
     def test_host_requirements_cannot_be_removed(self):
         self.inventory["host"] = "Any operating system."
@@ -272,7 +286,7 @@ class TrialCapabilities(unittest.TestCase):
 
     def test_refusals_cannot_change_diagnostic_categories(self):
         for code, request in (
-            ("unsupported-proof", "baseline --pin-dependencies"),
+            ("unsupported-proof", "baseline --modular"),
             ("unsupported-proof", "obligation --generate"),
             ("unsupported-proof", "obligation --check"),
             ("unsupported-emit", "prove --emit"),

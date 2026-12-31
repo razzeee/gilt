@@ -365,7 +365,7 @@ gilt check [PATH] [--edition 1] [--json | --jsonl]
 gilt test [PATH] [--edition 1] [--list] [--filter TEXT | --exact ID | --failed] [--show-output] [--json | --jsonl]
 gilt verify [PATH] [--edition 1] [--trusted-ref REF] [--json | --jsonl]
 gilt fmt SOURCE [--check]
-gilt baseline SOURCE --out FILE
+gilt baseline SOURCE [--pin-dependencies] --out FILE
 gilt obligation SOURCE --function NAME --baseline TRUSTED.json --replay PROOF.json [--json]
 gilt prove SOURCE [--baseline REVIEWED_SOURCE_OR_JSON] [--modular [--recheck SOURCE]] [--json]
 gilt build --list-targets
@@ -382,6 +382,7 @@ JSONL ends with a summary. For project file checks, use --edition 1 or --jsonl.
 """
         row = {"argv": ["gilt", "--help"], "exit": 0, "stdout": usage, "stderr": ""}
         self.assertTrue(workflows.matches([row], steps))
+        self.assertFalse(workflows.matches([row | {"stdout": usage.replace(" [--pin-dependencies]", "")}], steps))
         self.assertFalse(workflows.matches([row | {"stdout": usage.replace("--emit module --out DIR", "--out DIR")}], steps))
         clause = "for a file or single-source project."
         for replacement in ("", "for file builds.", clause + " " + clause, "for a file or multi-source project."):
