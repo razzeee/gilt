@@ -77,13 +77,30 @@ class SelfHost(BrowserCases, PackageRelease, unittest.TestCase):
         for instruction in (0xd28007e8, 0xd2800808, 0xd2800ba8, 0xd4000001, 0xcb030163):
             self.assertIn(instruction.to_bytes(4, "little"), image[120:])
 
+    def linux_arm64_mappings(self, path, expected):
+        symbols = run("readelf", "-Ws", path, check=True).stdout
+        rows = [line.split() for line in symbols.splitlines() if "$" in line]
+        self.assertEqual([(int(row[1], 16), row[7]) for row in rows], expected)
+        for row in rows:
+            self.assertEqual(row[2:7], ["0", "NOTYPE", "LOCAL", "DEFAULT", "1"])
+        sections = run("readelf", "-WS", path, check=True).stdout.splitlines()
+        symtab, = [line.split() for line in sections if ".symtab " in line]
+        self.assertEqual(int(symtab[-2]), len(expected) + 1)
+
     def test_linux_arm64_object(self):
         image = self.linux_arm64_image("fn even(x:u8)->u8 requires x%2==0; {x}", "object", "program.o", 1)
         symbols = run("readelf", "-Ws", self.out / "program.o", check=True).stdout
         self.assertRegex(symbols, r"40 FUNC\s+GLOBAL DEFAULT\s+1 gilt_v1_even")
+        self.linux_arm64_mappings(self.out / "program.o", [(0, "$x"), (40, "$d")])
         self.assertIn("int32_t gilt_v1_even(uint8_t input, uint8_t *output);", (self.out / "program.h").read_text())
         self.assertIn(bytes.fromhex("610000b520008052c0035fd6021c0012c300001060686238"
                                     "600000351f2003d522000039c0035fd6") + bytes([0, 2])*128, image)
+
+    def test_linux_arm64_code_only_object(self):
+        self.linux_arm64_image("fn echo(x:u64)->u64 {x}", "object", "program.o", 1)
+        self.linux_arm64_mappings(self.out / "program.o", [(0, "$x")])
+        symbols = run("readelf", "-Ws", self.out / "program.o", check=True).stdout
+        self.assertRegex(symbols, r"0000000000000000\s+24 FUNC\s+GLOBAL DEFAULT\s+1 gilt_v1_echo")
 
     @unittest.skipUnless(shutil.which("clang"), "requires Clang")
     def test_linux_arm64_instructions(self):
@@ -116,16 +133,43 @@ fn high(x:u64)->u64 {18446744073709551615}
 fn byte(x:u8)->u8 {255}"""
         image = self.linux_arm64_image(source, "sharedlib", "libprogram.so", 3)
         library = self.out / "libprogram.so"
+        self.linux_arm64_mappings(library, [(232, "$x"), (316, "$d"), (572, "$x"), (652, "$d")])
         exports = run("readelf", "-WsD", library, check=True).stdout
-        self.assertEqual([line.split()[-1] for line in exports.splitlines() if "FUNC" in line],
-                         ["gilt_abi_version", "gilt_v1_echo", "gilt_v1_flag", "gilt_v1_high", "gilt_v1_byte"])
+        null_check = "610000b520008052c0035fd6"
+        byte_check = null_check + "021c0012c30000106068623860000035"
+        expected = {
+            "gilt_abi_version": (232, "20008052c0035fd6", b""),
+            "gilt_v1_echo": (240, null_check + "600000b540008052c0035fd6200000f900008052c0035fd6", b""),
+            "gilt_v1_flag": (276, byte_check + "2200805222000039c0035fd6", b"\x02\x00" + bytes([1])*254),
+            "gilt_v1_high": (572, null_check + "e0ff9fd2e0ffbff2e0ffdff2e0fffff2200000f900008052c0035fd6", b""),
+            "gilt_v1_byte": (612, byte_check + "e21f805222000039c0035fd6", bytes(256)),
+        }
+        rows = [line.split() for line in exports.splitlines() if "FUNC" in line]
+        self.assertEqual([row[7] for row in rows], list(expected))
+        for row in rows:
+            with self.subTest(symbol=row[7]):
+                address, instructions, table = expected[row[7]]
+                code = bytes.fromhex(instructions)
+                self.assertEqual(row[3:7], ["FUNC", "GLOBAL", "DEFAULT", "1"])
+                self.assertEqual((int(row[1], 16), int(row[2])), (address, len(code)))
+                self.assertEqual(image[address:address+len(code)+len(table)], code + table)
         self.assertIn("uint32_t gilt_abi_version(void);", (self.out / "program.h").read_text())
         self.assertIn("int32_t gilt_v1_echo(uint64_t input, uint64_t *output);", (self.out / "program.h").read_text())
-        self.assertIn(bytes.fromhex("20008052c0035fd6610000b520008052c0035fd6600000b540008052c0035fd6"
-                                    "200000f900008052c0035fd6"), image)
-        self.assertIn(bytes.fromhex("2200805222000039c0035fd60200") + bytes([1])*254, image)
-        self.assertIn(bytes.fromhex("e0ff9fd2e0ffbff2e0ffdff2e0fffff2200000f9"), image)
-        self.assertIn(bytes.fromhex("e21f805222000039c0035fd6") + bytes(256), image)
+
+    def test_linux_arm64_staticlib_diagnostic(self):
+        self.source.write_text("fn echo(x:u8)->u8 {x}")
+        self.trusted.write_bytes(self.source.read_bytes())
+        args = (self.tool, "build", self.source, "--baseline", self.trusted, "--target",
+                "linux-arm64", "--emit", "staticlib", "--out", self.out)
+        human = run(*args)
+        structured = run(*args, "--json")
+        self.assertEqual((human.returncode, structured.returncode), (2, 2))
+        diagnostic, = json.loads(structured.stdout)["diagnostics"]
+        self.assertEqual(diagnostic["code"], "unsupported-target")
+        self.assertIn(diagnostic["message"], human.stderr)
+        for option in ("--target linux-arm64", "--backend direct", "--emit exe|object|sharedlib"):
+            self.assertIn(option, diagnostic["message"])
+        self.assertFalse(self.out.exists())
 
     def test_linux_arm64_refusals(self):
         byte = "fn echo(x:u8)->u8 {x}"

@@ -1003,12 +1003,13 @@ program {
     }
     let usage = arg_is(1,"usage");
     let bad_mac = arg_is(1,"badMacTarget");
+    let bad_arm = arg_is(1,"badArmTarget");
     let exhausted = arg_is(1,"exhausted");
     let module = arg_is(1,"moduleBackend") || arg_is(1,"moduleEmit");
     let backend = arg_is(1,"badBackend") || arg_is(1,"moduleBackend") || arg_is(1,"objectBackend") || arg_is(1,"staticBackend");
     let proof = arg_is(1,"badProof") || arg_is(1,"validationScope");
     let windows = arg_is(1,"windowsTarget");
-    if usage || exhausted || module || backend || proof || windows || bad_mac || arg_is(1,"badCommand") ||
+    if usage || exhausted || module || backend || proof || windows || bad_mac || bad_arm || arg_is(1,"badCommand") ||
        arg_is(1,"badOption") || arg_is(1,"badTarget") || arg_is(1,"badEmit") || arg_is(1,"badLimit") {
         let structured = 0;
         if usage { print("exit 2"); write("gilt: "); } else {
@@ -1029,7 +1030,7 @@ program {
             write("unsupported-");
             if arg_is(1,"badCommand") { write("command"); }
             if arg_is(1,"badOption") { write("option"); }
-            if arg_is(1,"badTarget") || windows || bad_mac { write("target"); }
+            if arg_is(1,"badTarget") || windows || bad_mac || bad_arm { write("target"); }
             if backend { write("backend"); }
             if arg_is(1,"badEmit") || arg_is(1,"moduleEmit") { write("emit"); }
             if proof { write("proof"); }
@@ -1046,7 +1047,8 @@ program {
         if arg_is(1,"staticBackend") { write("--emit staticlib requires --backend direct"); }
         if windows { write("build one source file for one Windows target without translation validation. Use --emit exe --backend direct or windows-x86_64 --emit sharedlib --backend llvm"); }
         if bad_mac { write("select one macos-arm64 or macos-x86_64 direct executable, or one macos-arm64 LLVM sharedlib, without translation validation"); }
-        if (windows || exhausted || module || bad_mac || arg_is(1,"badCommand") || arg_is(1,"badLimit") ||
+        if bad_arm { write("use --target linux-arm64 alone with --backend direct and --emit exe|object|sharedlib without translation validation"); }
+        if (windows || exhausted || module || bad_mac || bad_arm || arg_is(1,"badCommand") || arg_is(1,"badLimit") ||
             arg_is(1,"validationScope") || arg_is(1,"objectBackend") || arg_is(1,"staticBackend")) == 0 {
             if arg_is(4,"build") { write("expected build (SOURCE --baseline FILE | --source ID [--trusted-ref REF]) --out DIR [--target native|web|wasm|all]... [--backend c|direct|llvm] [--emit exe|object|staticlib|sharedlib|module] [--require-replay FILE [--replay-timeout-ms N]] [--require-translation-validation [--translation-timeout-ms N]] [--json]"); }
             if arg_is(4,"baseline") { write("expected SOURCE --out FILE"); }

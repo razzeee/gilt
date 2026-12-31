@@ -326,6 +326,22 @@
       "tool": "linux-arm64",
       "need": "Cross-build Linux ARM64 executables, objects and shared libraries. Compare the runner with assembled instructions and check AAPCS64 exports and precondition tables. Native execution remains open.",
       "test": "scripts/test_self_host.py:test_linux_arm64_sharedlib"
+    },
+    {
+      "before": "59209f1b93f48f0d13c2ba530e4148a69f55d8ae8934fb8e547e2034ee496a81",
+      "after": "5f6941dbc7f16812d1553262ad7dc0977ae4a77c73ad1c7aee11aacbf9540f57",
+      "kind": "correctness",
+      "tool": "linux-arm64",
+      "need": "Mark code and inline tables with local AArch64 mapping symbols. Check each dynamic export against its instructions and table.",
+      "test": "scripts/test_self_host.py:test_linux_arm64_sharedlib"
+    },
+    {
+      "before": "5f6941dbc7f16812d1553262ad7dc0977ae4a77c73ad1c7aee11aacbf9540f57",
+      "after": "68aa499a55deda4c22988cf8cd854d84a4f8c57f462242fb64804914ed515861",
+      "kind": "correctness",
+      "tool": "linux-arm64",
+      "need": "Show the supported Linux ARM64 outputs and backend when a build requests a static library.",
+      "test": "scripts/test_self_host.py:test_linux_arm64_staticlib_diagnostic"
     }
   ]
 }

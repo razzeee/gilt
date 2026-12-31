@@ -2204,7 +2204,10 @@ program {
         if reject == 0 { print("usage"); }
         if reject == 1 { print("badCommand"); }
         if reject == 2 { print("badOption"); }
-        if reject == 3 { if mac { print("badMacTarget"); } else { print("badTarget"); } }
+        if reject == 3 {
+            if mac { print("badMacTarget"); }
+            else { if arm { print("badArmTarget"); } else { print("badTarget"); } }
+        }
         if reject == 4 { print("badBackend"); }
         if reject == 5 { print("badEmit"); }
         if reject == 6 { print("badProof"); }
