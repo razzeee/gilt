@@ -156,6 +156,9 @@ Use `second/gilt-driver --cli-version 2 prove examples/transfer.gilt`
 to prove the functions without comparing a baseline or running examples.
 Omit the path to prove project sources. `second/gilt-driver --cli-version 2
 verify --trusted-ref HEAD` checks exact contracts and pins their helpers.
+For schema 2, the driver checks the reviewed Git source against the
+snapshot from `baseline --pin-dependencies` before comparing the candidate.
+Keep the definitions, bindings and integer type distinctions intact.
 Add `--allow-compatible` to prove that revised integer and Boolean contracts
 preserve the reviewed inputs and guarantees. A function named `invariant`
 requires induction. Protected builds still require exact contracts.

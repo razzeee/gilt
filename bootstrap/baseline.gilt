@@ -204,7 +204,8 @@ program {
                                                 pos = pos+1;
                                             }
                                         } else {
-                                            assert(token == object || token == array || token == quote || token == 49);
+                                            assert(token == object || token == array || token == quote || token == 49 ||
+                                                (token == 50 && (keys || lookup || arg_is(2,"contracts"))));
                                         } }
                                     }
                                     nodes = nodes + 1;

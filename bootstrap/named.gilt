@@ -31,7 +31,16 @@ program {
     let diagnose = arg_is(3,"diagnose") || arg_is(3,"diagnose-file");
     let format = arg_is(3,"fmt");
     let identities = arg_is(3,"test-ids") || arg_is(3,"trusted-ids");
-    let contracts = arg_is(3,"contracts");
+    let pinned = arg_is(3,"pinned");
+    let contracts = arg_is(3,"contracts") || pinned;
+    let dependency[];
+    let measure[];
+    let uses[];
+    let body_uses[];
+    let use_type[];
+    let use_call[];
+    let use_case[];
+    let used = 0;
     let shared = arg_is(3,"shared");
     let interface = arg_is(3,"header");
     let entries_mode = arg_is(3,"entries");
@@ -162,6 +171,7 @@ program {
     let rows[];
     let bits[];
     let references[];
+    let argument[];
     let loaded = 0;
     let width[];
     let position[];
@@ -222,6 +232,10 @@ program {
             if w == 60 || w == 62 || w == 15421 || w == 15933 { precedence[p] = 4; }
             if w == 43 || w == 45 { precedence[p] = 5; }
             if w == 42 || w == 47 || w == 37 { precedence[p] = 6; }
+            if pinned && w == 40 && p >= 4 && word[p-4] == 27988542917800564 &&
+                word[p-3] == 60 && word[p-1] == 62 {
+                precedence[p-3] = 0; precedence[p-1] = 0;
+            }
             word[p] = w;
             p = p+1;
         }
@@ -402,6 +416,14 @@ program {
                 clauses = clauses+1;
                 p = p+1;
             }
+            if pinned && p < tokens && word[p] != 123 {
+                let i = text[p];
+                let keyword = 0;
+                while i < text[p]+8 && i < text[p+1] { keyword = keyword*256+byte(i); i = i+1; }
+                assert(keyword == 7234297719418876773 && i+1 == text[p+1] && byte(i) == 115 && word[p+2] == 59);
+                measure[f] = p+1;
+                p = p+3;
+            }
             if diagnose { write(first[p]); write(" "); write(last[p]); print(" expected body"); }
             assert(word[p] == 123);
             lo[clauses] = p+1;
@@ -530,28 +552,42 @@ program {
         while passes {
         passes = passes-1;
         if contracts {
-            write("{"); emit(34); write("schema_version"); emit(34); write(":1,");
+            write("{"); emit(34); write("schema_version"); emit(34); write(":"); write(1+pinned); write(",");
             emit(34); write("semantics"); emit(34); write(":"); emit(34); write("proof-pure-unsigned-v2"); emit(34);
             write(","); emit(34); write("functions"); emit(34); write(":{");
         }
         f = 0;
         if format || diagnose { f = functions; }
         let declarations = format || diagnose;
+        let definitions = 0;
+        let bindings = 0;
         while declarations || f < functions {
         if translate { f = order[sequence]; }
         let review = 0;
-        if f < functions { review = contracts && word[header[f]-1] == fn_kw; }
+        if f < functions { review = contracts && definitions == 0 && word[header[f]-1] == fn_kw; }
+        let limit = body_uses[f];
+        if bindings && dependency[f] { limit = uses[f+1]; }
         if review || declarations {
             t = 16;
-            while t < types { reachable[t] = declarations; references[t] = 0; t = t+1; }
+            while t < types { reachable[t] = declarations; references[t] = 0; argument[t] = 0; t = t+1; }
             if review {
-                reachable[returns[f]] = 1;
-                references[returns[f]] = 1;
-                let i = offset[f];
-                while i < offset[f+1] {
-                    reachable[param_type[i]] = 1;
-                    references[param_type[i]] = references[param_type[i]]+1;
-                    i = i+1;
+                if bindings {
+                    let i = uses[f];
+                    while i < limit {
+                        let u = use_type[i];
+                        reachable[u] = 1;
+                        if use_call[i] || use_case[i] { references[u] = references[u]+1; }
+                        i = i+1;
+                    }
+                } else {
+                    reachable[returns[f]] = 1;
+                    references[returns[f]] = 1;
+                    let i = offset[f];
+                    while i < offset[f+1] {
+                        reachable[param_type[i]] = 1;
+                        references[param_type[i]] = references[param_type[i]]+1;
+                        i = i+1;
+                    }
                 }
                 let level = depth;
                 while level {
@@ -563,7 +599,8 @@ program {
                             while j < begin[t]+count[t] {
                                 let u = member_type[j];
                                 reachable[u] = 1;
-                                references[u] = references[u]+1;
+                                if builtin[t] { argument[u] = 1; }
+                                else { references[u] = references[u]+1; }
                                 j = j+1;
                             }
                         }
@@ -578,7 +615,9 @@ program {
                 t = 16;
                 while t < types {
                     if reachable[t] && word[label[t]] == code { code = alias[scalar]; }
-                    if references[t] > 1 && (word[label[t]] == 7680310 || word[label[t]] == 7680818) { distinct = 1; }
+                    if references[t]+argument[t] > 1 && (word[label[t]] == 7680310 || word[label[t]] == 7680818) {
+                        distinct = 1;
+                    }
                     t = t+1;
                 }
                 let divisor = 1;
@@ -590,6 +629,18 @@ program {
             }
             t = declared;
             while t < types {
+                if reachable[t] && height[t] > 1 && references[t]+argument[t] > 1 {
+                    let ambiguous = 1;
+                    let k = begin[t];
+                    while k < begin[t]+2 {
+                        let u = member_type[k];
+                        if u > 5 && (u < 16 || (word[label[u]] != 7680310 && word[label[u]] != 7680818)) {
+                            ambiguous = 0;
+                        }
+                        k = k+1;
+                    }
+                    if ambiguous { distinct = 1; }
+                }
                 from[t] = index;
                 let i = text[label[t]];
                 while i < text[label[t]+1] { spelling[index] = byte(i); index = index+1; i = i+1; }
@@ -663,9 +714,38 @@ program {
                 t = t+1;
             }
             if review && layouts { write("},"); }
+            if bindings {
+                if layouts == 0 { emit(34); write("layouts"); emit(34); write(":{},"); }
+                emit(34); write("targets"); emit(34); write(":[");
+                let i = uses[f];
+                let comma = 0;
+                while i < limit {
+                    if use_call[i] || use_case[i] {
+                        if comma { write(","); }
+                        comma = 1;
+                        write("["); emit(34);
+                        if use_call[i] {
+                            write("function:");
+                            let h = header[use_call[i]-1];
+                            let j = text[h];
+                            while j < text[h+1] { emit(byte(j)); j = j+1; }
+                        } else { write("constructor:"); write(use_case[i]-1); }
+                        emit(34); write(","); emit(34);
+                        let u = use_type[i];
+                        if i < body_uses[f] && use_call[i] && u >= 2 && u <= 9 { write("int"); }
+                        else {
+                            let j = from[u];
+                            while j < until[u] { emit(spelling[j]); j = j+1; }
+                        }
+                        emit(34); write("]");
+                    }
+                    i = i+1;
+                }
+                write("]}");
+            }
         }
         if declarations { declarations = 0; f = 0; }
-        else {
+        else { if bindings || (definitions && dependency[f] == 0) { f = f+1; } else {
             let h = header[f];
             let test = word[h-1] == test_kw;
             let body = clause[f+1]-1;
@@ -713,18 +793,33 @@ program {
                 }
                 emitted = 1;
             }
-            calls[f] = edges;
+            if definitions == 0 { calls[f] = edges; }
+            if pinned && definitions == 0 { uses[f] = used; body_uses[f] = used; }
+            if definitions {
+                if measure[f] {
+                    emit(10); write("!reviewed dependency calls itself: ");
+                    let j = text[h];
+                    while j < text[h+1] { emit(byte(j)); j = j+1; }
+                    emit(10); assert(0);
+                }
+                if emitted { write(","); }
+                emitted = 1;
+                emit(34);
+                let i = text[h];
+                while i < text[h+1] { emit(byte(i)); i = i+1; }
+                emit(34); write(":");
+            }
             if headers && test == 0 {
                 let i = text[h];
                 while i < text[h+1] { emit(byte(i)); i = i+1; }
                 emit(32); write(first[h-1]); emit(32); write(last[lo[body]-2]);
-                let dependency = 0;
+                let has_call = 0;
                 i = lo[clause[f]];
                 while i < lo[body] {
-                    if function[name[i]] && word[i+1] == 40 { dependency = 1; }
+                    if function[name[i]] && word[i+1] == 40 { has_call = 1; }
                     i = i+1;
                 }
-                emit(32); print(dependency);
+                emit(32); print(has_call);
             }
             if baseline {
                 let i = h-1;
@@ -847,17 +942,18 @@ program {
                 }
             }
             let phase = 0;
+            if definitions { phase = 2; }
             while phase < 3 {
             let entries = 0;
-            if review && phase != 1 {
+            let step = phase;
+            if (format || pinned) && phase { step = 3-phase; }
+            if review && step != 1 {
                 write(","); emit(34);
                 if phase { write("ensures"); } else { write("requires"); }
                 emit(34); write(":[");
             }
             let r = clause[f];
             while r <= body {
-            let step = phase;
-            if format && phase { step = 3-phase; }
             if (step == 0 && word[lo[r]-1] == requires_kw) || (step == 1 && r == body) || (step == 2 && word[lo[r]-1] == ensures_kw) {
                 left[0] = lo[r]; right[0] = hi[r];
                 expected[0] = 1;
@@ -902,6 +998,13 @@ program {
                         left[nodes] = a; right[nodes] = split;
                         left[nodes+1] = split+1; right[nodes+1] = b;
                         nodes = nodes+2;
+                    } else { if pinned && w == 27988542917800564 && word[a+1] == 60 {
+                        assert(word[a+3] == 62 && word[a+4] == 40 && close[a+4]+1 == b);
+                        op[n] = 264;
+                        ty[n] = resolved[a+2];
+                        assert(ty[n] >= 2 && ty[n] <= 9);
+                        left[nodes] = a+5; right[nodes] = b-1;
+                        nodes = nodes+1;
                     } else { if w == if_kw && word[b-1] == 125 {
                         i = a+1;
                         while i < b && (word[i] != 123 || word[close[i]+1] != else_kw) {
@@ -1049,7 +1152,7 @@ program {
                         } else {
                             if op[n] == 282 { assert(nodes-child[n] == 1); }
                         }
-                    } } } } } }
+                    } } } } } } }
                     degree[n] = nodes-child[n];
                     i = child[n];
                     while i < nodes { parent[i] = n; expected[i] = 0; i = i+1; }
@@ -1196,7 +1299,9 @@ program {
                         if code == 2 {
                             let target = operand[n];
                             assert(degree[n] == offset[target+1]-offset[target]);
-                            called[edges] = target; edge[edges] = token[n]; edges = edges+1;
+                            if definitions == 0 && (target != f || measure[f] == 0) {
+                                called[edges] = target; edge[edges] = token[n]; edges = edges+1;
+                            }
                         }
                     }
                     if ty[n] == 0 {
@@ -1242,6 +1347,10 @@ program {
                         assert(operand[n] <= cap[u]+extra);
                     }
                     if code == 265 { assert(u >= 6 && u <= 9); expected[a] = u; }
+                    if code == 264 {
+                        if ty[a] == 0 { expected[a] = u; }
+                        else { assert(ty[a] >= 2 && ty[a] <= 9); }
+                    }
                     if code == 33 { expected[a] = 1; }
                     if code == if_kw { expected[a] = 1; expected[a+1] = u; expected[a+2] = u; }
                     if rank {
@@ -1451,7 +1560,26 @@ program {
                     if step == 2 { print("(let ((post (b9766 post v0)))"); }
                     lets = lets+1;
                 }
-                if format || (review && step != 1) {
+                if pinned && review {
+                    if step == 1 { body_uses[f] = used; }
+                    n = 0;
+                    cursor[0] = 0;
+                    while n < nodes {
+                        if cursor[n] == 0 {
+                            use_type[used] = ty[n];
+                            if op[n] == 2 { use_call[used] = operand[n]+1; }
+                            if op[n] == 282 { use_case[used] = operand[n]; }
+                            used = used+1;
+                        }
+                        if cursor[n] < degree[n] {
+                            let next = child[n]+cursor[n];
+                            cursor[n] = cursor[n]+1;
+                            n = next;
+                            cursor[n] = 0;
+                        } else { if n { n = parent[n]; } else { n = nodes; } }
+                    }
+                }
+                if format || definitions || (review && step != 1) {
                     if format {
                         if step == 1 && test == 0 { print("{"); }
                         write("    ");
@@ -1471,6 +1599,14 @@ program {
                             if code == 281 && op[child[n]] == if_kw { write("("); }
                             if binary { write("("); }
                             if code == 33 { write("!("); }
+                            if code == 264 {
+                                write("convert<");
+                                let value = canonical[ty[n]];
+                                let divisor = 1;
+                                while value/divisor > 255 { divisor = divisor*256; }
+                                while divisor { emit(value/divisor%256); divisor = divisor/256; }
+                                write(">(");
+                            }
                             if code == 265 { write("-"); if op[child[n]] != 256 { write("("); } }
                             if code == if_kw { write("if "); }
                             if code == 283 { write("match "); }
@@ -1520,18 +1656,24 @@ program {
                         } else {
                             if code == 280 || code == if_kw || code == 283 { write(" }"); }
                             if code == 282 && degree[n] { write(")"); }
-                            if binary || code == 33 || code == 2 || (code == 265 && op[child[n]] != 256) { write(")"); }
+                            if binary || code == 33 || code == 2 || code == 264 || (code == 265 && op[child[n]] != 256) { write(")"); }
                             if n { n = parent[n]; } else { n = nodes; }
                         }
                     }
-                    if review { emit(34); }
+                    if review || definitions { emit(34); }
                     else { if step == 1 { emit(10); print("}"); } else { print(";"); } }
                 }
             }
             r = r+1;
             }
-            if review && phase != 1 { write("]"); }
+            if review && step != 1 { write("]"); }
             phase = phase+1;
+            }
+            if review && measure[f] {
+                write(","); emit(34); write("decreases"); emit(34); write(":"); emit(34);
+                let j = text[measure[f]];
+                while j < text[measure[f]+1] { emit(byte(j)); j = j+1; }
+                emit(34);
             }
             if review { write("}"); }
             if translate {
@@ -1541,6 +1683,33 @@ program {
                 sequence = sequence+1;
                 f = sequence;
             } else { f = f+1; }
+        } }
+        if pinned && f == functions && bindings == 0 {
+            write("},"); emit(34);
+            if definitions {
+                write("bindings"); bindings = 1; definitions = 0;
+            } else {
+                write("definitions"); definitions = 1;
+                uses[functions] = used;
+                let changed = 1;
+                while changed {
+                    changed = 0;
+                    let g = 0;
+                    while g < functions {
+                        let i = uses[g];
+                        let stop = body_uses[g];
+                        if dependency[g] { stop = uses[g+1]; }
+                        while i < stop {
+                            if use_call[i] && dependency[use_call[i]-1] == 0 {
+                                dependency[use_call[i]-1] = 1; changed = 1;
+                            }
+                            i = i+1;
+                        }
+                        g = g+1;
+                    }
+                }
+            }
+            emit(34); write(":{"); emitted = 0; f = 0;
         }
         }
         if native { assert(emitted); }
