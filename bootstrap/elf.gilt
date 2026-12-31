@@ -547,6 +547,8 @@ program {
         let offsets[];
         let lengths[];
         let names[];
+        let mappings[];
+        let locals = 2;
         let str_size = 39;
         let i = 0;
         let return = 3596551104;
@@ -587,22 +589,29 @@ program {
                 if literal { insn[pc+4] = 1384120322+value*32; }
                 insn[pc+5] = 956301346; insn[pc+6] = return; pc = pc+7;
                 lengths[i] = pc*4-offsets[i];
+                mappings[locals] = pc*4;
+                locals = locals+1;
                 let j = base+words[base-1]*2;
                 let end = j+256;
                 while j < end {
                     insn[pc] = words[j]+words[j+1]*256+words[j+2]*65536+words[j+3]*16777216;
                     pc = pc+1; j = j+4;
                 }
+                if i+1 < export_count { mappings[locals] = pc*4; locals = locals+1; }
             }
             i = i+1;
         }
         let symtab = (text+pc*4+7)/8*8;
+        let regular = symtab;
+        let mapping_names = str_size;
+        str_size = str_size+6+8*so;
         let count = export_count+so+1;
+        if so == 0 { count = export_count+locals; }
         let strtab = symtab+24*count;
         let sections = (strtab+str_size+7)/8*8;
         let hash = sections;
         let dynamic = (hash+4*(count+3)+7)/8*8;
-        if so { sections = dynamic+96; }
+        if so { regular = dynamic+96; sections = regular+24*(locals+1+export_count); }
         let fields[];
         let high = 4294967296;
         fields[0] = 282584257676671; fields[2] = high+183*65536+1+2*so;
@@ -610,8 +619,8 @@ program {
         fields[7] = 64*65536+5*high+3*281474976710656;
         if so {
             fields[4] = header; fields[6] = fields[6]+56*281474976710656;
-            fields[7] = fields[7]+3+high;
-            fields[8] = 1+5*high; fields[12] = sections; fields[13] = sections; fields[14] = 65536;
+            fields[7] = fields[7]+3+2*high;
+            fields[8] = 1+5*high; fields[12] = regular; fields[13] = regular; fields[14] = 65536;
             fields[15] = 2+4*high; fields[16] = dynamic; fields[17] = dynamic; fields[18] = dynamic;
             fields[19] = 96; fields[20] = 96; fields[21] = 8;
             fields[22] = 1685382481+6*high; fields[28] = 16;
@@ -629,15 +638,23 @@ program {
             fields[d+4] = 6; fields[d+5] = symtab;
             fields[d+6] = 10; fields[d+7] = str_size;
             fields[d+8] = 11; fields[d+9] = 24;
-            let version = symtab/8+3;
+            let version = regular/8+3*locals;
             fields[version] = 54+65554*high; fields[version+1] = text; fields[version+2] = 8;
+        }
+        i = 1;
+        while i < locals {
+            let mapping = regular/8+3*i;
+            fields[mapping] = mapping_names+3*((i+1)%2)+65536*high;
+            fields[mapping+1] = text*so+mappings[i];
+            i = i+1;
         }
         let sh = sections/8+8;
         fields[sh] = 1+high; fields[sh+1] = 6; fields[sh+3] = text;
         fields[sh+4] = pc*4; fields[sh+6] = 4;
         sh = sh+8;
         fields[sh] = 7+(2+9*so)*high; fields[sh+3] = symtab; fields[sh+4] = strtab-symtab;
-        fields[sh+5] = 3+high; fields[sh+6] = 8; fields[sh+7] = 24;
+        fields[sh+5] = 3+locals*high; fields[sh+6] = 8; fields[sh+7] = 24;
+        if so { fields[sh+5] = 3+high; }
         sh = sh+8;
         fields[sh] = 15+3*high; fields[sh+3] = strtab; fields[sh+4] = str_size; fields[sh+6] = 1;
         sh = sh+8;
@@ -652,16 +669,27 @@ program {
                 fields[sh+1] = 2; fields[sh+2] = fields[sh+3]; sh = sh+8;
             }
             fields[sections/8+9] = 6;
+            fields[sh] = mapping_names+6+2*high; fields[sh+3] = regular; fields[sh+4] = sections-regular;
+            fields[sh+5] = 3+locals*high; fields[sh+6] = 8; fields[sh+7] = 24;
         } else { fields[sh] = 23+high; fields[sh+3] = sections; fields[sh+6] = 1; }
         i = 0;
         while i < export_count {
-            let symbol = symtab/8+3*(i+1+so);
+            let symbol = regular/8+3*(i+locals+so);
             fields[symbol] = names[i]+65554*high; fields[symbol+2] = lengths[i];
             if so { fields[symbol+1] = text+offsets[i]; }
             i = i+1;
         }
+        if so {
+            let symbol = regular/8+3*locals;
+            let dynamic_symbol = symtab/8+3;
+            i = 0;
+            while i < 3*count-3 {
+                fields[dynamic_symbol+i] = fields[symbol+i];
+                i = i+1;
+            }
+        }
         i = 0;
-        while i < sections+320+64*so {
+        while i < sections+320+128*so {
             if i == strtab {
                 emit(0); write(".text"); emit(0);
                 if so { write(".dynsym"); emit(0); write(".dynstr"); }
@@ -676,6 +704,8 @@ program {
                     while k < words[base-1] { emit(words[base+k*2]); k = k+1; }
                     emit(0); j = j+1;
                 }
+                write("$x"); emit(0); write("$d"); emit(0);
+                if so { write(".symtab"); emit(0); }
                 i = i+str_size;
             } else {
                 if i >= text && i < text+pc*4 {

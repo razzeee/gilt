@@ -292,6 +292,8 @@ ADDITIONAL_CHECKS = {
         "test_linux_arm64_executable": "required",
         "test_linux_arm64_instructions": "requires Clang",
         "test_linux_arm64_object": "required",
+        "test_linux_arm64_code_only_object": "required",
+        "test_linux_arm64_staticlib_diagnostic": "required",
         "test_linux_arm64_sharedlib": "required",
         "test_linux_arm64_refusals": "required",
         "test_linux_arm64_project": "required",
