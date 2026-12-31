@@ -585,7 +585,7 @@ program {
                         if (exhaustive || project) && ok == 0 {
                             issues[test] = 3+(k <= body[n]);
                             location[test] = r;
-                            if named && k <= body[n] && stepped[n] == 0 {
+                            if (named || (enumerate && n != test)) && k <= body[n] && stepped[n] == 0 {
                                 location[test] = stack[depth-2];
                                 failed_call[test] = n+1;
                             }

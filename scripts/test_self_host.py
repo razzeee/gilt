@@ -543,6 +543,34 @@ test expected { copy(Missing) == Missing }
             self.assertEqual([(f["name"], f["admitted_inputs"], f["total_inputs"]) for f in report["functions"]],
                              [("code", 513, 513), ("report", 513, 513)])
 
+    def test_named_exhaustive_callee_precondition(self):
+        source = ("enum Flag { Off, On }\n"
+                  "fn helper(x:Flag)->Flag requires x==Off; {x}\n"
+                  "fn caller(x:Flag)->Flag {helper(x)}\n"
+                  "fn nested(y:Flag)->Flag {caller(y)}\n"
+                  "test excluded { helper(On)==Off }\n")
+        self.source.write_text(source)
+        message = "call to `helper` violates its precondition"
+        call = source.index("helper(x)")
+        example = source.index("helper(On)")
+        for tool in self.review_compilers():
+            with self.subTest(tool=tool):
+                result = run(tool, "test", self.source, "--json")
+                self.assertEqual(result.returncode, 1, result)
+                report = json.loads(result.stdout)
+                self.assertEqual(report["status"], "failed")
+                self.assertEqual(report["functions"], [
+                    {"name": name, "status": status, "total_inputs": 2, "admitted_inputs": count}
+                    for name, status, count in (("helper", "verified", 1), ("caller", "failed", 2),
+                                                ("nested", "failed", 2))])
+                self.assertEqual(report["diagnostics"], [
+                    {"code": "precondition", "message": message,
+                     "start": call, "end": call + len("helper(x)"),
+                     "counterexample": {param: {"case": "On", "payload": None}}}
+                    for param in ("x", "y")
+                ] + [{"code": "precondition", "message": "test `excluded`: " + message,
+                      "start": example, "end": example + len("helper(On)")}])
+
     def test_inventory_review(self):
         source = ROOT / "examples/inventory-adjust.gilt"
         baseline = source.with_suffix(".contracts.json")
