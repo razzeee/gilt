@@ -8644,6 +8644,51 @@ fn empty(x:i8)->Option<u8> {None}
         self.source.write_text(source.replace("f(0)", "f(1)"))
         self.assertNotEqual(run(self.tool, "samples", self.source).returncode, 0)
 
+    def test_executable_contracts(self):
+        original = (ROOT / "examples/transfer.gilt").read_text()
+        short = original.split("{", 1)[0] + original.split("}", 1)[1].lstrip("\n")
+        self.source.write_text(short)
+        run(self.tool, "fmt", self.source, check=True)
+        formatted = self.source.read_text()
+        self.assertNotIn("{", formatted.split("fn debit")[0])
+        run(self.tool, "fmt", self.source, "--check", check=True)
+        reviewed = ROOT / "examples/transfer.contracts.json"
+        run(self.tool, "prove", self.source, "--baseline", reviewed, check=True)
+        run(self.tool, "samples", self.source, check=True)
+        refused = run(self.tool, "preview", self.source, "--function", "can_transfer",
+                      "--baseline", reviewed, "--expect", hashlib.sha256(self.source.read_bytes()).hexdigest(),
+                      "--body", "false", "--json")
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertEqual(json.loads(refused.stdout)["diagnostics"][0]["code"], "preview-scope")
+        self.assertEqual(self.source.read_text(), formatted)
+        header = "fn next(x: u8) -> u8 "
+        self.source.write_text(header + "requires x < 255; ensures result == x + 1; ensures result > x;")
+        run(self.tool, "prove", self.source, check=True)
+        for clause in ("result >= x", "result == result", "result == x + 1",
+                       "result == x; ensures result > x", "result == x && true"):
+            with self.subTest(clause=clause):
+                self.source.write_text(header + f"ensures {clause};")
+                self.assertNotEqual(run(self.tool, "prove", self.source).returncode, 0)
+
+    @unittest.skipIf(MISSING, "requires Wasm tools")
+    def test_executable_contract_targets(self):
+        header = "fn eligible(age: u8) -> bool ensures result == (age >= 18);"
+        self.trusted.write_text(header + " { age >= 18 }\n")
+        self.source.write_text(header + "\n")
+        self.build(("--target", "all"), check=True)
+        result = run(self.out / "program", input="0 17\n0 18\n", check=True)
+        self.assertEqual(result.stdout, "0\n1\n")
+        run("node", "--input-type=module", "-e", """
+            import assert from 'node:assert/strict';
+            import {readFileSync} from 'node:fs';
+            import {eligible} from './program.mjs';
+            const {instance} = await WebAssembly.instantiate(readFileSync('program.wasm'));
+            for (const age of [17, 18]) {
+                assert.equal(eligible(age), age >= 18);
+                assert.equal(instance.exports.eligible(age), Number(age >= 18));
+            }
+        """, cwd=self.out, check=True)
+
     def test_formatter_round_trip_and_refusal(self):
         for name in ("counter.gilt", "transfer.gilt", "tail.gilt", "unions.gilt"):
             source = (ROOT / "examples" / name).read_text()

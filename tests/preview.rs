@@ -50,6 +50,13 @@ fn reviewed_preview(
 }
 
 #[test]
+fn derived_body_is_not_an_editable_range() {
+    let source = SOURCE.trim_end_matches(" { false }");
+    let report = preview(source, &["--body", "false", "--json"], false, false);
+    assert_eq!(report["diagnostics"][0]["code"], "preview-scope");
+}
+
+#[test]
 #[ignore = "requires Z3"]
 fn integer_preview_replays_the_caller_at_current_candidate_offsets() {
     let original = "fn le()->i16 { 0 } fn caller()->u16 { convert<u16>(le()) }";

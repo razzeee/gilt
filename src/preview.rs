@@ -56,12 +56,22 @@ fn preview(request: Request<'_>, source: &str, protected: &str) -> Result<Value,
     }
     let base = syntax::parse(source)?;
     baseline::compare(&base, protected)?;
-    let body = &base
+    let function = base
         .functions
         .iter()
         .find(|f| f.name == name)
-        .ok_or_else(|| Diagnostic::new("unknown-function", format!("no function `{name}`"), 0, 0))?
-        .body;
+        .ok_or_else(|| {
+            Diagnostic::new("unknown-function", format!("no function `{name}`"), 0, 0)
+        })?;
+    let body = &function.body;
+    if function.derived_body() {
+        return Err(Diagnostic::new(
+            "preview-scope",
+            "add an explicit body before previewing edits",
+            body.start,
+            body.end,
+        ));
+    }
     let affected = chunks::impacted(&base, &[name.to_owned()]);
     let mut verifier = symbolic::Verifier::new(&symbolic::solver_path());
     let mut examples: Vec<(String, engine::Env)> = Vec::new();

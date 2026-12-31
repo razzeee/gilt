@@ -266,6 +266,12 @@ pub struct Function {
     pub body: Expr,
 }
 
+impl Function {
+    pub fn derived_body(&self) -> bool {
+        self.header_end == self.span.end
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Test {
     pub name: String,
@@ -1175,12 +1181,21 @@ impl<'a> Parser<'a> {
                 None
             };
             let header_end = self.tokens[self.index - 1].end();
-            self.expect(if self.web { "return" } else { "{" })?;
-            let body = self.expr(0)?;
-            if self.web {
-                self.expect(";")?;
-            }
-            self.expect("}")?;
+            let body = if !self.web
+                && decreases.is_none()
+                && !ensures.is_empty()
+                && matches!(self.token().text, "" | "fn" | "test")
+            {
+                self.derive_body(&ensures[0])?
+            } else {
+                self.expect(if self.web { "return" } else { "{" })?;
+                let body = self.expr(0)?;
+                if self.web {
+                    self.expect(";")?;
+                }
+                self.expect("}")?;
+                body
+            };
             program.functions.push(Function {
                 name,
                 name_start,
@@ -1196,6 +1211,27 @@ impl<'a> Parser<'a> {
             });
         }
         Ok(())
+    }
+    fn derive_body(&self, clause: &Expr) -> Result<Expr, Diagnostic> {
+        if let Kind::Binary(op, lhs, rhs) = &clause.kind
+            && op == "=="
+            && matches!(&lhs.kind, Kind::Name(name) if name == "result")
+        {
+            let start = self.tokens.partition_point(|token| token.start < rhs.start);
+            if !self.tokens[start..]
+                .iter()
+                .take_while(|token| token.start < rhs.end)
+                .any(|token| token.text == "result")
+            {
+                return Ok(*rhs.clone());
+            }
+        }
+        Err(Diagnostic::new(
+            "syntax",
+            "supply a body or start with `ensures result == expression;` without `result` on the right",
+            clause.start,
+            clause.end,
+        ))
     }
     fn expr(&mut self, min: u8) -> Result<Expr, Diagnostic> {
         self.depth += 1;
@@ -1642,7 +1678,11 @@ pub fn format_with_hint(source: &str) -> Result<(String, Option<Diagnostic>), Di
         if let Some(name) = &function.decreases {
             output.push_str(&format!("    decreases {name};\n"));
         }
-        output.push_str(&format!("{{\n    {}\n}}\n\n", function.body));
+        if function.derived_body() {
+            output.push('\n');
+        } else {
+            output.push_str(&format!("{{\n    {}\n}}\n\n", function.body));
+        }
     }
     for test in program.tests {
         output.push_str(&format!("test {} {{\n    {}\n}}\n\n", test.name, test.body));

@@ -125,6 +125,12 @@ fn draft(base: &str, candidate: &str, protected: &str) -> Result<Chunk, Diagnost
         ));
     }
     let (before, after) = changes[0];
+    if before.derived_body() {
+        return Err(error(
+            "chunk-scope",
+            "add an explicit body before creating a body change",
+        ));
+    }
     Ok(Chunk {
         schema_version: 1,
         semantics: baseline::SEMANTICS.into(),
