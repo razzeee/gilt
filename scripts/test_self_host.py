@@ -8172,6 +8172,13 @@ fn agreed(x:i8,y:int8)->i8 requires x==y; ensures result==x; ensures y==result; 
         name = "src/main.gilt"
         contracts = json.loads((self.work / "contracts.json").read_text())
         (self.work / "review.json").write_text(json.dumps(contracts[name]))
+        for flag, requires in (("--translation-timeout-ms", "--require-translation-validation"),
+                               ("--replay-timeout-ms", "--require-replay")):
+            result = run(self.tool, "--cli-version", "2", "build", "--out", "products", flag, "1",
+                         "--json", cwd=self.work)
+            self.assertEqual(result.returncode, 2, result)
+            self.assertIn(f"{flag} requires {requires}", json.loads(result.stdout)["results"][0]["detail"])
+            self.assertFalse((self.work / "products").exists())
         for args, product in ((("--cli-version", "2", "build", name, "--baseline", "review.json"), "file"),
                               (("build", ".", "--cli-version", "2"), "project")):
             invocation = (*args, "--target", "web", "--out", product, "--json")
@@ -8313,6 +8320,10 @@ fn agreed(x:i8,y:int8)->i8 requires x==y; ensures result==x; ensures y==result; 
             self.assertEqual(events[-1]["result"]["diagnostic"]["counterexample"], {"x": 1})
             self.source.write_text("fn keep(x:u64)->u64 {x}")
             self.assertEqual(run(self.tool, *args, cwd=self.work).returncode, 3)
+        self.source.write_text("enum Flag { Off, On }\nfn same(x: Flag) -> Flag { x }\n")
+        result = run(self.tool, "--cli-version", "2", "exhaustive", self.source, "--json", cwd=self.work)
+        self.assertEqual(result.returncode, 3, result)
+        self.assertEqual(json.loads(result.stdout)["results"][-1]["diagnostic"]["code"], "unsupported-domain")
 
     def test_versioned_examples(self):
         self.source.write_text("fn keep(x:u8)->u8 ensures result==x; {0} test zero {keep(0)==0}")

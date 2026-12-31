@@ -1,6 +1,7 @@
 program {
     let trusted = arg_is(3,"trusted-tests") || arg_is(3,"trusted-ids");
-    let samples = arg_is(3,"samples") || arg_is(3,"tests") || arg_is(3,"trusted-tests");
+    let exhaustive = arg_is(3,"exhaustive");
+    let samples = exhaustive || arg_is(3,"samples") || arg_is(3,"tests") || arg_is(3,"trusted-tests");
     let diagnose = arg_is(3,"diagnose") || arg_is(3,"diagnose-file");
     let format = arg_is(3,"fmt");
     let identities = arg_is(3,"test-ids") || arg_is(3,"trusted-ids");
@@ -697,7 +698,7 @@ program {
                     if function[name[i]] && word[i+1] == 40 { dependency = 1; }
                     i = i+1;
                 }
-                emit(32); print(dependency);
+                emit(32); print(2+dependency);
             }
             if baseline {
                 let i = h-1;
@@ -798,9 +799,15 @@ program {
                     write("8 "); write(first[h]); write(" "); write(last[h]); write(" ");
                     write(first[lo[body]]); write(" "); print(last[hi[body]-1]);
                 }
+                if exhaustive && test == 0 {
+                    write("11 "); write(first[h]); emit(32); write(last[h]); emit(32);
+                    write(offset[f+1]-offset[f]); emit(32); print(returns[f] == 1);
+                }
                 let i = offset[f];
                 while i < offset[f+1] {
-                    write("9 "); write(cap[param_type[i]]); write(" 0 "); write(first[param[i]]); write(" "); print(last[param[i]]);
+                    write("9 "); write(cap[param_type[i]]); emit(32);
+                    if exhaustive && param_type[i] >= 16 { write(maximum); } else { write(0); }
+                    emit(32); write(first[param[i]]); write(" "); print(last[param[i]]);
                     i = i+1;
                 }
             }

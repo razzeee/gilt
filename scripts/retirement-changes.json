@@ -113,6 +113,13 @@
       "tool": "editor",
       "need": "Allow versioned source renames in gilt.json projects while protecting saved and unsaved trusted inputs. Resolve runtime locals and scoped slices and reject edits that change their bindings. Check exact stdio edits and refusals against hand-written ranges.",
       "test": "scripts/test_self_host.py:test_installed_editor"
+    },
+    {
+      "before": "788fd71d948622bf2cfe1d01b2ff586f137c6178bd679e97d1ad5794a2cb539e",
+      "after": "d4894af40b1a678a7d2785507fae93f65c724c09a600d1ef24f37bb73e2f8c1a",
+      "kind": "compatibility",
+      "need": "Preserve file and project scope for CLI version 2 proofs, exhaustive checks, examples, builds and protected review. Check published module hashes independently and keep prior outputs intact when a later source fails.",
+      "test": "scripts/test_self_host.py:test_versioned_build"
     }
   ]
 }

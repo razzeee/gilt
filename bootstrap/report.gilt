@@ -403,7 +403,8 @@ program {
                     row = row+1;
                 }
                 if function {
-                    let answers = text[field[header+3]]-48;
+                    let queries = text[field[header+3]]-48;
+                    let answers = queries%4;
                     if human == 0 {
                         emit(44); emit(34); write("non_vacuity"); emit(34); emit(58); emit(34);
                         if answers < 2 { write("un"); }
@@ -412,7 +413,7 @@ program {
                         if answers%2 == 0 { write("un"); }
                         write("sat"); emit(34);
                         emit(44); emit(34); write("counterexample_replayed"); emit(34); emit(58);
-                        if answers == 3 { write("true"); } else { write("false"); }
+                        if queries == 3 { write("true"); } else { write("false"); }
                     }
                     let part = human;
                     while part < 2 {

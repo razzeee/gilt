@@ -70,6 +70,8 @@ program {
     let validation = 0;
     let direct = 0;
     let module = 0;
+    let replay_limit = 0;
+    let translation_limit = 0;
     let compatible = 0;
     let outputs = products || (verify && build == 0);
     if project {
@@ -149,6 +151,8 @@ program {
                         if output_dir { if destination { problem = 1; } destination = index+1; }
                         if baseline_arg { if reviewed { problem = 1; } reviewed = index+1; }
                         if parameter || validate {
+                            if arg_is(option,"--replay-timeout-ms") { replay_limit = 1; }
+                            if arg_is(option,"--translation-timeout-ms") { translation_limit = 1; }
                             if parameter { value_arg = index+1; }
                             if arg_is(option,"--target") { if target_arg { problem = 1; } target_arg = value_arg; }
                             if arg_is(option,"--require-replay") { replay = 1; }
@@ -200,6 +204,8 @@ program {
             if destination == 0 || destination >= index { problem = 46; }
             if value_arg >= index || reviewed >= index || forwarded > 23 { problem = 1; }
             if validation && (direct == 0 || module) { problem = 57; }
+            if replay_limit && replay == 0 { problem = 58; }
+            if translation_limit && validation == 0 { problem = 59; }
             if protected_build && (destination == 0 || (replay || validation) == 0) { problem = 52; }
             if protected_build && compatible { problem = 53; }
         }
@@ -1497,7 +1503,7 @@ program {
                     let k = 0;
                     let name = 0;
                     while k < length && k < 8 && byte(k) != 32 { name = name*256+byte(k); k = k+1; }
-                    if byte(length-1) == 49 || (name == 7597139782324019566 && byte(8) == 116 && byte(9) == 32) { problem = 45; }
+                    if (byte(length-1)-48)%2 || (name == 7597139782324019566 && byte(8) == 116 && byte(9) == 32) { problem = 45; }
                 }
             }
             if arg_is(1,"headers") && ok == 0 { problem = 8; }
@@ -1593,53 +1599,54 @@ program {
                     row = row+1;
                 }
                 if width {
-                            if version {
-                                let start = 0;
-                                let stop = 0;
-                                lines(39) {
-                                    let p = 0;
-                                    while p < width && p < length && byte(p) == label[p] { p = p+1; }
-                                    if p == width && byte(p) == 32 {
-                                        p = p+1;
-                                        while byte(p) != 32 { start = start*10+(byte(p)-48); p = p+1; }
-                                        p = p+1;
-                                        while byte(p) != 32 { stop = stop*10+(byte(p)-48); p = p+1; }
-                                    }
-                                }
-                                assert(stop > start);
-                                let answer_index = 0;
-                                let queries = 0;
-                                lines(24) {
-                                    answer_index = answer_index+1;
-                                    if (answer_index-1)/2 == (position-1)/2 { queries = queries*2+(length == 3); }
-                                }
-                                let cursor = 0;
-                                let body[];
-                                let used = 0;
-                                let count = 1;
-                                lines(6) {
-                                    let p = 0;
-                                    while p <= length && cursor+p < stop {
-                                        if cursor+p >= start {
-                                            if p == length { body[used] = 10; count = count+1; }
-                                            else { body[used] = byte(p); }
-                                            used = used+1;
-                                        }
-                                        p = p+1;
-                                    }
-                                    cursor = cursor+length+1;
-                                }
-                                emit(32); write(queries); emit(32); print(count);
-                                let k = 0;
-                                while k < used { emit(body[k]); k = k+1; }
+                    if version {
+                        let start = 0;
+                        let stop = 0;
+                        lines(39) {
+                            let p = 0;
+                            while p < width && p < length && byte(p) == label[p] { p = p+1; }
+                            if p == width && byte(p) == 32 {
+                                named = byte(length-1) >= 50;
+                                p = p+1;
+                                while byte(p) != 32 { start = start*10+(byte(p)-48); p = p+1; }
+                                p = p+1;
+                                while byte(p) != 32 { stop = stop*10+(byte(p)-48); p = p+1; }
                             }
-                            emit(10);
-                            let j = 0;
-                            while j < n { emit(id[j]); j = j+1; }
-                            write("::");
-                            let k = 0;
-                            while k < width { emit(label[k]); k = k+1; }
-                            emit(10);
+                        }
+                        assert(stop > start);
+                        let answer_index = 0;
+                        let queries = 0;
+                        lines(24) {
+                            answer_index = answer_index+1;
+                            if (answer_index-1)/2 == (position-1)/2 { queries = queries*2+(length == 3); }
+                        }
+                        let cursor = 0;
+                        let body[];
+                        let used = 0;
+                        let count = 1;
+                        lines(6) {
+                            let p = 0;
+                            while p <= length && cursor+p < stop {
+                                if cursor+p >= start {
+                                    if p == length { body[used] = 10; count = count+1; }
+                                    else { body[used] = byte(p); }
+                                    used = used+1;
+                                }
+                                p = p+1;
+                            }
+                            cursor = cursor+length+1;
+                        }
+                        emit(32); write(queries+4*named); emit(32); print(count);
+                        let k = 0;
+                        while k < used { emit(body[k]); k = k+1; }
+                    }
+                    emit(10);
+                    let j = 0;
+                    while j < n { emit(id[j]); j = j+1; }
+                    write("::");
+                    let k = 0;
+                    while k < width { emit(label[k]); k = k+1; }
+                    emit(10);
                 }
                 if row == 0 {
                     lines(18) {
@@ -2109,6 +2116,8 @@ program {
                     if problem == 55 { print("cannot establish compatibility for changed contracts"); }
                     if problem == 56 { print("unsupported target: expected native, web or wasm"); }
                     if problem == 57 { print("unsupported executable validation: select --target native with --backend direct"); }
+                    if problem == 58 { print("--replay-timeout-ms requires --require-replay"); }
+                    if problem == 59 { print("--translation-timeout-ms requires --require-translation-validation"); }
                     if problem == 12 { print("cannot run project examples"); }
                     if problem == 14 { print("no previous test run"); }
                     if problem == 15 { print("unsafe or invalid failed.json"); }
