@@ -9317,6 +9317,49 @@ fn empty(x:i8)->Option<u8> {None}
             self.assertEqual(result.returncode, 3, result)
             self.assertEqual(json.loads(result.stdout)["status"], "incomplete")
 
+    def test_exhaustive_decimal_witnesses(self):
+        (self.work / "gilt.json").write_text(json.dumps({
+            "edition": 1, "sources": ["input.gilt"], "verify": {"proof": "required", "contracts": "absent.json"}}))
+        for ty, body, witness in (
+                ("i8", "false", "-128"), ("u8", "x!=255", "255"),
+                ("i16", "false", "-32768"), ("u16", "false", "0"),
+                ("bool", "false", False),
+                ("Result<i8,u8>", "false", {"case": "Ok", "payload": "-128"}),
+                ("Result<bool,u8>", "match x {Ok(b)=>true,Err(n)=>n!=255}", {"case": "Err", "payload": "255"}),
+                ("Option<u8>", "match x {None=>true,Some(n)=>n!=0}", {"case": "Some", "payload": "0"}),
+                ("Option<bool>", "false", {"case": "None", "payload": None}),
+                ("Option<Result<bool,i8>>", "match x {None=>true,Some(r)=>match r {Ok(b)=>true,Err(n)=>n!=127}}",
+                 {"case": "Some", "payload": {"case": "Err", "payload": "127"}}),
+                ("Box", "false", {"record": "Box", "fields": {"v": {"case": "Ok", "payload": "-128"}, "ok": False}})):
+            prefix = "record Box { v:Result<i8,bool>, ok:bool }\n" if ty == "Box" else ""
+            self.source.write_text(prefix + f"fn read(x:{ty})->bool ensures result; {{{body}}}\n")
+            for tool in self.review_compilers():
+                for args in (("--cli-version", "2", "exhaustive", "input.gilt", "--json"),
+                             ("exhaustive", "--jsonl")):
+                    with self.subTest(tool=tool, ty=ty, args=args):
+                        result = run(tool, *args, cwd=self.work)
+                        self.assertEqual(result.returncode, 1, result)
+                        if args[-1] == "--jsonl":
+                            *events, summary = map(json.loads, result.stdout.splitlines())
+                            rows = [e["result"] for e in events]
+                        else:
+                            summary = json.loads(result.stdout)
+                            rows = summary["results"]
+                        self.assertEqual(summary["exit"], 1)
+                        issue, = [row["diagnostic"] for row in rows if row["phase"] == "diagnostic"]
+                        self.assertEqual(issue["code"], "postcondition")
+                        self.assertEqual(json.dumps(issue["counterexample"], sort_keys=True),
+                                         json.dumps({"x": witness}, sort_keys=True))
+        self.source.write_text("fn reply(x:Result<i8,u8>)->bool ensures result; {false}\n")
+        for tool in self.review_compilers():
+            human = run(tool, "exhaustive", "input.gilt", cwd=self.work)
+            self.assertEqual(human.returncode, 1, human)
+            self.assertIn('counterexample: {"x":{"case":"Ok","payload":-128}}', human.stdout + human.stderr)
+            original = run(tool, "check", "input.gilt", "--json", cwd=self.work)
+            self.assertEqual(original.returncode, 1, original)
+            issue, = json.loads(original.stdout)["diagnostics"]
+            self.assertEqual(issue["counterexample"], {"x": {"case": "Ok", "payload": -128}})
+
     def test_versioned_exhaustive_scope(self):
         (self.work / "gilt.json").write_text(json.dumps({
             "edition": 1, "sources": ["input.gilt"], "verify": {"proof": "required", "contracts": "absent.json"}}))
@@ -9333,7 +9376,7 @@ fn empty(x:i8)->Option<u8> {None}
             self.assertEqual(failed.returncode, 1, failed)
             *events, summary = map(json.loads, failed.stdout.splitlines())
             self.assertEqual(summary["rerun"], ["gilt", *args, "--jsonl"])
-            self.assertEqual(events[-1]["result"]["diagnostic"]["counterexample"], {"x": 1})
+            self.assertEqual(events[-1]["result"]["diagnostic"]["counterexample"], {"x": "1"})
             self.source.write_text("fn keep(x:u64)->u64 {x}")
             self.assertEqual(run(self.tool, *args, cwd=self.work).returncode, 3)
         self.source.write_text("enum Flag { Off, On }\nfn same(x: Flag) -> Flag { x }\n")

@@ -436,7 +436,10 @@ command. Keep `verify.proof` and the reviewed JSON contract values intact.
   policy and selected sources in human, `--json` or `--jsonl` output.
   To keep the enumeration of `gilt check src/main.gilt`, run
   `gilt exhaustive src/main.gilt`. Omit the path to enumerate project
-  sources. A domain above 65,536 inputs per function leaves the check
+  sources. In JSON and JSONL, `exhaustive` reports counterexample integers
+  as decimal strings, including record fields and enum payloads. The original
+  `check FILE --json` keeps these small integers as numbers.
+  A domain above 65,536 inputs per function leaves the check
   incomplete with exit 3. Neither command runs examples or checks a baseline.
 - `gilt --cli-version 2 prove [path]` checks each function symbolically
   without running examples or comparing a baseline. Inspect the contract,

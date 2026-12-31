@@ -1072,7 +1072,7 @@ program {
                 write("$11 $1 test-ids $9 "); print(budgets[0]);
             }
             if arg_is(1,"enumerate") {
-                write("run domains 11 10 samples $0 $3 domains "); write(budgets[1]); print(" $9");
+                write("run domains 11 10 samples $0 $3 domains "); write(budgets[1]); write(" $9 "); print(mode);
             }
             if arg_is(1,"domains") {
                 if ok {

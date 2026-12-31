@@ -3038,6 +3038,17 @@ Run `second/gilt-driver check reply.gilt --json`. The checker visits
 Replacing both `bool` payloads in each type with `i8` gives 512 inputs.
 Each case starts at -128 and ends at 127.
 
+To see the first failing input, replace the function with:
+
+```gilt
+fn reply(x: Result<i8, u8>) -> bool ensures result; { false }
+```
+
+Run `second/gilt-driver exhaustive reply.gilt --json`. The counterexample
+is `{"x":{"case":"Ok","payload":"-128"}}`. CLI v2 uses decimal strings
+for counterexample integers in JSON and JSONL. The original
+`second/gilt-driver check reply.gilt --json` reports `-128` as a number.
+
 Run the same exhaustive check and the file's named examples together:
 
 ```sh
