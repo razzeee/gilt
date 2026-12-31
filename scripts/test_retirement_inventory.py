@@ -75,9 +75,9 @@ class Production(unittest.TestCase):
     def test_upstream_cases_are_additive_and_require_the_default_target(self):
         report = scope.inventory()
         cases = report["additional_checks"]
-        self.assertEqual(sum(map(len, cases.values())), 42)
+        self.assertEqual(sum(map(len, cases.values())), 43)
         self.assertEqual(cases["scripts/test_self_host.py"]["test_exhaustive_optional_bool_identity"], "required")
-        for name in ("result_bool_identity", "composite_domains", "result_order", "result_limit"):
+        for name in ("result_bool_identity", "composite_domains", "result_order", "result_limit", "unbounded_string"):
             self.assertEqual(cases["scripts/test_self_host.py"][f"test_exhaustive_{name}"], "required")
         self.assertNotIn("test_named_review", cases["scripts/test_self_host.py"])
         name = "execution_bounds_and_other_clauses_still_apply"

@@ -750,6 +750,16 @@ for edit in sys.stdin:
         rows = [{"argv": ["gilt", *s.command.split()], "exit": s.code, "stderr": "",
                  "stdout": json.dumps(s.stdout)} for s in steps]
         self.assertTrue(comparison.installed_workflows.matches(rows, steps))
+        for index in (2, 3):
+            report = json.loads(rows[index]["stdout"])
+            fault, blocked = report["diagnostics"]
+            self.assertEqual((fault["start"], fault["end"], fault["counterexample"]), (75, 84, {"x": "255"}))
+            self.assertEqual((blocked["start"], blocked["end"], blocked["code"]), (40, 47, "dependency-unverified"))
+            self.assertNotIn("counterexample", blocked)
+            for diagnostics in ([fault], [fault, fault], [fault, blocked | {"start": 41}],
+                                [fault, blocked | {"counterexample": {"x": "255"}}]):
+                wrong = rows[index] | {"stdout": json.dumps(report | {"diagnostics": diagnostics})}
+                self.assertFalse(comparison.installed_workflows.matches([wrong], [steps[index]]))
         repaired = json.loads(rows[-1]["stdout"])
         self.assertEqual(repaired["cache_hits"], 5)
         rows[-1]["stdout"] = json.dumps(repaired | {"cache_hits": 6})

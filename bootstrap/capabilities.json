@@ -20,7 +20,7 @@
   "outcomes": {
     "unsupported request by default": {"status": "invalid", "exit": 2},
     "exhaustive domain above 65536": {"status": "failed", "function_status": "inconclusive", "exit": 1, "code": "verification-limit"},
-    "unsupported exhaustive domain": {"status": "failed", "function_status": "inconclusive", "exit": 1, "code": "unsupported-domain"},
+    "unsupported exhaustive domain": {"status": "failed", "function_status": "inconclusive", "exit": 1, "code": "verification-limit"},
     "prove Z3 version timeout": {"status": "incomplete", "exit": 2, "code": "proof-incomplete"},
     "prove inline timeout or unknown": {"status": "incomplete", "exit": 2, "code": "proof-inconclusive"},
     "prove modular timeout or unknown": {"status": "incomplete", "exit": 2, "code": "incomplete"},
@@ -414,7 +414,6 @@
     "incomplete": "The modular solver timed out or answered unknown, or hashing failed during inline proof.",
     "contract-insufficient": "The caller needs a stronger callee guarantee.",
     "verification-limit": "The input count exceeds the exhaustive limit.",
-    "unsupported-domain": "The exhaustive checker cannot enumerate this type.",
     "legacy-source": "Rename the file to use the .gilt extension."
   }
 }

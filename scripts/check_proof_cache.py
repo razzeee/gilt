@@ -63,7 +63,27 @@ def failures(tool, work, original, reviewed, flags):
                 or json.loads(attempt.stdout) != json.loads(clean.stdout)):
             raise AssertionError((case, attempt, clean))
         report = json.loads(attempt.stdout)
-        problem, = report["diagnostics"]
+        problem, *remaining = report["diagnostics"]
+        if function == "leaf":
+            missing = status == "incomplete"
+            primary = {"source": target, "function": "leaf", "code": "missing-dependency" if missing else "counterexample"}
+            if missing:
+                primary.update(start=90, end=91, expression="x",
+                               message="missing Z3 executable; set GILT_Z3 or install z3: admission leaf; callers blocked")
+            else:
+                primary.update(start=77, end=86, expression="result==x", counterexample=witness,
+                               message="counterexample: leaf failed during replay; callers blocked")
+            blocked = {"source": target, "function": "caller", "code": "dependency-unverified",
+                       "message": "`caller` depends on a function whose proof did not pass",
+                       "start": 41, "end": 48, "expression": "leaf(x)"}
+            functions = [{"name": "leaf", "status": "inconclusive" if missing else "failed"},
+                         {"name": "caller", "status": "blocked", "non_vacuity": "not-run",
+                          "counterexample_query": "not-run", "counterexample_replayed": False}]
+            if (report["proof_mode"] != "modular" or report["functions"] != functions
+                    or problem != primary or remaining != [blocked]):
+                raise AssertionError((case, report))
+        elif remaining:
+            raise AssertionError((case, report))
         if (report["status"] != status or reason not in problem["message"]
                 or code and problem["code"] != code
                 or function and problem["function"] != function

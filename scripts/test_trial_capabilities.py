@@ -255,6 +255,7 @@ class TrialCapabilities(unittest.TestCase):
         for request, field, wrong in (
             ("exhaustive domain above 65536", "status", "invalid"),
             ("unsupported exhaustive domain", "function_status", "failed"),
+            ("unsupported exhaustive domain", "code", "unsupported-domain"),
             ("unsupported exhaustive domain", "exit", 2),
             ("Boolean translation input", "exit", 1),
             ("Boolean translation input", "status", "failed"),

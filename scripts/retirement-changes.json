@@ -272,6 +272,13 @@
       "kind": "compatibility",
       "need": "Enumerate Ok before Err, preserve each payload in the witness and count signed and nested payloads before applying preconditions. Reject unbounded strings.",
       "test": "scripts/test_self_host.py:test_exhaustive_result_order"
+    },
+    {
+      "before": "9edc93052f5c9c2d0b4533791bd273565e4f6fa6861ac08d57530ba2febe60be",
+      "after": "f3760cc5cf997353734c3fd16c9c73e90a51ae533e8b067152ada2663ea26735",
+      "kind": "compatibility",
+      "need": "Report verification-limit for unbounded string inputs. Keep exhaustive checks inconclusive with zero admitted inputs.",
+      "test": "scripts/test_self_host.py:test_exhaustive_unbounded_string"
     }
   ]
 }
