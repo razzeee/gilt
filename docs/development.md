@@ -117,6 +117,8 @@ reviewed Git sources, including transitive helpers, cycles, constructor
 resolution, type layouts, integer aliases and induction predicates.
 `test_pinned_file_review` checks that both compilers can read each other's
 file snapshots and reject a changed helper under the original snapshot.
+`test_named_exhaustive_inputs` checks counts, witnesses and the input limit
+for records and enums.
 
 To audit the change, compare `01000adf` with `69798185` for the upstream
 diff and `e5cf7c51` with `c3367ef4` for the merge. The inventory records

@@ -60,6 +60,29 @@ def enum_cases():
     ]
 
 
+def named_checks():
+    flag = "enum Flag { Off, On }\nfn same(x:Flag)->Flag ensures result==x; {x}\n"
+    yield "named identity", [workflows.check(flag, [("same", "verified", 2, 2)], [])]
+    nested = ("enum Flag { Off, On(bool) }\nrecord Box { flag:Flag, open:bool }\n"
+              "enum State { Empty, Full(Box) }\n"
+              "fn same(x:State)->bool ensures result; {match x { Empty=>true, Full(b)=>b.flag==Off }}\n")
+    on = {"case": "On", "payload": None}
+    box = {"record": "Box", "fields": {"flag": dict(on, payload=False), "open": False}}
+    for name, source, expression, admitted, total, witness in (
+            ("named fault", flag.replace("{x}", "{Off}"), "result==x", 2, 2, on),
+            ("nested payload", nested, "result", 3, 7, {"case": "Full", "payload": box})):
+        start = source.index(expression)
+        failure = dict(code="postcondition", message="postcondition of `same` does not hold",
+                       counterexample={"x": witness}, start=start, end=start+len(expression))
+        yield name, [workflows.check(source, [("same", "failed", admitted, total)], [failure])]
+    limit = "record R { p:u16,f:bool } fn id(x:R)->R {x}\n"
+    pair = "record Pair { first:u8, second:u8 } fn id(x:Pair)->Pair ensures result==x; {x}\n"
+    yield "named pair at limit", [workflows.check(pair, [("id", "verified", 65536, 65536)], [])]
+    yield "named limit", [workflows.check(limit, [("id", "inconclusive", 0, 131072)], [
+        dict(code="verification-limit", start=41, end=42,
+             message="`id` exceeds the 65536-input exhaustive verification limit; use `gilt prove` for symbolic verification")])]
+
+
 def cases(producer=""):
     valid = "test FILE --json (repaired identity)"
     yield valid, [dict(workflows.file_cases())[valid]]
@@ -74,6 +97,7 @@ def cases(producer=""):
                                     {"identity.gilt": "fn identity(x:u8)->u8 {x}\n"}, ("web", "wasm"), "c")]
     yield from record_cases()
     yield from enum_cases()
+    yield from named_checks()
     yield from native_cases()
     reviewed = workflows.reviewed(producer)
     for name in ("check FILE", "test FILE", "unknown edition or CLI version",

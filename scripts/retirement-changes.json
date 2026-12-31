@@ -202,6 +202,13 @@
       "kind": "compatibility",
       "need": "Create and check schema 2 file baselines so an edit cannot replace a helper used by a reviewed contract.",
       "test": "scripts/test_self_host.py:test_pinned_file_review"
+    },
+    {
+      "before": "3a666938e7968636de1a8ded14afcfbf1cce173a26b644d54d7fb09f1c577c15",
+      "after": "ea24f8c7a3fcd9d0174b8810ac170f2d1e3b445769025747ea6b4cfe8ce906ff",
+      "kind": "compatibility",
+      "need": "Enumerate record fields and enum payloads in declaration order. Preserve the exhaustive input limit and report the first failing value.",
+      "test": "scripts/test_self_host.py:test_named_exhaustive_inputs"
     }
   ]
 }

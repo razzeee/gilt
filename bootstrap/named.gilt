@@ -131,6 +131,7 @@ program {
     let begin[];
     let count[];
     let height[];
+    let domain[];
     let types = 16;
     let functions = 0;
     let function[];
@@ -335,6 +336,16 @@ program {
             t = t+1;
         }
         let depth = 1;
+        domain[0] = 1;
+        if exhaustive {
+            t = 1;
+            while t <= 9 {
+                if t == 5 || t == 9 { domain[t] = maximum; }
+                else { domain[t] = (cap[t]+1)*(1+(t >= 6)); }
+                write("16 "); write(t); write(" "); write(domain[t]); print(" 0 0");
+                t = t+1;
+            }
+        }
         width[1] = 1; width[2] = 1; width[5] = 1;
         let pending = 1;
         while pending && depth <= 128 {
@@ -351,6 +362,28 @@ program {
                     }
                     if ready {
                         height[t] = depth;
+                        if exhaustive {
+                            let cardinality = 1-tagged[t];
+                            j = begin[t];
+                            while j < begin[t]+count[t] {
+                                let choices = domain[member_type[j]];
+                                if tagged[t] {
+                                    if cardinality > maximum-choices { cardinality = maximum; } else { cardinality = cardinality+choices; }
+                                } else {
+                                    if cardinality > maximum/choices { cardinality = maximum; } else { cardinality = cardinality*choices; }
+                                }
+                                j = j+1;
+                            }
+                            domain[t] = cardinality;
+                            write("16 "); write(t); emit(32); write(cardinality); emit(32); write(tagged[t]); emit(32); print(count[t]);
+                            write("17 "); write(first[label[t]]); emit(32); write(last[label[t]]); print(" 0 0");
+                            j = begin[t];
+                            while j < begin[t]+count[t] {
+                                write("18 "); write(member_type[j]); emit(32); write(first[member[j]]); emit(32);
+                                write(last[member[j]]); emit(32); print(variant[j]);
+                                j = j+1;
+                            }
+                        }
                         if native {
                             j = begin[t];
                             while j < begin[t]+count[t] {
@@ -936,8 +969,10 @@ program {
                 }
                 let i = offset[f];
                 while i < offset[f+1] {
-                    write("9 "); write(cap[param_type[i]]); emit(32);
-                    if exhaustive && param_type[i] >= 16 { write(maximum); } else { write(0); }
+                    if exhaustive && param_type[i] >= 16 {
+                        write("19 "); write(param_type[i]); print(" 0 0 0");
+                    }
+                    write("9 "); write(cap[param_type[i]]); write(" 0");
                     emit(32); write(first[param[i]]); write(" "); print(last[param[i]]);
                     i = i+1;
                 }

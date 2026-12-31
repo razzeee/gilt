@@ -47,6 +47,20 @@ program {
     let row[5];
     let field_slot[];
     let concrete = arg_is(3,"named");
+    let domain[];
+    let tagged[];
+    let arity[];
+    let layout[];
+    let type_start[];
+    let type_end[];
+    let member_type[];
+    let member_start[];
+    let member_end[];
+    let variant[];
+    let members = 0;
+    let current_type = 0;
+    let param_type[];
+    domain[0] = 1;
     lines(2) {
         let i = 0;
         let j = 0;
@@ -59,6 +73,25 @@ program {
             j = j+1;
         }
         let code = row[0];
+        if code == 16 {
+            current_type = row[1];
+            domain[current_type] = row[2];
+            tagged[current_type] = row[3];
+            arity[current_type] = row[4];
+            layout[current_type] = members;
+        }
+        if code == 17 {
+            type_start[current_type] = row[1];
+            type_end[current_type] = row[2];
+        }
+        if code == 18 {
+            member_type[members] = row[1];
+            member_start[members] = row[2];
+            member_end[members] = row[3];
+            variant[members] = row[4];
+            members = members+1;
+        }
+        if code == 19 { param_type[params] = row[1]; }
         if code == 15 {
             assert(concrete);
             while i < length { emit(byte(i)); i = i+1; }
@@ -109,7 +142,7 @@ program {
                         next[root] = root+row[1];
                         lo[root] = row[2];
                         hi[root] = row[3];
-                    } else { if code != 11 && code != 12 && code != 13 && code != 14 && code != 15 {
+                    } else { if code < 11 || code > 19 {
                         op[nodes] = code;
                         owner[nodes] = f;
                         operand[nodes] = row[1];
@@ -347,15 +380,31 @@ program {
     let frame = confirm || exhaustive;
     let literals = strings;
     let literal_points = point_count;
+    let root_input[];
+    let input_type[];
+    let input_index[];
+    let input_start[];
+    let input_count[];
+    let input_value[];
+    let input_sign[];
+    let input_case[];
+    let saved_inputs = 0;
+    let widest = 0;
     while passed < count {
         strings = literals;
         point_count = literal_points;
         let test = tests[passed];
         let selected = 1;
         let enumerate = exhaustive && passed < targets_count;
+        let inputs = saved_inputs;
         let named = (project || file_tests) && passed >= targets_count;
         if exhaustive { test = targets[passed]; }
         if enumerate {
+            if current_type {
+                let i = 0;
+                while i <= widest { records[i] = 0; i = i+1; }
+                allocated = 1;
+            }
             degree[nodes] = degree[test];
             let p = operand[test];
             let remaining = iteration;
@@ -371,6 +420,7 @@ program {
                     if second[p] { radix = radix+second[p]+1; }
                 }
                 let optional_byte = bound[p] == 0 && second[p] == 255;
+                if param_type[p] { radix = domain[param_type[p]]; }
                 if second[p] && optional_byte == 0 { unsupported[test] = 1; }
                 if radix == 0 || total > maximum/radix {
                     total = maximum;
@@ -386,9 +436,92 @@ program {
                     }
                     arg_tag[p] = optional_byte && input[p] != 0;
                     arg_value[p] = input[p]-arg_tag[p];
+                    if param_type[p] && total <= 65536 {
+                        let node = inputs;
+                        root_input[p] = node;
+                        input_type[node] = param_type[p];
+                        input_index[node] = input[p];
+                        inputs = inputs+1;
+                        while node < inputs {
+                            let t = input_type[node];
+                            let index = input_index[node];
+                            let j = layout[t];
+                            let end_at = j+arity[t];
+                            if tagged[t] {
+                                while index >= domain[member_type[j]] {
+                                    index = index-domain[member_type[j]];
+                                    j = j+1;
+                                }
+                                input_case[node] = j;
+                                end_at = j+1;
+                            }
+                            input_start[node] = inputs;
+                            input_count[node] = end_at-j;
+                            while j < end_at {
+                                assert(inputs-root_input[p] < 50000);
+                                let u = member_type[j];
+                                input_type[inputs] = u;
+                                input_index[inputs] = index%domain[u];
+                                index = index/domain[u];
+                                inputs = inputs+1;
+                                j = j+1;
+                            }
+                            node = node+1;
+                        }
+                        while node > root_input[p] {
+                            node = node-1;
+                            let t = input_type[node];
+                            input_sign[node] = 0;
+                            if t < 16 {
+                                let x = input_index[node];
+                                if t >= 6 {
+                                    let middle = domain[t]/2;
+                                    input_sign[node] = x < middle;
+                                    if x < middle { x = middle-x; } else { x = x-middle; }
+                                }
+                                input_value[node] = x;
+                            } else {
+                                let slots = input_count[node];
+                                if slots > widest { widest = slots; }
+                                let prior = records[slots];
+                                let same = 0;
+                                let kind = 0;
+                                if tagged[t] { kind = input_case[node]-layout[t]+1; }
+                                while prior && same == 0 {
+                                    let k = 0;
+                                    same = 1;
+                                    while k < slots && same {
+                                        let item = input_start[node]+k;
+                                        let at = prior+k+1;
+                                        same = fields[at] == input_value[item] && signs[at] == input_sign[item] && tags[at] == kind;
+                                        k = k+1;
+                                    }
+                                    if same == 0 { prior = fields[prior]; }
+                                }
+                                if prior == 0 {
+                                    prior = allocated;
+                                    allocated = allocated+slots+1;
+                                    fields[prior] = records[slots];
+                                    records[slots] = prior;
+                                    let k = 0;
+                                    while k < slots {
+                                        let item = input_start[node]+k;
+                                        let at = prior+k+1;
+                                        fields[at] = input_value[item];
+                                        signs[at] = input_sign[item];
+                                        tags[at] = kind;
+                                        k = k+1;
+                                    }
+                                }
+                                input_value[node] = prior;
+                            }
+                        }
+                        arg_value[p] = input_value[node];
+                    }
                     let slot = nodes+1+(p-operand[test]);
                     value[slot] = arg_value[p];
                     tag[slot] = arg_tag[p];
+                    minus[slot] = arg_minus[p];
                 }
                 p = p+1;
             }
@@ -525,6 +658,7 @@ program {
                             id = 1;
                         }
                         allocated = allocated+id+1;
+                        if id > widest { widest = id; }
                         let j = 0;
                         if code == 280 && degree[n] && field_slot[a+degree[n]-1] == 0 {
                             let original = value[a+degree[n]-1];
@@ -1018,6 +1152,7 @@ program {
             }
             passed = passed+1;
             iteration = 0;
+            if issues[test] > 2 { saved_inputs = inputs; }
         }
     }
     if project == 0 && frame == 0 { write("examples passed: "); print(passed); }
@@ -1400,7 +1535,59 @@ program {
                         let i = param_start[p];
                         while i < param_stop[p] { emit(data[i]); i = i+1; }
                         emit(34); write(":");
-                        if second[p] {
+                        if param_type[p] {
+                            let level = 1;
+                            stack[1] = root_input[p];
+                            cursor[1] = 0;
+                            while level {
+                                let node = stack[level];
+                                let t = input_type[node];
+                                let k = cursor[level];
+                                if t < 16 {
+                                    if t == 0 { write("null"); }
+                                    if t == 1 { if input_value[node] { write("true"); } else { write("false"); } }
+                                    if t > 1 { if input_sign[node] { emit(45); } write(input_value[node]); }
+                                    level = level-1;
+                                } else {
+                                    if k == 0 {
+                                        emit(123); emit(34);
+                                        if tagged[t] { write("case"); } else { write("fields"); }
+                                        emit(34); emit(58);
+                                        if tagged[t] == 0 { emit(123); }
+                                    }
+                                    if k == input_count[node] {
+                                        if tagged[t] == 0 {
+                                            write("},"); emit(34); write("record"); emit(34); emit(58); emit(34);
+                                            let q = type_start[t];
+                                            while q < type_end[t] { emit(data[q]); q = q+1; }
+                                            emit(34);
+                                        }
+                                        emit(125);
+                                        level = level-1;
+                                    } else {
+                                        let m = layout[t]+k;
+                                        if tagged[t] { m = input_case[node]; }
+                                        if k { emit(44); }
+                                        emit(34);
+                                        if variant[m] {
+                                            let divisor = 1;
+                                            while variant[m]/divisor > 255 { divisor = divisor*256; }
+                                            while divisor { emit(variant[m]/divisor%256); divisor = divisor/256; }
+                                        } else {
+                                            let q = member_start[m];
+                                            while q < member_end[m] { emit(data[q]); q = q+1; }
+                                        }
+                                        emit(34);
+                                        if tagged[t] { emit(44); emit(34); write("payload"); emit(34); }
+                                        emit(58);
+                                        cursor[level] = k+1;
+                                        level = level+1;
+                                        stack[level] = input_start[node]+k;
+                                        cursor[level] = 0;
+                                    }
+                                }
+                            }
+                        } else { if second[p] {
                             write("{"); emit(34); write("case"); emit(34); write(":"); emit(34);
                             if input[p] { write("Some"); } else { write("None"); }
                             emit(34); write(","); emit(34); write("payload"); emit(34); write(":");
@@ -1408,7 +1595,7 @@ program {
                             write("}");
                         } else { if bound[p] == 1 {
                             if input[p] { write("true"); } else { write("false"); }
-                        } else { if input_minus[p] { write("-"); } write(input[p]); } }
+                        } else { if input_minus[p] { write("-"); } write(input[p]); } } }
                         p = p+1;
                     }
                     write("}");

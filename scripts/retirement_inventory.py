@@ -250,6 +250,7 @@ ADDITIONAL_CHECKS = {
         "test_versioned_protected_dependencies": "required",
         "test_versioned_pinned_review": "required",
         "test_pinned_file_review": "required",
+        "test_named_exhaustive_inputs": "required",
         "test_versioned_pinned_bindings": "required",
         "test_versioned_pinned_constructor": "required",
         "test_versioned_pinned_integer_types": "required",

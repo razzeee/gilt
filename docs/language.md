@@ -677,11 +677,11 @@ function and run the two examples. Use `gilt prove` for contracts over
 matched payloads, including nested records. Native ABI v1 and workspace
 imports do not support named enums.
 
-Run `stage/gilt-driver samples examples/inventory-error.gilt` with the
+Run `stage/gilt-driver test examples/inventory-error.gilt` with the
 standalone compiler. The two examples distinguish cases with equal payloads
-and check that division in an unselected arm never runs. This command
-does not enumerate inputs. Use the production compiler for exhaustive
-checks over named enums. For a standalone inline proof with Z3, run
+and check that division in an unselected arm never runs. The command
+also checks 513 inputs per function. Use `samples` to run only the
+examples. For a standalone inline proof with Z3, run
 `stage/gilt-driver prove examples/inventory-adjust.gilt --baseline
 examples/inventory-adjust.contracts.json --json`. The six solver checks
 cover admission and safety for each of the three functions. For a
