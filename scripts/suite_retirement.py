@@ -94,6 +94,12 @@ def discovery(path, revision, output, comparison):
     if report.get("revision") != revision:
         reasons.append("selected revision differs from full discovery")
     if not reasons:
+        skipped = {row["id"].partition(" (")[0] for row in report["skips"]}
+        for case in retirement_inventory.ADDITIONAL_CHECKS["scripts/test_self_host.py"]:
+            name = f"test_self_host.SelfHost.{case}"
+            if report["selection"].count(name) != 1 or name in skipped:
+                reasons.append(f"missing successful run of {name}")
+    if not reasons:
         return result("passed", "Local full discovery matches the exact revision and inputs")
     if report.get("tests") == "failed" or report.get("coverage") == "failed":
         status = "failed"
@@ -103,6 +109,15 @@ def discovery(path, revision, output, comparison):
     else:
         status = "incomplete"
     return result(status, ", ".join(reasons))
+
+
+def decision(requirements):
+    freeze = retirement_inventory.FREEZE
+    requirements = {
+        **requirements,
+        "freeze": result("incomplete", f"Unresolved compiler freeze at {freeze['revision']}: {freeze['feature']}"),
+    }
+    return dict(requirements=requirements, ready=all(row["status"] == "passed" for row in requirements.values()))
 
 
 def readiness(args, output, comparison):
@@ -130,7 +145,7 @@ def readiness(args, output, comparison):
         requirements["inventory"] = result("failed", error.strerror if isinstance(error, OSError) else str(error))
         requirements["parity"] = result("incomplete", "Cannot establish production scope")
     else:
-        scope = {key: inventory[key] for key in ("baseline", "commands", "dependencies")}
+        scope = {key: inventory[key] for key in ("baseline", "commands", "dependencies", "freeze", "additional_checks")}
         requirements["inventory"] = result("passed", "Validated frozen production inventory")
         gaps = []
         for name, row in scope["dependencies"].items():
@@ -140,5 +155,4 @@ def readiness(args, output, comparison):
     for name, row in retirement_inventory.DEPENDENCIES.items():
         if name.startswith(("linux-", "macos-", "windows-")):
             requirements[f"native/{name}"] = result("missing", row["check"])
-    return dict(revision=args.revision, requirements=requirements, artifacts_sha256=artifacts, scope=scope,
-                ready=all(row["status"] == "passed" for row in requirements.values()))
+    return dict(revision=args.revision, artifacts_sha256=artifacts, scope=scope, **decision(requirements))
