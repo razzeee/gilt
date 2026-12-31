@@ -316,7 +316,7 @@
       "limits": "Default. Run examples at startup. Only this route builds string labels. C callers must satisfy preconditions."
     },
     "native exe llvm": {
-      "requires": ["Clang 15 or newer", "linker"],
+      "requires": ["Clang 15 or newer", "ld.bfd"],
       "limits": "Up to 256 unary bool or u8 functions returning their input or a literal of the same type. No requires or decreases. Check startup with empty input."
     },
     "native exe direct": {
@@ -336,7 +336,7 @@
       "limits": "Same functions as native staticlib direct. Load libprogram.so and check gilt_abi_version() == 1 before calling gilt_v1_*. No execution."
     },
     "native sharedlib llvm": {
-      "requires": ["Clang 15 or newer", "linker"],
+      "requires": ["Clang 15 or newer", "ld.bfd"],
       "limits": "Option or Result identities with bool, u8 or u64 payloads. No requires or decreases. Check gilt_abi_version() == 1 before calling gilt_v1_*. No execution."
     },
     "native sharedlib c": {

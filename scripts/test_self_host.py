@@ -103,6 +103,8 @@ int main(void) {
     return gilt_v1_reply(wide,&out) || memcmp(&out,&wide,16);
 }
 """)
+        self.assertFalse((self.out / "program.c").exists())
+        self.assertTrue((self.out / "program.ll").is_file())
 
     def check_shared_client(self, backend, symbols, client):
         args = (self.tool, "build", self.source, "--baseline", self.trusted, "--backend",
@@ -2299,7 +2301,8 @@ fn check(x:u64)->u64
                 self.assertFalse(list(self.work.iterdir()))
         listing = run(driver, "build", "--list-targets", env=env, check=True).stdout
         for row in ("verification missing absent-z3", "native exe c missing absent cc",
-                    "native exe llvm missing clang", "native sharedlib llvm missing clang",
+                    "native exe llvm missing clang, missing ld.bfd",
+                    "native sharedlib llvm missing clang, missing ld.bfd",
                     "native sharedlib c missing absent cc",
                     "native exe direct available x86_64-linux", "web exe unsupported",
                     "web module javascript missing node", "wasm module c missing clang, missing wasm-ld, missing node"):

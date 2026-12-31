@@ -304,8 +304,8 @@ native object direct available x86_64-linux-sysv-gilt-v1
 native staticlib direct available x86_64-linux-sysv-gilt-v1
 native sharedlib direct available ld
 native sharedlib c available gcc
-native exe llvm available clang
-native sharedlib llvm available clang
+native exe llvm available clang, available ld.bfd
+native sharedlib llvm available clang, available ld.bfd
 native module unsupported
 web module javascript available node
 web exe unsupported

@@ -193,7 +193,7 @@ The standalone formatter refuses files with comments.
 - On Linux x86-64, use `--emit staticlib` for one or more functions
   that meet the direct object restrictions. Include `program.h` and
   link `libprogram.a` after the caller objects.
-- Use `build --backend llvm` with Clang 15 or newer for up to 256 unary
+- Use `build --backend llvm` with `ld.bfd` and Clang 15 or newer for up to 256 unary
   `bool` or `u8` functions that return their input or a literal of the same
   type. For a C shared library of these functions, use `--backend c --emit
   sharedlib`. Call `gilt_c_v1_*` with a `uint64_t` and a `uint64_t *`.

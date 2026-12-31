@@ -145,6 +145,14 @@
       "tool": "linux-x86_64",
       "need": "Declare the Linux x86-64 target in LLVM modules so Clang can link them without overriding the target. Recompile the published IR with target override warnings treated as errors.",
       "test": "scripts/test_self_host.py:test_native_llvm_executable"
+    },
+    {
+      "before": "0da5906af50ddd2bbe1251b82251f8e8392e6fdba045ae0ff0a26fc83b69f1b4",
+      "after": "d0884badce60013c3e91fdf446e0cb5cf59b61856e32337b588a673b7fc5793a",
+      "kind": "correctness",
+      "tool": "linux-x86_64",
+      "need": "Link LLVM output through standard output with ld.bfd because a linker can close the driver's extra file descriptor. Require successful compilation and a nonempty binary, then check the tagged output with an independent C caller.",
+      "test": "scripts/test_self_host.py:test_native_llvm_sharedlib"
     }
   ]
 }

@@ -929,9 +929,9 @@ program {
             }
             if arg_is(1,"objects") { print("execute compiled 4 9 30 18 - ld -shared --whole-archive @input -o @artifact"); }
             if arg_is(1,"llvmSource") {
-                write("execute compiled 3 9 30 18 - clang --target=x86_64-linux-gnu -O2 ");
+                write("produce compiled 3 18 30 - clang --target=x86_64-linux-gnu -fuse-ld=bfd -O2 ");
                 if object { write("-shared -fPIC "); }
-                print("-x ir - -o @artifact");
+                print("-x ir - -o /proc/self/fd/1");
             }
         }
         if direct && object == 0 && ok {

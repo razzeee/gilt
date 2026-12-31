@@ -441,8 +441,8 @@ def check_requirements(data):
         "--require-translation-validation":
             ["GILT_TRANSLATION_CHECKER pointing to an absolute path to an independent checker"],
         "native exe c": ["CC or GCC", "assembler", "linker"],
-        "native exe llvm": ["Clang 15 or newer", "linker"],
-        "native sharedlib llvm": ["Clang 15 or newer", "linker"],
+        "native exe llvm": ["Clang 15 or newer", "ld.bfd"],
+        "native sharedlib llvm": ["Clang 15 or newer", "ld.bfd"],
         "native sharedlib c": ["CC or GCC", "assembler", "linker"],
         "native sharedlib direct": ["ld"],
         "web module javascript": ["Node.js"],

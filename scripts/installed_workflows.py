@@ -456,8 +456,8 @@ web module javascript missing node
 web exe unsupported
 wasm module c missing clang, missing wasm-ld, missing node
 native sharedlib direct missing ld
-native exe llvm missing clang
-native sharedlib llvm missing clang
+native exe llvm missing clang, missing ld.bfd
+native sharedlib llvm missing clang, missing ld.bfd
 native sharedlib c missing missing-cc
 wasm exe unsupported
 """

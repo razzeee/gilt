@@ -2542,7 +2542,7 @@ the compiler publishes none of the libraries.
 
 On Linux x86-64, the standalone driver can build up to 256 functions
 that take one `u8` or `bool` and return the input or a literal of the
-same type. Install Clang 15 or newer and omit `requires` and `decreases`.
+same type. Install Clang 15 or newer and `ld.bfd`. Omit `requires` and `decreases`.
 
 ```sh
 echo 'fn echo(x: u8) -> u8 ensures result == x; { x }' > echo.gilt
