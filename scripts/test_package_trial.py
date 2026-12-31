@@ -56,6 +56,22 @@ class TrialInventory(unittest.TestCase):
             (root / "baseline").write_bytes(b"debug=/home/builder/checkout")
             with self.assertRaisesRegex(SystemExit, "baseline: machine path"):
                 package_trial.check_paths(root / "baseline")
+            source = b'print("-x ir - -o /proc/self/fd/1");'
+            binary = (b"-x ir - -o /proc" + bytes.fromhex("660f6f05e8ffffff488dbc24503500004889de48b8")
+                      + b"/self/fd" + bytes.fromhex("488984246035000066c7842468350000")
+                      + b"/1" + bytes.fromhex("c684246a350000000f29842450350000"))
+            for name, data in (("driver.gilt", source), ("driver", binary)):
+                path = root / name
+                path.write_bytes(data)
+                package_trial.check_paths(path)
+                for bad in (data.replace(b"/1", b"/2"), data.replace(b"/proc", b"/user"),
+                            data.replace(b"/1", b"/10"), data + b"\0/self/fd"):
+                    path.write_bytes(bad)
+                    with self.assertRaisesRegex(SystemExit, "machine path"):
+                        package_trial.check_paths(path)
+                (root / "baseline").write_bytes(data)
+                with self.assertRaisesRegex(SystemExit, "machine path"):
+                    package_trial.check_paths(root / "baseline")
 
 
 @unittest.skipUnless(os.environ.get("GILT_TEST_PACKAGE"), "requires two C builds")

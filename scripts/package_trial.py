@@ -60,6 +60,24 @@ def build(work, root):
     }
 
 
+def llvm_stdout_argument(data, start):
+    load = start - 21
+    if load < 0 or not data.startswith(bytes.fromhex("660f6f05"), load):
+        return False
+    prefix = load + 8 + int.from_bytes(data[load + 4:load + 8], "little", signed=True)
+    if prefix < 0 or not data.startswith(b"-x ir - -o /proc", prefix):
+        return False
+    stack = int.from_bytes(data[start - 9:start - 5], "little")
+    if stack > 0xffffffff - 26:
+        return False
+    return data.startswith(
+        bytes.fromhex("488dbc24") + stack.to_bytes(4, "little") + bytes.fromhex("4889de48b8")
+        + b"/self/fd" + bytes.fromhex("48898424") + (stack + 16).to_bytes(4, "little")
+        + bytes.fromhex("66c78424") + (stack + 24).to_bytes(4, "little") + b"/1"
+        + bytes.fromhex("c68424") + (stack + 26).to_bytes(4, "little") + b"\0"
+        + bytes.fromhex("0f298424") + stack.to_bytes(4, "little"), load + 8)
+
+
 def check_paths(path):
     data = path.read_bytes()
     for prefix in (os.fsencode(ROOT), os.fsencode(path.parent), b"/home/", b"/tmp/", b"/mnt/",
@@ -69,6 +87,11 @@ def check_paths(path):
             reject_path(path.name, data, "prefix", offset)
     for match in ABSOLUTE_PATH.finditer(data):
         start = match.start("path")
+        if (path.name == "driver.gilt" and data.endswith(b'"-x ir - -o ', 0, start)
+                and data.startswith(b'/proc/self/fd/1"', start)):
+            continue
+        if path.name == "driver" and llvm_stdout_argument(data, start):
+            continue
         if not re.match(rb"/(?:proc/self/(?:exe|fd(?:/%d)?)|dev/null|lib64/ld-linux-x86-64\.so\.2)"
                         rb"(?=\. |[^\w./-]|$)", data[start:]):
             reject_path(path.name, data, "absolute", start)
