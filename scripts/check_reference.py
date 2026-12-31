@@ -154,6 +154,8 @@ def failure(role, step, row, contract):
         outcome = getattr(step, "outcome", "build")
         code = {"invalid": 1, "fault": 1 if role == "production" else 2}.get(outcome, 0)
         if not code:
+            if not detail and row.get("exit") and "results" not in row and row.get("stderr"):
+                detail = f"stderr: {row['stderr']!r}"
             output = "0\n1\n" if outcome == "replay" else OUTPUT
             if not detail and outcome in ("translation", "replay"):
                 actual = row.get("results", {}).get("native", "")
