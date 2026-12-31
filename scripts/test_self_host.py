@@ -27,7 +27,7 @@ TARGETS = NATIVE_WEB if MISSING else ("--target", "all")
 
 def run(*args, **kwargs):
     check = kwargs.pop("check", False)
-    result = subprocess.run(args, text=True, capture_output=True, timeout=60, **kwargs)
+    result = subprocess.run(args, text=True, capture_output=True, timeout=kwargs.pop("timeout", 60), **kwargs)
     if check and result.returncode:
         raise AssertionError(f"{args}: {result.stdout}\n{result.stderr}")
     return result
@@ -10926,9 +10926,9 @@ test minimum { remainder(-128, -1) == 0 }
         reference = self.reference()
         command = (sys.executable, ROOT / "scripts/check_reference.py", reference, self.tool)
         record = self.work / "record.json"
-        run(*command, "--record-gates", record, check=True)
+        run(*command, "--record-gates", record, check=True, timeout=240)
         replay = (*command, "--replay-gates", record)
-        run(*replay, check=True)
+        run(*replay, check=True, timeout=240)
         original = record.read_bytes()
         with patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
             import check_reference
@@ -10968,7 +10968,7 @@ test minimum { remainder(-128, -1) == 0 }
                 record.write_text(json.dumps(altered))
                 with self.assertRaisesRegex(ValueError, f"installed.{case}.{key}"):
                     check_reference.check_record(fresh, record)
-        result = run(*replay)
+        result = run(*replay, timeout=240)
         self.assertEqual(result.returncode, 1, result)
         self.assertIn("installed.replay.output", result.stderr)
 

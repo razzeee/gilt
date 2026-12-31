@@ -61,7 +61,7 @@ def native_cases():
             yield command, [Build(command, files, ("native",), backend, runtime_outputs=outputs)]
 
 
-def shared():
+def shared(pinned):
     for label, flags in (
         ("build FILE", ""), ("build FILE --baseline FILE", ""), ("build FILE --out DIR", ""),
         ("build FILE --backend BACKEND", " --backend direct"), ("build FILE --emit KIND", " --emit exe"),
@@ -73,7 +73,7 @@ def shared():
     ):
         targets = tuple(name for name in ("native", "web") if "--target "+name in flags) or ("native",)
         case = Build(BUILD+flags+" --out app", SHARED, targets, "direct" if "direct" in flags else "c",
-                     pinned_web="web" in targets)
+                     pinned_web=pinned and "web" in targets)
         yield label, case
     for flag in ("", " --backend c", " --backend direct", " --out DIR"):
         command = "runtime inc.gilt" + (flag if "backend" in flag else "") + " --out app"
@@ -124,8 +124,8 @@ def cases():
         yield entry, Build(f"build {SOURCE} {flags} --out app", FILES, targets, "c")
 
 
-def web_caller(role, runtime=False):
-    kind, argument = ("bigint", "BigInt(i)") if role == "production" and not runtime else ("number", "i")
+def web_caller(*, pinned):
+    kind, argument = ("bigint", "BigInt(i)") if pinned else ("number", "i")
     return ["node", "--input-type=module", "-e",
             "import {identity} from './program.mjs';"
             f"for(let i=0;i<256;i++){{const y=identity({argument});"
@@ -155,12 +155,12 @@ def checked_output(out, target, env, args, data, timeout):
     return result["stdout"]
 
 
-def execute(out, target, env, role="installed", runtime=False):
+def execute(out, target, env, *, pinned=False):
     if target == "native":
         args = ["./program"]
         data = "".join(f"0 {i}\n" for i in range(256))
     elif target == "web":
-        args, data = web_caller(role, runtime), ""
+        args, data = web_caller(pinned=pinned), ""
     else:
         script = ("import {readFileSync} from 'node:fs';import assert from 'node:assert/strict';"
                   "const {instance}=await WebAssembly.instantiate(readFileSync('program.wasm'));"
@@ -189,7 +189,7 @@ def observe(root, case, env, role="installed", boolean=None):
     evidence = {}
     results = {}
     if case.pinned_web:
-        evidence["pinned_consumer"] = run_consumer(out, env, web_caller("production"), "", 30)
+        evidence["pinned_consumer"] = run_consumer(out, env, web_caller(pinned=True), "", 30)
     runtime = case.command.startswith("runtime ")
     if runtime and "native" in case.targets:
         for value, _ in case.runtime_outputs:
@@ -204,7 +204,7 @@ def observe(root, case, env, role="installed", boolean=None):
                 elif case.pinned_web and role == "production" and target == "web":
                     results[target] = evidence["pinned_consumer"]["stdout"]
                 else:
-                    results[target] = execute(out, target, env, role, runtime)
+                    results[target] = execute(out, target, env)
             except ConsumerFailure as error:
                 evidence["error"] = str(error)
                 evidence["failed_consumer"] = dict(error.details, cwd=str(out.relative_to(root)))
@@ -297,7 +297,7 @@ def shared_manifest(row, case, role):
 
 def pinned_matches(row):
     return row.get("pinned_consumer") == {
-        "argv": web_caller("production"), "exit": 0, "stdout": OUTPUT, "stderr": ""}
+        "argv": web_caller(pinned=True), "exit": 0, "stdout": OUTPUT, "stderr": ""}
 
 
 def runtime_failure(results, outputs=INCREMENT):

@@ -590,19 +590,19 @@ fi
             for role, kind in (("production", "bigint"), ("installed", "number")):
                 module = root / "program.mjs"
                 module.write_text(f"export function identity(x) {{if(typeof x !== '{kind}') throw Error();return x}}")
-                self.assertEqual(comparison.installed_builds.execute(root, "web", None, role),
+                self.assertEqual(comparison.installed_builds.execute(root, "web", None, pinned=role == "production"),
                                  "".join(f"{i}\n" for i in range(256)))
                 cast = "Number" if kind == "bigint" else "BigInt"
                 module.write_text(f"export function identity(x) {{return {cast}(x)}}")
                 with self.assertRaises(ValueError):
-                    comparison.installed_builds.execute(root, "web", None, role)
+                    comparison.installed_builds.execute(root, "web", None, pinned=role == "production")
 
     def test_failed_byte_consumer_keeps_earlier_results_and_replay_command(self):
         import shutil
         if not shutil.which("node"):
             self.skipTest("requires Node")
         workflows = comparison.installed_workflows
-        case = workflows.reviewed()["build FILE --target TARGET ..."][1][-1]
+        case = workflows.reviewed(workflows.PRODUCTION_SHA256)["build FILE --target TARGET ..."][1][-1]
         with tempfile.TemporaryDirectory() as work:
             root = Path(work)
             out = root / "app"
@@ -633,7 +633,7 @@ fi
             self.skipTest("requires Node")
         workflows = comparison.installed_workflows
         for entry in ("web module javascript", "build FILE --target TARGET", "build FILE --target TARGET ..."):
-            case = workflows.reviewed()[entry][1][-1]
+            case = workflows.reviewed(workflows.PRODUCTION_SHA256)[entry][1][-1]
             with tempfile.TemporaryDirectory() as work:
                 root = Path(work)
                 out = root / "app"
@@ -659,6 +659,11 @@ fi
                 self.assertEqual(pinned["exit"], 0)
                 self.assertNotEqual(installed["exit"], 0)
                 self.assertIn("pinned_consumer", workflows.differences(rows, [case])[0]["fields"])
+                current = workflows.reviewed("b" * 64)[entry][1][-1]
+                for role in ("production", "installed"):
+                    row = comparison.installed_builds.observe(root, current, None, role)
+                    self.assertEqual(row["results"]["web"], "".join(f"{i}\n" for i in range(256)))
+                    self.assertNotIn("pinned_consumer", row)
 
     def test_both_compilers_require_the_postcondition_hint(self):
         for entry in ("check FILE", "test FILE", "samples FILE"):

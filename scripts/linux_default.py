@@ -196,7 +196,7 @@ def workflow_binary(row, step, tool, stages, parent):
         if step.pinned_web:
             extra.add("pinned_consumer")
             check_process(row.get("pinned_consumer", {}),
-                          comparison.installed_builds.web_caller("production"))
+                          comparison.installed_builds.web_caller(pinned=True))
     if inputs != expected:
         raise ValueError("Inconsistent workflow inputs")
     check_process(row, [row["argv"][0], *workflows.command_for(step, tool).split()], extra)

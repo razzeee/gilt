@@ -735,7 +735,7 @@ def reviewed(producer=""):
     cases.update((label, ("standalone", steps)) for label, steps in package_cases())
     cases.update(invalid_builds())
     cases.update(installed_proofs.cases(Step))
-    for label, build in installed_builds.shared():
+    for label, build in installed_builds.shared(producer == PRODUCTION_SHA256):
         group = "production" if label.startswith(("build", "runtime")) else "targets"
         cases[label] = (group, shared_steps(build))
     cases.update(installed_gates.cases(producer))
