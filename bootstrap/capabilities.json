@@ -113,7 +113,43 @@
       "formats": ["human", "json", "jsonl"],
       "requires": [],
       "proof": "types only",
-      "limits": "Report the selected file, selection or project and list the skipped checks. Only check supports CLI version 2."
+      "limits": "Report the selected file, selection or project and list the skipped checks."
+    },
+    "--cli-version 2 prove [PATH]": {
+      "formats": ["human", "json", "jsonl"],
+      "requires": ["Z3"],
+      "proof": "inline symbolic proof",
+      "limits": "Skip examples and baseline checks. An incomplete proof exits 3."
+    },
+    "--cli-version 2 exhaustive [PATH]": {
+      "formats": ["human", "json", "jsonl"],
+      "requires": [],
+      "proof": "exhaustive",
+      "limits": "Skip examples. Domains above 65536 inputs leave verification incomplete."
+    },
+    "exhaustive [PATH]": {
+      "formats": ["human", "json", "jsonl"],
+      "requires": [],
+      "proof": "exhaustive",
+      "limits": "Skip examples. Domains above 65536 inputs leave verification incomplete."
+    },
+    "--cli-version 2 test [PATH]": {
+      "formats": ["human", "json", "jsonl"],
+      "requires": [],
+      "proof": "examples only",
+      "limits": "Select source and independent examples with --filter or --exact. Use --examples for one file without configured examples."
+    },
+    "--cli-version 2 build [PATH]": {
+      "formats": ["human", "json", "jsonl"],
+      "requires": ["Z3", "sha256sum", "selected build tools"],
+      "proof": "source proof against reviewed contracts",
+      "limits": "Require --out and a new directory. Use --baseline for a file and the contract map for projects."
+    },
+    "--cli-version 2 verify [PATH]": {
+      "formats": ["human", "json", "jsonl"],
+      "requires": ["Z3", "Git"],
+      "proof": "protected project verification",
+      "limits": "Require --trusted-ref and exact contracts. Protected builds require replay or direct executable validation. No compatibility proofs, contract dependencies or induction."
     },
     "test [PATH]": {
       "formats": ["human", "json", "jsonl"],
@@ -361,7 +397,7 @@
     "all --emit sharedlib": ["native sharedlib direct"]
   },
   "unsupported": {
-    "unsupported-command": ["help", "explain", "exhaustive", "bench", "lint", "doc", "induction", "contract-alternatives", "contract-compare", "contract-quality", "chunk", "merge", "bench-workflow", "native-check", "validate-translation", "store", "audit", "history", "--cli-version 2 prove", "--cli-version 2 exhaustive", "--cli-version 2 test", "--cli-version 2 build", "--cli-version 2 verify"],
+    "unsupported-command": ["help", "explain", "bench", "lint", "doc", "induction", "contract-alternatives", "contract-compare", "contract-quality", "chunk", "merge", "bench-workflow", "native-check", "validate-translation", "store", "audit", "history"],
     "unsupported-option": ["fmt --diff", "build --view", "test --examples", "samples --json", "baseline --json", "runtime --json", "obligation --out", "verify --changed-since", "verify --reviewed-comments"],
     "unsupported-target": ["both", "linux-x86_64", "linux-arm64", "macos-arm64", "macos-x86_64", "windows-arm64", "windows-x86_64"],
     "unsupported-backend": ["runtime llvm", "web with explicit backend", "wasm with explicit backend", "native object c", "native staticlib c", "native object llvm", "native staticlib llvm"],

@@ -237,6 +237,14 @@ ADDITIONAL_CHECKS = {
         "test_native_c_sharedlib": "requires Linux x86-64",
         "test_native_llvm_sharedlib": "requires Linux x86-64 and Clang",
         "test_native_llvm_executable": "requires Linux x86-64 and Clang",
+        "test_versioned_build": "required",
+        "test_versioned_build_replay": "required",
+        "test_versioned_protected_build": "required",
+        "test_versioned_protected_review": "required",
+        "test_versioned_symbolic_scope": "required",
+        "test_versioned_proof_incomplete": "required",
+        "test_versioned_exhaustive_scope": "required",
+        "test_versioned_examples": "required",
     },
 }
 

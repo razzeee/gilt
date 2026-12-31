@@ -153,6 +153,13 @@
       "tool": "linux-x86_64",
       "need": "Link LLVM output through standard output with ld.bfd because a linker can close the driver's extra file descriptor. Require successful compilation and a nonempty binary, then check the tagged output with an independent C caller.",
       "test": "scripts/test_self_host.py:test_native_llvm_sharedlib"
+    },
+    {
+      "before": "4a9678827075c4ed1f4d72cca193e709dfbe3cbf50cfc1d9ff96c452cc4fa351",
+      "after": "ff73e284264b0d16a04737d8b8c8308ff0b6aa28d9e4ed578dc5120be8dd1116",
+      "kind": "compatibility",
+      "need": "Preserve file and project scope for CLI version 2 proofs, exhaustive checks, examples, builds and protected review. Check published module hashes independently and keep prior outputs intact when a later source fails.",
+      "test": "scripts/test_self_host.py:test_versioned_build"
     }
   ]
 }

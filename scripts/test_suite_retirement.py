@@ -17,12 +17,15 @@ class Retirement(unittest.TestCase):
         self.assertEqual(freeze["status"], "incomplete")
         self.assertIn("697981857a3675f7e191db706c247b02b1979aa5", freeze["reason"])
 
-    def test_full_discovery_requires_executable_contract_and_linux_cases(self):
+    def test_full_discovery_requires_all_additional_cases(self):
         first = "test_self_host.SelfHost.test_executable_contracts"
         second = "test_self_host.SelfHost.test_executable_contract_targets"
         linux = [f"test_self_host.SelfHost.test_native_{case}" for case in
                  ("backend_refusals", "c_sharedlib", "llvm_sharedlib", "llvm_executable")]
-        report = dict(profile="full", revision="selected", selection=[first, second, *linux], skips=[])
+        cli = [f"test_self_host.SelfHost.test_versioned_{case}" for case in
+               ("build", "build_replay", "protected_build", "protected_review", "symbolic_scope",
+                "proof_incomplete", "exhaustive_scope", "examples")]
+        report = dict(profile="full", revision="selected", selection=[first, second, *linux, *cli], skips=[])
 
         def discovery():
             return suite_retirement.discovery(Path(__file__), "selected", None, lambda *_: (report, []))
@@ -34,7 +37,9 @@ class Retirement(unittest.TestCase):
         report["skips"] = [{"id": linux[-1], "reason": "requires Linux x86-64 and Clang"}]
         self.assertIn(linux[-1], discovery()["reason"])
         report["skips"] = []
-        report["selection"] = [second, *linux]
+        report["selection"].remove(cli[0])
+        self.assertIn(cli[0], discovery()["reason"])
+        report["selection"] = [second, *linux, *cli]
         self.assertIn(first, discovery()["reason"])
 
     def test_inventory_alone_cannot_qualify(self):

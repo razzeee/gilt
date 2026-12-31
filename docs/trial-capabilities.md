@@ -39,7 +39,8 @@ JSON report with `unsupported-option` and exits 2.
 Require a final summary with exit 0 and check the reported scope.
 `gilt check FILE --json` enumerates inputs. `gilt check FILE --jsonl`
 checks types only. Use `gilt --cli-version 2 check PATH` to list selected
-files and skipped checks. Other CLI version 2 commands are unsupported.
+files and skipped checks. Version 2 separates symbolic proof, enumeration
+and examples. Review the selected policy before relying on a result.
 
 An unsupported request normally reports `invalid` and exits 2. Unsupported
 replay functions exit 1. An exhaustive check exits 1 with status `failed`
@@ -117,7 +118,13 @@ Exhaustive checks cover bool, u8, i8, u16, i16, Option<u8> with at most 65,536 c
 | `check FILE` | human, json | none | exhaustive | Put the file first. Skip named examples. |
 | `test FILE` | human, json | none | exhaustive and examples | Put the file first. Passing examples cannot complete an inconclusive check. |
 | `check [PATH]` | human, json, jsonl | none | types only | Select an edition 1 project or part of it. For one file use --edition 1, --jsonl or check --json FILE. |
-| `--cli-version 2 check [PATH]` | human, json, jsonl | none | types only | Report the selected file, selection or project and list the skipped checks. Only check supports CLI version 2. |
+| `--cli-version 2 check [PATH]` | human, json, jsonl | none | types only | Report the selected file, selection or project and list the skipped checks. |
+| `--cli-version 2 prove [PATH]` | human, json, jsonl | Z3 | inline symbolic proof | Skip examples and baseline checks. An incomplete proof exits 3. |
+| `--cli-version 2 exhaustive [PATH]` | human, json, jsonl | none | exhaustive | Skip examples. Domains above 65536 inputs leave verification incomplete. |
+| `exhaustive [PATH]` | human, json, jsonl | none | exhaustive | Skip examples. Domains above 65536 inputs leave verification incomplete. |
+| `--cli-version 2 test [PATH]` | human, json, jsonl | none | examples only | Select source and independent examples with --filter or --exact. Use --examples for one file without configured examples. |
+| `--cli-version 2 build [PATH]` | human, json, jsonl | Z3, sha256sum, selected build tools | source proof against reviewed contracts | Require --out and a new directory. Use --baseline for a file and the contract map for projects. |
+| `--cli-version 2 verify [PATH]` | human, json, jsonl | Z3, Git | protected project verification | Require --trusted-ref and exact contracts. Protected builds require replay or direct executable validation. No compatibility proofs, contract dependencies or induction. |
 | `test [PATH]` | human, json, jsonl | none | examples only | Use --edition 1 or --jsonl for a file. Choose one of --filter TEXT, --exact ID or --failed. Trusted examples still run for selected files. --list skips execution. --show-output adds details. |
 | `verify [PATH]` | human, json, jsonl | Z3, Git for --trusted-ref REF | format, types, lint, examples and inline proof against the contract map | Edition 1 only. A file or subdirectory verifies a selection. Require project scope for the whole project. No modular verification. The only supported verify.proof policy is required. |
 | `docs [PROJECT]` | human, json | Node.js, Z3 for proofs, xdg-open for --open | inline proof of current source contracts | Edition 1 package exports only. Preview generation can succeed with failed or incomplete proofs. |
@@ -186,7 +193,7 @@ Timeouts accept 0 to 60,000 milliseconds. The default is 10,000 milliseconds.
 
 | Code | Unsupported requests |
 | --- | --- |
-| `unsupported-command` | `help`, `explain`, `exhaustive`, `bench`, `lint`, `doc`, `induction`, `contract-alternatives`, `contract-compare`, `contract-quality`, `chunk`, `merge`, `bench-workflow`, `native-check`, `validate-translation`, `store`, `audit`, `history`, `--cli-version 2 prove`, `--cli-version 2 exhaustive`, `--cli-version 2 test`, `--cli-version 2 build`, `--cli-version 2 verify` |
+| `unsupported-command` | `help`, `explain`, `bench`, `lint`, `doc`, `induction`, `contract-alternatives`, `contract-compare`, `contract-quality`, `chunk`, `merge`, `bench-workflow`, `native-check`, `validate-translation`, `store`, `audit`, `history` |
 | `unsupported-option` | `fmt --diff`, `build --view`, `test --examples`, `samples --json`, `baseline --json`, `runtime --json`, `obligation --out`, `verify --changed-since`, `verify --reviewed-comments` |
 | `unsupported-target` | `both`, `linux-x86_64`, `linux-arm64`, `macos-arm64`, `macos-x86_64`, `windows-arm64`, `windows-x86_64` |
 | `unsupported-backend` | `runtime llvm`, `web with explicit backend`, `wasm with explicit backend`, `native object c`, `native staticlib c`, `native object llvm`, `native staticlib llvm` |

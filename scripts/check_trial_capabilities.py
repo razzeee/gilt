@@ -58,7 +58,8 @@ JSON report with `unsupported-option` and exits 2.
 Require a final summary with exit 0 and check the reported scope.
 `gilt check FILE --json` enumerates inputs. `gilt check FILE --jsonl`
 checks types only. Use `gilt --cli-version 2 check PATH` to list selected
-files and skipped checks. Other CLI version 2 commands are unsupported.
+files and skipped checks. Version 2 separates symbolic proof, enumeration
+and examples. Review the selected policy before relying on a result.
 
 An unsupported request normally reports `invalid` and exits 2. Unsupported
 replay functions exit 1. An exhaustive check exits 1 with status `failed`
@@ -151,6 +152,8 @@ def check_guidance(data, response):
         "--version", "--help", "samples keep.gilt", "check keep.gilt --json", "check FILE",
         "test FILE", "check FILE --edition 1", "test PATH", "verify", "lsp",
         "check FILE --json", "check FILE --jsonl", "--cli-version 2 check PATH",
+        "--cli-version 2 prove PATH", "exhaustive PATH", "--cli-version 2 test PATH",
+        "--cli-version 2 build PATH --out DIR", "--cli-version 2 verify PATH --trusted-ref HEAD",
         "prove FILE --baseline TRUSTED.json", "build --list-targets",
         "runtime probe.gilt --backend c --library ABSOLUTE_PATH --out probe",
         "runtime narrow.gilt --emit module --out modules",
@@ -194,7 +197,7 @@ def check_operations(data):
         formats = ["human"]
         if name == "docs [PROJECT]":
             formats += ["json"]
-        elif name in ("init [PATH]", "check [PATH]", "--cli-version 2 check [PATH]", "test [PATH]", "verify [PATH]"):
+        elif name.endswith(" [PATH]"):
             formats += ["json", "jsonl"]
         elif name.startswith(("package ", "check ", "test ", "prove ", "obligation ", "build PROJECT", "build SOURCE", "build --source",
                               "runtime SOURCE --verify")):
@@ -222,6 +225,12 @@ def check_operations(data):
         "package publish [PROJECT] --store DIR": "candidate verification, public layouts and scalar contract comparison",
         "test [PATH]": "examples only",
         "--cli-version 2 check [PATH]": "types only",
+        "--cli-version 2 prove [PATH]": "inline symbolic proof",
+        "--cli-version 2 exhaustive [PATH]": "exhaustive",
+        "exhaustive [PATH]": "exhaustive",
+        "--cli-version 2 test [PATH]": "examples only",
+        "--cli-version 2 build [PATH]": "source proof against reviewed contracts",
+        "--cli-version 2 verify [PATH]": "protected project verification",
         "verify [PATH]": "format, types, lint, examples and inline proof against the contract map",
         "samples SOURCE": "examples only",
         "replay PROJECT [BUTTON ...]": "execution only for local data. Live search first proves the ticket policy",
@@ -282,7 +291,21 @@ def check_limits(data):
         "test FILE": "Put the file first. Passing examples cannot complete an inconclusive check.",
         "check [PATH]": "Select an edition 1 project or part of it. For one file use --edition 1, --jsonl or check --json FILE.",
         "--cli-version 2 check [PATH]": (
-            "Report the selected file, selection or project and list the skipped checks. Only check supports CLI version 2."
+            "Report the selected file, selection or project and list the skipped checks."
+        ),
+        "--cli-version 2 prove [PATH]": "Skip examples and baseline checks. An incomplete proof exits 3.",
+        "--cli-version 2 exhaustive [PATH]": "Skip examples. Domains above 65536 inputs leave verification incomplete.",
+        "exhaustive [PATH]": "Skip examples. Domains above 65536 inputs leave verification incomplete.",
+        "--cli-version 2 test [PATH]": (
+            "Select source and independent examples with --filter or --exact. "
+            "Use --examples for one file without configured examples."
+        ),
+        "--cli-version 2 build [PATH]": (
+            "Require --out and a new directory. Use --baseline for a file and the contract map for projects."
+        ),
+        "--cli-version 2 verify [PATH]": (
+            "Require --trusted-ref and exact contracts. Protected builds require replay or direct executable validation. "
+            "No compatibility proofs, contract dependencies or induction."
         ),
         "test [PATH]": (
             "Use --edition 1 or --jsonl for a file. Choose one of --filter TEXT, --exact ID or --failed. "
@@ -409,6 +432,9 @@ def check_requirements(data):
     build = ["Z3", "sha256sum", "selected build tools"]
     requirements = {
         "verify [PATH]": ["Z3", git],
+        "--cli-version 2 prove [PATH]": ["Z3"],
+        "--cli-version 2 build [PATH]": build,
+        "--cli-version 2 verify [PATH]": ["Z3", "Git"],
         "init DIR --app counter|checklist|catalog": ["Node.js"],
         "docs [PROJECT]": ["Node.js", "Z3 for proofs", "xdg-open for --open"],
         "package consumer [PROJECT] --store DIR --workspace MODULES.json --locked VERSION --baseline TRUSTED.gilt": ["Node.js", "Z3"],
