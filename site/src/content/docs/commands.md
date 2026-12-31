@@ -1941,7 +1941,7 @@ To see an inline counterexample, run:
 second/gilt-driver prove examples/broken.gilt --json
 ```
 
-The command exits with status 2. The diagnostic identifies `increment`
+The command exits with status 1. The diagnostic identifies `increment`
 and the expression `(x + 1)`. With `x` equal to `255`, the sum exceeds
 the `u8` limit. Standalone `prove` and `build` use decimal strings for
 counterexample values so JSON readers can preserve every `u64` digit.
@@ -1949,6 +1949,17 @@ counterexample values so JSON readers can preserve every `u64` digit.
 excluded. On success, `prove --json` reports the solver check count and
 `build --json` prints the published build report. Check the exit status
 even when a missing tool or invalid option leaves stdout empty.
+
+For records and enums, use an inline proof:
+
+```sh
+second/gilt-driver prove examples/inventory-adjust.gilt --baseline examples/inventory-adjust.contracts.json --json
+```
+
+The six queries check admission and safety for three functions. On a
+counterexample, the interpreter runs the input before the driver sets
+`counterexample_replayed` to `true`. Read `expression` and `counterexample`
+in the diagnostic. Nested inputs include field and case names.
 
 ```sh
 second/gilt-driver build examples/recovery.gilt --baseline examples/recovery.contracts.json \
@@ -2779,10 +2790,9 @@ The first command checks the reviewed contracts and reports 15 solver
 checks. The second exits with status 1 after replaying `x=255` and
 identifies `(x + 1)` as the failing expression. The driver checks the Z3
 version in both output modes and replays each reported counterexample.
-A solver error, timeout or `unknown` answer also fails the proof with
-exit status 1. An `inconclusive` function has no confirmed counterexample.
-A malformed reply or failed replay leaves the proof `incomplete` with
-exit status 2. The kernel must allow `pidfd_open` so the driver can
+A timeout, `unknown` answer, malformed reply or failed replay leaves
+the proof `incomplete` with exit status 2. An `inconclusive` function
+has no confirmed counterexample. The kernel must allow `pidfd_open` so the driver can
 enforce timeouts for Z3 and hashing.
 
 JSON reports use the system `sha256sum` to hash the source, the optional

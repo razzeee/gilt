@@ -679,8 +679,10 @@ does not enumerate inputs. Use the production compiler for exhaustive
 checks over named enums. For a standalone inline proof with Z3, run
 `stage/gilt-driver prove examples/inventory-adjust.gilt --baseline
 examples/inventory-adjust.contracts.json --json`. The six solver checks
-cover admission and safety for each of the three functions. A failed
-proof over named values reports the expression without replaying a model.
+cover admission and safety for each of the three functions. For a
+counterexample, the interpreter replays the input. Read the failing
+`expression` and the `counterexample` in the diagnostic. Record fields
+and enum payloads appear together, as in `Found(Item{count:7})`.
 
 ### Nested values
 

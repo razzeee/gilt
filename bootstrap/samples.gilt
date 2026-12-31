@@ -45,6 +45,7 @@ program {
     let strings = 0;
     let row[5];
     let field_slot[];
+    let concrete = arg_is(3,"named");
     lines(2) {
         let i = 0;
         let j = 0;
@@ -57,6 +58,11 @@ program {
             j = j+1;
         }
         let code = row[0];
+        if code == 15 {
+            assert(concrete);
+            while i < length { emit(byte(i)); i = i+1; }
+            emit(10);
+        }
         if code == 14 { field_slot[nodes] = row[1]; }
         if code == 13 {
             points[point_count] = row[1];
@@ -102,7 +108,7 @@ program {
                         next[root] = root+row[1];
                         lo[root] = row[2];
                         hi[root] = row[3];
-                    } else { if code != 11 && code != 12 && code != 13 && code != 14 {
+                    } else { if code != 11 && code != 12 && code != 13 && code != 14 && code != 15 {
                         op[nodes] = code;
                         owner[nodes] = f;
                         operand[nodes] = row[1];
@@ -143,7 +149,7 @@ program {
     let digits[];
     let used = 1;
     let maximum = 18446744073709551615;
-    let confirm = arg_is(3,"replay");
+    let confirm = arg_is(3,"replay") || concrete;
     let budget = 0;
     if confirm { budget = arg(6); } else {
         if arg_is(3,"project") { budget = arg(8); } else { budget = arg(4); }
@@ -184,7 +190,13 @@ program {
         }
         assert(index == count);
     }
-    if confirm {
+    if concrete {
+        count = 1;
+        tests[0] = root;
+        owner[root] = root;
+        assert(op[root] == 2 && operand[root] == arg(4));
+    }
+    if confirm && concrete == 0 {
         let target = arg(4);
         assert(target < functions);
         count = 1;
@@ -424,7 +436,7 @@ program {
             if code == 6 {
                 if k == 0 { clause[n] = n+1; mark[n] = used; } else {
                     let r = clause[n];
-                    if confirm && n == test && k <= body[n] && stepped[n] == 0 { assert(value[r]); }
+                    if confirm && (n == test || (concrete && n == entry[operand[test]])) && k <= body[n] && stepped[n] == 0 { assert(value[r]); }
                     if enumerate && n == test && k <= body[n] && stepped[n] == 0 && value[r] == 0 {
                         excluded = 1;
                     }
@@ -494,6 +506,7 @@ program {
                     tag[n] = 0;
                     let copy = 0;
                     if code == 256 || code == 257 { value[n] = id; }
+                    if code == 285 { value[n] = id; minus[n] = 1; }
                     if code == 284 {
                         value[n] = fields[value[id]+1];
                         minus[n] = signs[value[id]+1];
@@ -949,7 +962,7 @@ program {
                     }
                 }
             }
-            if confirm && targets_count && ok == 0 && code != 6 { failure = n; }
+            if confirm && (targets_count || concrete) && ok == 0 && code != 6 { failure = n; }
             if (exhaustive || project) && ok == 0 && issues[test] == 0 {
                 issues[test] = 5;
                 if degree[n] {
@@ -960,7 +973,7 @@ program {
                 location[test] = n;
             }
             if push {
-                if confirm && n == test && ok { failure = clause[test]; }
+                if confirm && (n == test || (concrete && code == 6)) && ok { failure = clause[n]; }
                 cursor[n] = cursor[n]+1;
                 stack[depth] = push-1;
                 cursor[push-1] = 0;

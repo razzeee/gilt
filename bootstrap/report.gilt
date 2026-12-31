@@ -90,8 +90,9 @@ program {
             span = header+3;
             let contract = 7165066978583995252;
             let type = 1954115685;
-            let inconclusive = text[field[header+2]] == 112 && text[field[header+2]+1] == 114;
-            expression = word[header+2] == contract || word[header+2] == type || inconclusive;
+            let initial = text[field[header+2]];
+            expression = word[header+2] == contract || word[header+2] == type || initial == 112 ||
+                (initial == 115 && text[field[header+2]+1] == 97) || initial == 118;
             row = row+1+expression;
         } else {
             if kind == trusted {
