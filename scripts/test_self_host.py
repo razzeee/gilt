@@ -469,6 +469,97 @@ test expected { copy(Missing) == Missing }
                             self.assertEqual(issue["counterexample"], {"x": {"case": "On", "payload": None}})
             run(tool, "prove", ROOT / "examples/inventory-adjust.gilt", "--modular", check=True)
 
+    def test_modular_blocked_callers(self):
+        source = ("enum Flag { Off, On }\n"
+                  "fn top(x:Flag)->Flag {middle(x)}\n"
+                  "fn middle(x:Flag)->Flag {helper(x)}\n"
+                  "fn helper(x:Flag)->Flag ensures result==x; {Off}\n"
+                  "fn other(x:Flag)->Flag {x}")
+        self.source.write_text(source)
+        for tool in self.review_compilers():
+            with self.subTest(tool=tool):
+                args = (tool, "prove", self.source, "--modular")
+                result = run(*args, "--json")
+                self.assertEqual(result.returncode, 1, result)
+                report = json.loads(result.stdout)
+                self.assertEqual(report["status"], "failed")
+                fault, middle, top = report["diagnostics"]
+                self.assertEqual(fault["code"], "postcondition")
+                self.assertEqual(fault["counterexample"], {"x": {"case": "On", "payload": None}})
+                self.assertEqual({f["name"]: f["status"] for f in report["functions"]},
+                                 {"helper": "failed", "middle": "blocked", "top": "blocked", "other": "verified"})
+                for function in report["functions"]:
+                    if function["status"] == "blocked":
+                        self.assertEqual(function["non_vacuity"], "not-run")
+                        self.assertEqual(function["counterexample_query"], "not-run")
+                        self.assertFalse(function["counterexample_replayed"])
+                human = run(*args)
+                self.assertEqual(human.returncode, 1, human)
+                output = human.stdout + human.stderr
+                for issue, name, body in ((middle, "middle", "helper(x)"), (top, "top", "middle(x)")):
+                    self.assertEqual(issue["code"], "dependency-unverified")
+                    self.assertEqual(issue["message"], f"`{name}` depends on a function whose proof did not pass")
+                    self.assertEqual(source[issue["start"]:issue["end"]], body)
+                    self.assertNotIn("counterexample", issue)
+                    self.assertIn(f"{name}: blocked", output)
+                    self.assertIn("error[dependency-unverified]: " + issue["message"], output)
+
+    def test_scalar_modular_blocked_callers(self):
+        source = ("fn caller(x:u8)->u8 requires x==1; {bad(x)+0}\n"
+                  "fn bad(x:u8)->u8 requires x==1; ensures result==x; {0}\n"
+                  "fn independent()->u8 {1}")
+        self.source.write_text(source)
+        for tool in self.review_compilers():
+            with self.subTest(tool=tool):
+                result = run(tool, "prove", self.source, "--modular", "--json")
+                self.assertEqual(result.returncode, 1, result)
+                report = json.loads(result.stdout)
+                self.assertEqual(report["status"], "failed")
+                fault, blocked = report["diagnostics"]
+                self.assertEqual(source[fault["start"]:fault["end"]], "result==x")
+                self.assertEqual(int(fault["counterexample"]["x"]), 1)
+                self.assertEqual(blocked["code"], "dependency-unverified")
+                self.assertEqual(source[blocked["start"]:blocked["end"]], "bad(x)+0")
+                self.assertNotIn("counterexample", blocked)
+                self.assertEqual({f["name"]: f["status"] for f in report["functions"]},
+                                 {"bad": "failed", "caller": "blocked", "independent": "verified"})
+
+    def test_modular_unverified_dependencies(self):
+        solver = self.work / "solver"
+        solver.write_text('#!/bin/sh\nif [ "$1" = -version ]; then echo "Z3 version fixture"; exit; fi\n'
+                          'cat >/dev/null\necho unknown\n')
+        solver.chmod(0o700)
+        for tool in self.review_compilers():
+            for prefix, ty in (("", "bool"), ("enum Flag { Off, On }\n", "Flag")):
+                for reason in ("unknown", "contract-insufficient", "vacuous-contract"):
+                    with self.subTest(tool=tool, ty=ty, reason=reason):
+                        contract = "requires false;" if reason == "vacuous-contract" else ""
+                        body = "weak(x)" if reason == "contract-insufficient" else "x"
+                        source = (prefix + f"fn caller(x:{ty})->{ty} {{helper(x)}}\n"
+                                  f"fn helper(x:{ty})->{ty} {contract} ensures result==x; {{{body}}}")
+                        if reason == "contract-insufficient":
+                            source += f"\nfn weak(x:{ty})->{ty} {{x}}"
+                        self.source.write_text(source)
+                        unknown = reason == "unknown"
+                        env = dict(os.environ, GILT_Z3=str(solver)) if unknown else os.environ
+                        result = run(tool, "prove", self.source, "--modular", "--json", env=env)
+                        incomplete = unknown and tool == self.tool
+                        self.assertEqual(result.returncode, 2 if incomplete else 1, result)
+                        report = json.loads(result.stdout)
+                        self.assertEqual(report["status"], "incomplete" if incomplete else "failed")
+                        statuses = {f["name"]: f["status"] for f in report["functions"]}
+                        self.assertEqual(statuses["caller"], "blocked")
+                        self.assertEqual(statuses["helper"], "failed" if reason == "vacuous-contract" else "inconclusive")
+                        fault, blocked = report["diagnostics"]
+                        if unknown:
+                            self.assertIn("unknown", fault["message"])
+                        else:
+                            self.assertEqual(fault["code"], reason)
+                        self.assertEqual(blocked["code"], "dependency-unverified")
+                        self.assertEqual(source[blocked["start"]:blocked["end"]], "helper(x)")
+                        self.assertNotIn("counterexample", fault)
+                        self.assertNotIn("counterexample", blocked)
+
     def test_named_modular_witnesses(self):
         nested = ("enum Flag { Off, On } record Box { f: Flag, n: u8 } enum State { Empty, Full(Box) } "
                   "fn same(x:State)->State requires x == Full(Box { f: On, n: 9 }); ensures result==x; {Empty}")
@@ -11409,7 +11500,14 @@ manifest.write_text(json.dumps(report))
             clean = run(driver, "prove", edit, *flags)
             self.assertEqual(clean.returncode, 1, clean)
             self.assertEqual(failed.stdout, clean.stdout)
-            problem, = json.loads(failed.stdout)["diagnostics"]
+            diagnostics = json.loads(failed.stdout)["diagnostics"]
+            if code == "counterexample":
+                problem, blocked = diagnostics
+                self.assertEqual(blocked["code"], "dependency-unverified")
+                self.assertEqual(blocked["expression"], "pick(x)")
+                self.assertEqual(blocked["function"], "caller")
+            else:
+                problem, = diagnostics
             self.assertEqual(problem["code"], code)
             self.assertEqual(problem["source"], str(edit))
 
@@ -11612,7 +11710,8 @@ manifest.write_text(json.dumps(report))
         flags = ("--modular", "--baseline", self.trusted, "--json")
         missing = run(self.tool, "prove", edit, *flags, env=dict(os.environ, GILT_Z3="/missing"))
         self.assertEqual(missing.returncode, 2)
-        problem, = json.loads(missing.stdout)["diagnostics"]
+        problem, blocked = json.loads(missing.stdout)["diagnostics"]
+        self.assertEqual(blocked["code"], "dependency-unverified")
         self.assertIn("missing Z3 executable", problem["message"])
         self.assertNotIn("counterexample", problem)
         for reply, status, reason in [

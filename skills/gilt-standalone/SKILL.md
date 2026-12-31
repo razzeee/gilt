@@ -205,7 +205,9 @@ The standalone formatter refuses files with comments.
   contracts. Both modes replay counterexamples and report the failing
   expression and input. For records and enums, `--modular --json` preserves
   nested fields and payloads. A contract that admits no inputs fails with
-  `vacuous-contract`. Use a separate reviewed source to pin tests too.
+  `vacuous-contract`. A `dependency-unverified` diagnostic points to a
+  blocked caller's body. Fix the helper first, then repeat the proof.
+  Use a separate reviewed source to pin tests too.
   Put z3 on PATH or set GILT_Z3. Inline JSON and witness hashes need
   sha256sum. A timeout, unknown answer or inconclusive check leaves
   verification incomplete. Report the failing expression and input.

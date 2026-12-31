@@ -75,7 +75,7 @@ class Production(unittest.TestCase):
     def test_upstream_cases_are_additive_and_require_the_default_target(self):
         report = scope.inventory()
         cases = report["additional_checks"]
-        self.assertEqual(sum(map(len, cases.values())), 34)
+        self.assertEqual(sum(map(len, cases.values())), 37)
         self.assertNotIn("test_named_review", cases["scripts/test_self_host.py"])
         name = "execution_bounds_and_other_clauses_still_apply"
         self.assertEqual(cases["tests/executable_contracts.rs"][name], "ignored")

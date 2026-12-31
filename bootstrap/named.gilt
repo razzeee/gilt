@@ -832,7 +832,7 @@ program {
                 }
                 emitted = 1;
             }
-            if definitions == 0 { calls[f] = edges; }
+            if definitions == 0 && (ordered == 0 || passes) { calls[f] = edges; }
             if pinned && definitions == 0 { uses[f] = used; body_uses[f] = used; }
             if definitions {
                 if measure[f] {
@@ -900,6 +900,12 @@ program {
                     }
                     let i = text[h];
                     while i < text[h+1] { emit(byte(i)); i = i+1; }
+                    if ordered && k == 0 {
+                        let j = calls[f];
+                        while j < calls[f+1] {
+                            emit(32); write(called[j]); j = j+1;
+                        }
+                    }
                     if k && test == 0 {
                         let j = offset[f];
                         while j < offset[f+1] {

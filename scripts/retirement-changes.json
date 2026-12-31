@@ -251,6 +251,13 @@
       "kind": "correctness",
       "need": "Show the supported --pin-dependencies option in baseline help and include the reviewed modular proof guidance in gilt skills.",
       "test": "scripts/test_self_host.py:test_driver_help_and_targets"
+    },
+    {
+      "before": "7d2e255720e4d5e8af55c93f64ff3f6df9a37d956c1db1bf0aaf9730ce9607f1",
+      "after": "46472dd9bbb7027c8d30d19ede3e1e84a861c6d0f41501b9d1a92592418e6987",
+      "kind": "correctness",
+      "need": "Report dependency-unverified at each blocked caller's body after a failed or inconclusive modular proof. Continue checking independent functions.",
+      "test": "scripts/test_self_host.py:test_modular_blocked_callers"
     }
   ]
 }
