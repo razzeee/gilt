@@ -2278,6 +2278,10 @@ fn check(x:u64)->u64
         skills = run(driver, "skills", cwd=self.work, env=env, check=True)
         self.assertEqual(skills.stderr, "")
         self.assertEqual(skills.stdout, (ROOT / "skills/gilt-standalone/SKILL.md").read_text())
+        self.assertIn("`Option<u8>`. One optional byte has 257 inputs: `None` and `Some(0)` through `Some(255)`.",
+                      " ".join(skills.stdout.split()))
+        self.assertIn("definitions and bindings produced by `baseline --pin-dependencies`",
+                      " ".join(skills.stdout.split()))
         self.assertEqual(list(self.work.iterdir()), [])
         for args in [("-h",), ("--help",), *((name, "--help") for name in
                      ("init", "workspace", "check", "test", "verify", "build"))]:

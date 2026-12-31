@@ -141,6 +141,8 @@ RUST = re.compile(rb"\b(cargo|rustc|rustup|Cargo\.toml|Cargo\.lock|target/(debug
 def classify(root, paths):
     dependencies = {}
     for name in paths:
+        if not name:
+            continue
         path = root / name
         if name.endswith(".rs") or path.name in ("Cargo.toml", "Cargo.lock", "rust-toolchain.toml"):
             group = PATHS.get(name)
@@ -151,13 +153,17 @@ def classify(root, paths):
                 group = "reference"
             elif name.startswith("examples/verus/"):
                 group = "research"
-        elif path.suffix in (".py", ".sh", ".bash", ".ps1", ".yml", ".yaml", ".js", ".ts", ".mjs",
-                             ".toml", ".cmd", ".bat") or path.name in ("Makefile", "dev", "gilt"):
-            if not RUST.search(path.read_bytes()):
-                continue
-            group = PATHS.get(name)
         else:
-            continue
+            with path.open("rb") as source:
+                prefix = source.read(2)
+                if (prefix != b"#!" and path.suffix not in (
+                        ".py", ".sh", ".bash", ".ps1", ".yml", ".yaml", ".js", ".ts", ".mjs",
+                        ".toml", ".cmd", ".bat") and path.name not in ("Makefile", "dev", "gilt")
+                        and not name.endswith((".yml.in", ".yaml.in"))):
+                    continue
+                if not RUST.search(prefix + source.read()):
+                    continue
+            group = PATHS.get(name)
         if name.startswith("evidence/"):
             group = "research"
         if group not in DEPENDENCIES:

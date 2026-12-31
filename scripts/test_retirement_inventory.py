@@ -162,9 +162,12 @@ class Production(unittest.TestCase):
     def test_new_build_dependency_and_lost_expectations_block(self):
         with tempfile.TemporaryDirectory() as work:
             root = Path(work)
-            (root / "build.sh").write_text("cargo build --locked\n")
-            with self.assertRaisesRegex(ValueError, "unclassified.*build.sh"):
-                scope.classify(root, ["build.sh"])
+            for name in ("build.sh", "scripts/new-tool", ".github/new.yml.in", ".github/new.yaml.in"):
+                (root / name).parent.mkdir(exist_ok=True)
+                header = "#!/bin/sh\n" if name.startswith("scripts/") else ""
+                (root / name).write_text(header + "cargo build --locked\n")
+                with self.subTest(name=name), self.assertRaisesRegex(ValueError, "unclassified.*" + name):
+                    scope.classify(root, [name])
         report = scope.inventory()
         del report["commands"]["production"]["runtime FILE --check"]
         with self.assertRaisesRegex(ValueError, "commands"):

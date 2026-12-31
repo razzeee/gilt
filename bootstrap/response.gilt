@@ -731,7 +731,10 @@ program {
             print("- `gilt --cli-version 2 build PATH --out DIR` uses project contracts.");
             print("  For a single file, supply `--baseline FILE`. Choose a new output directory.");
             print("- `gilt --cli-version 2 verify PATH --trusted-ref HEAD` checks exact contracts");
-            print("  and pins their helpers. Add `--allow-compatible` to compare integer and");
+            print("  and pins their helpers. For a schema 2 snapshot, keep the definitions");
+            print("  and bindings produced by `baseline --pin-dependencies` on the reviewed");
+            print("  source. The driver checks them against the Git revision first.");
+            print("  Add `--allow-compatible` to compare integer and");
             print("  Boolean contracts before proving the candidate. A function named `invariant`");
             print("  requires proofs of the initial states and admitted steps.");
             print("  Protected builds require exact contracts. Use `--out DIR` with");
