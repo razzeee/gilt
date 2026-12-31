@@ -2316,6 +2316,11 @@ lists the selected targets on standard error and builds each one once.
 Omit `--emit` with `--target all` to include executables too. A missing
 tool or a failed target leaves the output directory unpublished.
 
+The standalone driver limits `all` to `native`, `web` and `wasm`. With
+`--emit exe`, `--emit object`, `--emit staticlib` or `--emit sharedlib`,
+it selects only `native`. Select each Linux ARM64, macOS or Windows
+target separately. For a project executable, use one target per build.
+
 ### Web value ABI
 
 With the installed compiler, export pure functions that both targets accept.
@@ -2438,16 +2443,19 @@ The standalone driver cross-compiles one macOS target at a time with
 Clang and `ld64.lld`. Use a separate reviewed source for the baseline:
 
 ```sh
-gilt build invert.gilt --baseline tests/invert-reviewed.gilt \
+echo 'fn invert(x:u8)->u8 ensures result+x==255; {255-x}' > mac-invert.gilt
+gilt-driver build mac-invert.gilt --baseline tests/invert-reviewed.gilt \
   --target macos-arm64 --backend direct --out mac-cross
 llvm-objdump --macho --private-headers mac-cross/program
 ```
 
-Use `macos-x86_64` for Intel. Check the CPU and `EXECUTE` file type.
+Use `macos-x86_64` for Intel. Check the CPU, `EXECUTE` file type and
+`LC_CODE_SIGNATURE`. On the matching Mac, run
+`codesign --verify --strict mac-cross/program` to verify the ad hoc signature.
 The driver records startup and execution as `not-run`. Run the program
 on the matching Mac to check its output.
 
-Use the same `invert.gilt` and baseline as above. The production compiler
+Use `invert.gilt` and `invert.json` from the Linux example. The production compiler
 writes an ad hoc signed Mach-O executable without an Apple SDK or linker.
 With several targets, look for `macos-arm64/program` in the output directory.
 
@@ -2581,7 +2589,8 @@ xcrun clang -arch arm64 -Imac client.c -Lmac -lprogram -Wl,-rpath,@loader_path/m
 Only `_gilt_abi_version` and `_gilt_v1_flag` should appear. Exit code 0
 confirms ABI version 1 and recovery after both rejected calls.
 
-On Linux x86-64, `--target all --emit sharedlib` builds four libraries.
+On Linux x86-64, the production compiler builds four libraries with
+`--target all --emit sharedlib`.
 The direct backend writes `libprogram.so` and `program.h` at the output
 root for x86-64 and under `linux-arm64/` for ARM64. LLVM writes the DLL,
 import library and header under `windows-x86_64/` and the dylib and

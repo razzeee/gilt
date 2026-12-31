@@ -104,8 +104,9 @@ Where to find a JSON diagnostic code:
 
 ## Building
 
-Select Linux ARM64, macOS and Windows targets individually. For other targets, repeat `--target`
-to select several targets. Omit `--backend` for web,
+Select Linux ARM64, macOS and Windows targets individually. For a single file,
+repeat `--target` to combine `native`, `web` and `wasm`. The standalone
+driver excludes cross-builds from `all`. Omit `--backend` for web,
 Wasm and mixed groups. The driver publishes the group only after every
 target passes its checks. Source proof does not verify generated code.
 Request replay or translation validation explicitly and inspect each
@@ -400,7 +401,7 @@ def check_limits(data):
         "macos-arm64 exe direct": "One unary u8 arithmetic function without requires. Select this target alone. No execution.",
         "macos-x86_64 exe direct": "One unary u8 arithmetic function without requires. Select this target alone. No execution.",
         "macos-arm64 sharedlib llvm": (
-            "One bool or u8 identity or literal. Optional requires x for bool or requires x > N for u8. "
+            "One bool or u8 identity or literal. Optional requires x for bool or requires x > N for u8 with N below 255. "
             "Select this target alone. No execution."
         ),
         "linux-arm64 exe direct": "One unary u8 arithmetic function without requires. Single target only. No execution.",

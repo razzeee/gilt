@@ -12,6 +12,16 @@ import check_support
 
 
 class Support(unittest.TestCase):
+    def test_installed_all_reports_targets_only_production_selects(self):
+        executables = ["linux-arm64", "macos-arm64", "macos-x86_64", "windows-arm64", "windows-x86_64"]
+        with patch.object(check_support, "run", return_value=subprocess.CompletedProcess([], 2, "", "")):
+            for group, missing in (("all", executables), ("all --emit exe", executables),
+                                   ("all --emit module", []), ("all --emit staticlib", []),
+                                   ("all --emit object", ["linux-arm64"]),
+                                   ("all --emit sharedlib", ["linux-arm64", "macos-arm64", "windows-x86_64"])):
+                row, = check_support.publish("installed", "gilt", group)
+                self.assertEqual(row["missing_production_targets"], missing)
+
     def test_cross_library_requires_every_artifact_and_digest(self):
         def publish(root, *args):
             out = root / "release"

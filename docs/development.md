@@ -123,16 +123,24 @@ The Windows cross-build checks in `scripts/test_self_host.py` cover target
 selection and unsupported combinations in `test_windows_refusals`, console
 images in `test_windows_console` and the x86-64 import library and client in
 `test_windows_dll`. `test_windows_console_instructions` compares each code
-section with the assembly in `tests/windows_console`. Install `llvm-readobj`,
+section with the assembly in `tests/windows_console`. The console test
+also checks the input limit, constant selector and literal. Install `llvm-readobj`,
 Clang, `llvm-objcopy` and `lld-link` to run all four checks.
 Native Windows coverage still requires the matching Windows host
 and architecture.
+
+Run `test_windows_project` for both Windows project targets and
+`test_cross_build_expression_locations` for human and JSON diagnostics.
+`test_truncated_link_products` requires Clang, `ld64.lld` and `lld-link`.
+It checks that failed links leave new and existing destinations untouched.
 
 The macOS cases in `additional_checks` cover target selection, project
 builds, both Mach-O executables and the Apple silicon dylib. Run
 `test_macos_targets`, `test_macos_project`, `test_macos_direct_executables`
 and `test_macos_llvm_dylib` with Clang, `ld64.lld`, `llvm-nm` and
-`llvm-objdump`. A cross-link checks the C consumer's symbols. Native
+`llvm-objdump`. Check the signature command on both executables. A
+cross-link checks the C consumer's symbols. The flag client also runs
+against the scalar LLVM IR compiled for the build host. Native
 execution still requires both Mac architectures and the Apple silicon
 loader test. Neither target offers a static library.
 `test_stage_compacts_long_variable_names` checks that the bootstrap
@@ -862,6 +870,9 @@ scripts/dev python3 scripts/check_support.py "$GILT" "$STAGE/gilt-driver" --out 
 The JSON report records each command, compiler, dialect, type, target and ABI.
 Exit 1 blocks publication. Check rows with `matches: false` for missing tools,
 unexpected diagnostics, changed target listings or failed artifact checks.
+For installed `all` builds, `missing_production_targets` lists targets that
+only the production group selects. `matches` checks the advertised group.
+A nonempty list leaves target parity open even when that check passes.
 Add a public invocation and its expected result for each new route. Update
 the ABI check and the rejection cases before advertising support.
 
@@ -874,7 +885,7 @@ the ABI check and the rejection cases before advertising support.
 | Installed | Pure `build --require-replay` | Boolean split certificate | Replay a production certificate for `bool`. Require the replay checker to reject `u8` without changing the prior release. |
 | Both | Pure `build` and imperative `runtime` | Native C host triple or direct `x86_64-linux` | Run the byte identity at 0 and 255 or check the runtime program prints 73. |
 | Production | Pure `build --backend c` | Native executable and Linux x86-64 `x86_64-linux-sysv-gilt-c-v1` shared library | Run every signed and unsigned integer identity at both endpoints. |
-| Both | Pure `build --target all` | Each selected target's ABI | Check the default set and `--emit exe`, `--emit module` and `--emit object`. Production also publishes static and shared libraries. The installed stage rejects those two requests. |
+| Both | Pure `build --target all` | Each selected target's ABI | The installed group covers native, web and Wasm. Only production includes Linux ARM64, macOS and Windows cross-builds. Both select only native for static libraries. |
 | Both | `runtime --emit module` | `gilt-js-v2` and `gilt-wasm-v1` | Call each byte identity at 0 and 255. |
 | Production | `runtime --emit sharedlib` | `x86_64-linux-sysv-gilt-v2` | Call the byte identity at 0 and 255. The installed stage rejects this command. |
 | Production | Pure `build` | Native LLVM host triple and Linux x86-64 alias | Run the byte identity at both endpoints. Run `u16` at 0 and 65535 on LLVM, direct and Wasm. |

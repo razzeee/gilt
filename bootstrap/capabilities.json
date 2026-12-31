@@ -391,7 +391,7 @@
     },
     "macos-arm64 sharedlib llvm": {
       "requires": ["Clang 15 or newer", "ld64.lld"],
-      "limits": "One bool or u8 identity or literal. Optional requires x for bool or requires x > N for u8. Select this target alone. No execution."
+      "limits": "One bool or u8 identity or literal. Optional requires x for bool or requires x > N for u8 with N below 255. Select this target alone. No execution."
     },
     "linux-arm64 exe direct": {
       "requires": [],

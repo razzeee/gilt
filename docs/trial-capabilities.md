@@ -85,8 +85,9 @@ Where to find a JSON diagnostic code:
 
 ## Building
 
-Select Linux ARM64, macOS and Windows targets individually. For other targets, repeat `--target`
-to select several targets. Omit `--backend` for web,
+Select Linux ARM64, macOS and Windows targets individually. For a single file,
+repeat `--target` to combine `native`, `web` and `wasm`. The standalone
+driver excludes cross-builds from `all`. Omit `--backend` for web,
 Wasm and mixed groups. The driver publishes the group only after every
 target passes its checks. Source proof does not verify generated code.
 Request replay or translation validation explicitly and inspect each
@@ -175,7 +176,7 @@ Exhaustive checks cover bool, u8, i8, u16, i16, Option<bool>, Option<u8>, Option
 | `native sharedlib c` | CC or GCC, assembler, linker | Functions over bool and signed or unsigned 8, 16, 32 or 64-bit integers. Call gilt_c_v1_* with int64_t for signed values and uint64_t otherwise. Pass the output pointer last. No execution. |
 | `macos-arm64 exe direct` | Clang 15 or newer, ld64.lld | One unary u8 arithmetic function without requires. Select this target alone. No execution. |
 | `macos-x86_64 exe direct` | Clang 15 or newer, ld64.lld | One unary u8 arithmetic function without requires. Select this target alone. No execution. |
-| `macos-arm64 sharedlib llvm` | Clang 15 or newer, ld64.lld | One bool or u8 identity or literal. Optional requires x for bool or requires x > N for u8. Select this target alone. No execution. |
+| `macos-arm64 sharedlib llvm` | Clang 15 or newer, ld64.lld | One bool or u8 identity or literal. Optional requires x for bool or requires x > N for u8 with N below 255. Select this target alone. No execution. |
 | `linux-arm64 exe direct` | none | One unary u8 arithmetic function without requires. Single target only. No execution. |
 | `linux-arm64 object direct` | none | One bool, u8 or u64 identity or literal of the same type. For u64 omit requires or use requires x > 0. Single target only. No execution. |
 | `linux-arm64 sharedlib direct` | none | One or more functions with the linux-arm64 object limits. Check gilt_abi_version() == 1. Single target only. No execution. |

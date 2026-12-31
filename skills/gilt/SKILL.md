@@ -26,8 +26,7 @@ Set `trial="$prefix/trial-$(basename "$ARCHIVE" .tar.gz)"`. Run
 `"$trial/stage/gilt-driver" samples "$trial/unions.gilt"` for one example.
 Use that driver in place of `second/gilt-driver` below. Run
 `"$trial/stage/gilt-driver" skills` for the standalone commands and offline
-example. `"$trial/gilt" skills` prints this reference guide. The standalone
-compiler cannot build static or shared libraries. Check `build --list-targets`
+example. `"$trial/gilt" skills` prints this reference guide. Check `build --list-targets`
 before building.
 
 To return, run `"$previous" samples "$trial/unions.gilt"` with the saved
@@ -1858,13 +1857,16 @@ Runtime checks remain.
   x86-64. On Linux ARM64, `--emit object` and `--emit sharedlib`
   select the ARM64 backend by default.
   `--target web` and `--target wasm` default to `--emit module`.
-  Repeat `--target` to select several targets. `--target all` includes
+  With the production compiler, repeat `--target` to select several
+  targets. Its `--target all` includes
   every supported target for the requested output kind, even when a tool
   is missing. Omit `--emit` to mix executables and modules. The build
   publishes the directory only after every selected target succeeds.
   Standalone builds require a new directory. Check `build --list-targets`
-  for missing host utilities. The standalone `--backend direct` accepts
-  the native executable, including `--target all --emit exe`. For a macOS
+  for missing host utilities. For standalone single-file builds, repeat
+  `--target` to combine `native`, `web` and `wasm`. Standalone `--target all`
+  selects only these three. With `--emit exe`, `--emit object`, `--emit staticlib`
+  or `--emit sharedlib`, it selects only `native`. For a macOS
   cross-build, select one explicit macOS target and install Clang and
   `ld64.lld`. The standalone driver skips startup on the build host.
   Select Linux ARM64 and Windows targets individually on the standalone compiler.
@@ -1887,7 +1889,8 @@ Runtime checks remain.
   on standard input. A cross-build leaves execution marked `not-run`.
 - For an Apple silicon dylib, use `--target macos-arm64 --emit sharedlib`
   with Clang 15 or newer and `ld64.lld`. The standalone driver accepts
-  `requires x` on a Boolean input or `requires x > N` on a byte input.
+  `requires x;` on a Boolean input or `requires x > N;` on a byte input
+  with a literal `N` below 255.
   LLVM supports one `bool -> bool` or `u8 -> u8` identity or constant function.
   Include `program.h`, load `libprogram.dylib` and check that
   `gilt_abi_version()` returns 1 before calling `gilt_v1_NAME`.

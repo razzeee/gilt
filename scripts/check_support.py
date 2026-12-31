@@ -485,6 +485,9 @@ def publish(compiler, tool, route, runtime=False, scalar="u8"):
         command = f"{BUILD} {flags} --out release"
     row = case(compiler, command, scalar, "published",
                dialect="runtime" if runtime else "pure", route=route, target=route.split()[0])
+    if compiler == "installed" and route in ALL:
+        selected = {item.split()[0] for item in outputs}
+        row["missing_production_targets"] = sorted({item.split()[0] for item in ALL[route]} - selected)
     with tempfile.TemporaryDirectory() as work:
         root = Path(work)
         if runtime:
