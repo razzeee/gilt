@@ -193,7 +193,14 @@ The standalone formatter refuses files with comments.
 - On Linux x86-64, use `--emit staticlib` for one or more functions
   that meet the direct object restrictions. Include `program.h` and
   link `libprogram.a` after the caller objects.
-- Use `build` with `--emit sharedlib` and `ld` for the same functions.
+- Use `build --backend llvm` with `ld.bfd` and Clang 15 or newer for up to 256 unary
+  `bool` or `u8` functions that return their input or a literal of the same
+  type. For a C shared library of these functions, use `--backend c --emit
+  sharedlib`. Call `gilt_c_v1_*` with a `uint64_t` and a `uint64_t *`.
+  With `--backend llvm --emit sharedlib`, return an `Option` or `Result`
+  input unchanged. Use `bool`, `u8` or `u64` payloads and check ABI version
+  1 before calling `gilt_v1_*`. Omit `requires` and `decreases` on these routes.
+- Use `build --emit sharedlib` with `ld` for the direct object functions.
   Load `libprogram.so` and check `gilt_abi_version() == 1` before calling
   `gilt_v1_*`. For runtime checks alone, use `runtime --emit sharedlib`
   with the C backend. This exports `gilt_v2_*` with input and output buffers

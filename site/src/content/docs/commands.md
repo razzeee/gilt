@@ -2540,6 +2540,29 @@ the compiler publishes none of the libraries.
 
 ## Build scalar functions with LLVM
 
+On Linux x86-64, the standalone driver can build up to 256 functions
+that take one `u8` or `bool` and return the input or a literal of the
+same type. Install Clang 15 or newer and `ld.bfd`. Omit `requires` and `decreases`.
+
+```sh
+echo 'fn echo(x: u8) -> u8 ensures result == x; { x }' > echo.gilt
+./stage/gilt-driver baseline echo.gilt --out echo.json
+./stage/gilt-driver build echo.gilt --baseline echo.json --backend llvm --out echo-app
+printf '0 255\n' | echo-app/program
+```
+
+The program prints `255`. This checks one call. The source proof covers
+every byte. To call the same function from C, replace `--backend llvm`
+with `--backend c --emit sharedlib` and choose a fresh output directory.
+Include `program.h` and call `gilt_c_v1_echo` with a `uint64_t` input and
+a `uint64_t *` output. A null output or an input above 255 returns 1
+without writing the result.
+
+The standalone `--backend llvm --emit sharedlib` route accepts functions
+that return their single `Option` or `Result` input unchanged. Use `bool`,
+`u8` or `u64` payloads. Check `gilt_abi_version() == 1` before calling
+`gilt_v1_*` with the tagged values declared in `program.h`.
+
 The production compiler defaults to C for native builds. With Clang 15
 or newer on `PATH`, `--backend llvm` emits `program.ll` and compiles it
 at `-O2`. If Clang is missing, the build fails. Use `--backend c` to

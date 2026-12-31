@@ -93,7 +93,7 @@ success by run, file and test name. Shared navigation tests must pass with
 and without the editor feature. Check the Cargo exit statuses separately.
 The counts cover the 735 required and 244 ignored Rust cases in the freeze.
 
-The inventory lists six more cases under `additional_checks`. They came
+Six cases under `additional_checks` came
 with revision `697981857a3675f7e191db706c247b02b1979aa5`, which allows
 pure functions to derive their bodies from exact postconditions. The
 default Cargo run must pass all three tests in `tests/executable_contracts.rs`,
@@ -101,6 +101,12 @@ including the ignored solver case, and `derived_body_is_not_an_editable_range`
 in `tests/preview.rs`. Full discovery must run `test_executable_contracts`
 and `test_executable_contract_targets` in `scripts/test_self_host.py`.
 A skip for missing Wasm tools leaves coverage incomplete.
+
+Four more cases under `additional_checks` cover Linux x86-64. Full
+discovery must pass `test_native_backend_refusals`, `test_native_c_sharedlib`,
+`test_native_llvm_sharedlib` and `test_native_llvm_executable` in
+`scripts/test_self_host.py`. The LLVM cases require Clang. These results
+cover only the tested revision and architecture.
 
 To audit the change, compare `01000adf` with `69798185` for the upstream
 diff and `e5cf7c51` with `c3367ef4` for the merge. The inventory records

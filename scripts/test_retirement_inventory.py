@@ -61,6 +61,8 @@ class Production(unittest.TestCase):
                 ("tests/preview.rs", "", "\n#[test]\nfn derived_body_is_not_an_editable_range() {}\n"),
                 ("tests/preview.rs", "", "\n#[test]\nfn unlisted() {}\n"),
                 ("scripts/test_self_host.py", "test_executable_contract_targets", "renamed"),
+                ("scripts/test_self_host.py", "test_native_c_sharedlib", "renamed"),
+                ("scripts/test_self_host.py", 'and shutil.which("clang"),', ','),
                 ("scripts/test_self_host.py", "", "\nclass Extra:\n    def test_unlisted(self): pass\n"),
             ):
                 target = root / path
@@ -73,7 +75,7 @@ class Production(unittest.TestCase):
     def test_upstream_cases_are_additive_and_require_the_default_target(self):
         report = scope.inventory()
         cases = report["additional_checks"]
-        self.assertEqual(sum(map(len, cases.values())), 6)
+        self.assertEqual(sum(map(len, cases.values())), 10)
         self.assertNotIn("test_named_review", cases["scripts/test_self_host.py"])
         name = "execution_bounds_and_other_clauses_still_apply"
         self.assertEqual(cases["tests/executable_contracts.rs"][name], "ignored")

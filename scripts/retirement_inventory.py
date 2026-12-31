@@ -233,7 +233,22 @@ ADDITIONAL_CHECKS = {
     "scripts/test_self_host.py": {
         "test_executable_contracts": "required",
         "test_executable_contract_targets": "requires Wasm tools",
+        "test_native_backend_refusals": "requires Linux x86-64",
+        "test_native_c_sharedlib": "requires Linux x86-64",
+        "test_native_llvm_sharedlib": "requires Linux x86-64 and Clang",
+        "test_native_llvm_executable": "requires Linux x86-64 and Clang",
     },
+}
+
+
+LINUX_X86 = "platform.machine() == 'x86_64' and sys.platform == 'linux'"
+CHECK_DECORATORS = {
+    "required": [],
+    "requires Wasm tools": ["unittest.skipIf(MISSING, 'requires Wasm tools')"],
+    "requires Linux x86-64": [f"unittest.skipUnless({LINUX_X86}, 'requires Linux x86-64')"],
+    "requires Linux x86-64 and Clang": [
+        f"unittest.skipUnless({LINUX_X86} and shutil.which('clang'), 'requires Linux x86-64 and Clang')"
+    ],
 }
 
 
@@ -268,11 +283,12 @@ def check_declarations(root, paths, frozen):
             if cls.name != "SelfHost" or name not in ADDITIONAL_CHECKS[path]:
                 prior.append((cls.name, name, decorators))
                 continue
-            if name in additions or decorators not in ([], ["unittest.skipIf(MISSING, 'requires Wasm tools')"]):
+            kind = ADDITIONAL_CHECKS[path][name]
+            if name in additions or decorators != CHECK_DECORATORS[kind]:
                 raise ValueError(f"duplicate or reclassified check: {path}:{name}")
-            additions[name] = "requires Wasm tools" if decorators else "required"
+            additions[name] = kind
     if additions != ADDITIONAL_CHECKS[path]:
-        raise ValueError(f"changed executable contract checks in {path}: {additions}")
+        raise ValueError(f"changed additional checks in {path}: {additions}")
     if digest(sorted(prior)) != "f00500c896165f56045ba2b9895a0856b04d6ca11d0dcb5cbe1b0c9449678c6c":
         raise ValueError(f"changed pre-merge test declarations in {path}")
 

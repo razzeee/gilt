@@ -152,16 +152,19 @@ Exhaustive checks cover bool, u8, i8, u16, i16, Option<u8> with at most 65,536 c
 ## Build routes
 
 - `--target`: native, web, wasm, all
-- `--backend`: c, direct
+- `--backend`: c, direct, llvm
 - `--emit`: exe, object, staticlib, sharedlib, module
 
 | Target, output and backend | Extra tools | Limits |
 | --- | --- | --- |
 | `native exe c` | CC or GCC, assembler, linker | Default. Run examples at startup. Only this route builds string labels. C callers must satisfy preconditions. |
+| `native exe llvm` | Clang 15 or newer, ld.bfd | Up to 256 unary bool or u8 functions returning their input or a literal of the same type. No requires or decreases. Check startup with empty input. |
 | `native exe direct` | none | Up to 256 functions. Check startup with empty input. Run examples separately. |
 | `native object direct` | none | One bool or u8 identity or literal, or a tagged identity with bool, u8 or u64 payloads. Only u8 accepts requires x > N with N below 255. No execution. |
 | `native staticlib direct` | none | One or more functions with the same restrictions as native object direct. Link libprogram.a after the caller objects. No execution. |
 | `native sharedlib direct` | ld | Same functions as native staticlib direct. Load libprogram.so and check gilt_abi_version() == 1 before calling gilt_v1_*. No execution. |
+| `native sharedlib llvm` | Clang 15 or newer, ld.bfd | Option or Result identities with bool, u8 or u64 payloads. No requires or decreases. Check gilt_abi_version() == 1 before calling gilt_v1_*. No execution. |
+| `native sharedlib c` | CC or GCC, assembler, linker | Unary bool or u8 functions returning their input or a literal of the same type. No requires or decreases. Call gilt_c_v1_* with uint64_t input and output storage. No execution. |
 | `web module javascript` | Node.js | Load and run examples. Use Number through 32 bits and BigInt for 64-bit integers. Tagged payloads support bool, u8 or u64. |
 | `wasm module c` | Clang with Wasm multivalue, wasm-ld, Node.js | No preconditions or string signatures. Validate the module without running it. |
 
@@ -186,7 +189,7 @@ Timeouts accept 0 to 60,000 milliseconds. The default is 10,000 milliseconds.
 | `unsupported-command` | `help`, `explain`, `exhaustive`, `bench`, `lint`, `doc`, `induction`, `contract-alternatives`, `contract-compare`, `contract-quality`, `chunk`, `merge`, `bench-workflow`, `native-check`, `validate-translation`, `store`, `audit`, `history`, `--cli-version 2 prove`, `--cli-version 2 exhaustive`, `--cli-version 2 test`, `--cli-version 2 build`, `--cli-version 2 verify` |
 | `unsupported-option` | `fmt --diff`, `build --view`, `test --examples`, `samples --json`, `baseline --json`, `runtime --json`, `obligation --out`, `verify --changed-since`, `verify --reviewed-comments` |
 | `unsupported-target` | `both`, `linux-x86_64`, `linux-arm64`, `macos-arm64`, `macos-x86_64`, `windows-arm64`, `windows-x86_64` |
-| `unsupported-backend` | `llvm`, `web with explicit backend`, `wasm with explicit backend`, `native object c`, `native staticlib c`, `native sharedlib c` |
+| `unsupported-backend` | `runtime llvm`, `web with explicit backend`, `wasm with explicit backend`, `native object c`, `native staticlib c`, `native object llvm`, `native staticlib llvm` |
 | `unsupported-emit` | `native module`, `web exe`, `wasm exe`, `web object`, `wasm object`, `web sharedlib`, `wasm sharedlib`, `web staticlib`, `wasm staticlib`, `runtime module with --verify or --backend`, `prove --emit` |
 | `unsupported-proof` | `preview --prove`, `verify --modular`, `verify.proof other than required`, `unsupported runtime verification`, `runtime verification without obligations`, `baseline --modular`, `baseline --pin-dependencies`, `obligation --generate`, `obligation --check`, `build --modular`, `translation outside native exe direct`, `Boolean translation input`, `replay outside the Boolean fragment`, `string content reasoning` |
 | `unsupported-limit` | `multi-file replay`, `arithmetic budget exhausted` |
