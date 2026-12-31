@@ -131,8 +131,32 @@
       "after": "dc894e72efed7b8f67ecfce89abc86d04f8d0f308fe257d40ce9d90bd9810529"
     },
     {
-      "before": "dc894e72efed7b8f67ecfce89abc86d04f8d0f308fe257d40ce9d90bd9810529",
-      "after": "560953f63085f7ab00542d237c5279340ea834a5863f38f44cce15c510f0da8e",
+      "before": "1c26b7cb522f3bd45b5da94932339f6cbed1f7613ce8732398d63d004f648792",
+      "after": "3404314d2637ff3e488ba6731de9c7a7b15efee14d944f977dcd3b498d534da7",
+      "kind": "feature",
+      "tool": "linux-x86_64",
+      "need": "Replace Rust for the LLVM executable, LLVM tagged identity and C scalar shared library consumers. Emit LLVM IR or C from the reviewed interface and check the binaries with independent inputs in test_native_llvm_executable, test_native_llvm_sharedlib and test_native_c_sharedlib. Move file diagnostics to the response stage to fit the seed compiler limit and retain test_exhaustive_file_error_spans.",
+      "test": "scripts/test_self_host.py:test_native_llvm_executable"
+    },
+    {
+      "before": "3404314d2637ff3e488ba6731de9c7a7b15efee14d944f977dcd3b498d534da7",
+      "after": "4dec858735b04ce086d8c264eebb20eae85a3af2684be3a4a2cc36f896a84ff8",
+      "kind": "correctness",
+      "tool": "linux-x86_64",
+      "need": "Declare the Linux x86-64 target in LLVM modules so Clang can link them without overriding the target. Recompile the published IR with target override warnings treated as errors.",
+      "test": "scripts/test_self_host.py:test_native_llvm_executable"
+    },
+    {
+      "before": "4dec858735b04ce086d8c264eebb20eae85a3af2684be3a4a2cc36f896a84ff8",
+      "after": "4a9678827075c4ed1f4d72cca193e709dfbe3cbf50cfc1d9ff96c452cc4fa351",
+      "kind": "correctness",
+      "tool": "linux-x86_64",
+      "need": "Link LLVM output through standard output with ld.bfd because a linker can close the driver's extra file descriptor. Require successful compilation and a nonempty binary, then check the tagged output with an independent C caller.",
+      "test": "scripts/test_self_host.py:test_native_llvm_sharedlib"
+    },
+    {
+      "before": "4a9678827075c4ed1f4d72cca193e709dfbe3cbf50cfc1d9ff96c452cc4fa351",
+      "after": "ff73e284264b0d16a04737d8b8c8308ff0b6aa28d9e4ed578dc5120be8dd1116",
       "kind": "compatibility",
       "need": "Preserve file and project scope for CLI version 2 proofs, exhaustive checks, examples, builds and protected review. Check published module hashes independently and keep prior outputs intact when a later source fails.",
       "test": "scripts/test_self_host.py:test_versioned_build"

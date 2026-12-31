@@ -1,5 +1,110 @@
 program {
     let message[];
+    if arg_is(1,"fileDiagnostic") {
+        let start = arg(5);
+        let width = arg(6);
+        let detail = arg(7);
+        let reason = arg(8);
+        let syntax = arg(9);
+        let unexpected = arg(10);
+        let mode = arg(11);
+        let count = 0;
+        lines(3) {
+            count = 0;
+            while count < length { message[count] = byte(count); count = count+1; }
+        }
+        let unknown = reason == 33053979968501614;
+        if mode {
+            write("{"); emit(34); write("schema_version"); emit(34); write(":1,");
+            emit(34); write("evidence_kind"); emit(34); write(":"); emit(34); write("exhaustive-verification"); emit(34);
+            write(","); emit(34); write("status"); emit(34); write(":"); emit(34); write("failed"); emit(34);
+            write(","); emit(34); write("functions"); emit(34); write(":[],"); emit(34); write("tests_passed"); emit(34);
+            write(":0,"); emit(34); write("diagnostics"); emit(34); write(":[{"); emit(34); write("start"); emit(34);
+            write(":"); write(start); write(","); emit(34); write("end"); emit(34); write(":"); write(start+width);
+            write(","); emit(34); write("code"); emit(34); write(":"); emit(34);
+        } else { write("error["); }
+        if syntax { write("syntax"); } else { if unknown { write("name"); } else { write("type"); } }
+        if mode { emit(34); write(","); emit(34); write("message"); emit(34); write(":"); emit(34); }
+        else { write("]: "); }
+        if unknown {
+            if message[detail+8] == 110 { write("unknown variable `"); } else { write("unknown function `"); }
+            let pos = 0;
+            lines(2) {
+                if pos <= start && start < pos+length {
+                    let i = start-pos;
+                    while i < length && pos+i < start+width && byte(i) > 32 && byte(i) != 40 {
+                        emit(byte(i)); i = i+1;
+                    }
+                }
+                pos = pos+length+1;
+            }
+            emit(96);
+        } else {
+            if unexpected { write("unexpected character"); }
+            else { while detail < count { emit(message[detail]); detail = detail+1; } }
+        }
+        if mode { emit(34); print("}]}"); } else { emit(10); }
+        if mode == 0 {
+            write(" --> ");
+            let field = 0;
+            let j = 0;
+            lines(4) {
+                if field >= 2 {
+                    if field > 2 { emit(63); }
+                    j = 0;
+                    while j < length {
+                        if byte(j) < 32 || byte(j) == 127 { emit(63); } else { emit(byte(j)); }
+                        j = j+1;
+                    }
+                }
+                field = field+1;
+            }
+            let base = 0;
+            let line = 1;
+            lines(2) {
+                if base <= start && start <= base+length {
+                    let col = start-base;
+                    write(":"); write(line); write(":"); print(col+1);
+                    write(line); write(" | ");
+                    let left = 0;
+                    if col > 48 { left = col-48; write("..."); }
+                    j = left;
+                    while j < length && j < col+96 && byte(j) != 13 {
+                        if (byte(j) < 32 && byte(j) != 9) || byte(j) == 127 { emit(63); }
+                        else { emit(byte(j)); }
+                        j = j+1;
+                    }
+                    if j < length && byte(j) != 13 { write("..."); }
+                    emit(10);
+                    let digits = line;
+                    while digits { emit(32); digits = digits/10; }
+                    write(" | ");
+                    if left { write("   "); }
+                    j = left;
+                    while j < col {
+                        if byte(j) == 9 { emit(9); } else { emit(32); }
+                        j = j+1;
+                    }
+                    emit(94);
+                    j = 1;
+                    while j < width && j < 96 { emit(94); j = j+1; }
+                    emit(10);
+                }
+                base = base+length+1;
+                line = line+1;
+            }
+            if start == base {
+                write(":"); write(line); print(":1");
+                write(line); print(" | ");
+                while line { emit(32); line = line/10; }
+                print(" | ^");
+            }
+            if reason == 33053979968501614 {
+                print("  help: Check the spelling against the parameters and function declarations in this file.");
+            }
+            print("failed; 0 tests passed");
+        }
+    }
     let file_error = arg_is(1,"fileError1") || arg_is(1,"fileError2") || arg_is(1,"fileError3") ||
         arg_is(1,"fileError4") || arg_is(1,"fileError5") || arg_is(1,"fileError6") ||
         arg_is(1,"fileError7") || arg_is(1,"fileError8") || arg_is(1,"fileError9");
@@ -71,6 +176,11 @@ program {
             print("- wasm-ld");
             print("- node");
             print("- ld");
+            print("- clang");
+            print("- ld.bfd");
+            print("- clang");
+            print("- ld.bfd");
+            print("CC gcc");
         } else {
             print("exit 0");
             let tool = 0;
@@ -90,10 +200,13 @@ program {
                 }
                 if tool == 3 { print("web exe unsupported"); write("wasm module c "); }
                 if tool == 6 { write("native sharedlib direct "); }
+                if tool == 7 { write("native exe llvm "); }
+                if tool == 9 { write("native sharedlib llvm "); }
+                if tool == 11 { write("native sharedlib c "); }
                 if byte(0) == 49 { write("available "); } else { write("missing "); }
                 let i = 1;
                 while i < length { emit(byte(i)); i = i+1; }
-                if tool == 3 || tool == 4 { write(", "); } else { emit(10); }
+                if tool == 3 || tool == 4 || tool == 7 || tool == 9 { write(", "); } else { emit(10); }
                 tool = tool+1;
             }
             print("wasm exe unsupported");
@@ -145,7 +258,7 @@ program {
         print("gilt runtime SOURCE --verify [--baseline FILE]");
         print("gilt runtime SOURCE --emit module --out DIR");
         print("gilt runtime SOURCE --emit sharedlib --out DIR");
-        print("Build options: [--target native|web|wasm|all]... [--emit exe|object|staticlib|sharedlib|module] [--backend c|direct] [--json]");
+        print("Build options: [--target native|web|wasm|all]... [--emit exe|object|staticlib|sharedlib|module] [--backend c|direct|llvm] [--json]");
         print("Use --require-replay FILE [--replay-timeout-ms N] for a file or single-source project.");
         print("Use --require-translation-validation [--translation-timeout-ms N] for native direct executables.");
         print("JSONL ends with a summary. For project file checks, use --edition 1 or --jsonl.");
@@ -359,7 +472,14 @@ program {
             print("- On Linux x86-64, use `--emit staticlib` for one or more functions");
             print("  that meet the direct object restrictions. Include `program.h` and");
             print("  link `libprogram.a` after the caller objects.");
-            print("- Use `build` with `--emit sharedlib` and `ld` for the same functions.");
+            print("- Use `build --backend llvm` with `ld.bfd` and Clang 15 or newer for up to 256 unary");
+            print("  `bool` or `u8` functions that return their input or a literal of the same");
+            print("  type. For a C shared library of these functions, use `--backend c --emit");
+            print("  sharedlib`. Call `gilt_c_v1_*` with a `uint64_t` and a `uint64_t *`.");
+            print("  With `--backend llvm --emit sharedlib`, return an `Option` or `Result`");
+            print("  input unchanged. Use `bool`, `u8` or `u64` payloads and check ABI version");
+            print("  1 before calling `gilt_v1_*`. Omit `requires` and `decreases` on these routes.");
+            print("- Use `build --emit sharedlib` with `ld` for the direct object functions.");
             print("  Load `libprogram.so` and check `gilt_abi_version() == 1` before calling");
             print("  `gilt_v1_*`. For runtime checks alone, use `runtime --emit sharedlib`");
             print("  with the C backend. This exports `gilt_v2_*` with input and output buffers");
@@ -371,7 +491,7 @@ program {
     let usage = arg_is(1,"usage");
     let exhausted = arg_is(1,"exhausted");
     let module = arg_is(1,"moduleBackend") || arg_is(1,"moduleEmit");
-    let backend = arg_is(1,"badBackend") || arg_is(1,"moduleBackend") || arg_is(1,"objectBackend") || arg_is(1,"staticBackend") || arg_is(1,"sharedBackend");
+    let backend = arg_is(1,"badBackend") || arg_is(1,"moduleBackend") || arg_is(1,"objectBackend") || arg_is(1,"staticBackend");
     let named = arg_is(1,"namedProof");
     let proof = arg_is(1,"badProof") || arg_is(1,"validationScope") || named;
     if usage || exhausted || module || backend || proof || arg_is(1,"badCommand") ||
@@ -410,11 +530,10 @@ program {
         if module { write("use --target web or --target wasm with --emit module and no native backend"); }
         if arg_is(1,"objectBackend") { write("--emit object requires --backend direct"); }
         if arg_is(1,"staticBackend") { write("--emit staticlib requires --backend direct"); }
-        if arg_is(1,"sharedBackend") { write("--emit sharedlib requires --backend direct"); }
         if named { write("records and enums require an inline proof. Run gilt prove SOURCE without --modular"); }
         if (named || exhausted || module || arg_is(1,"badCommand") || arg_is(1,"badLimit") ||
-            arg_is(1,"validationScope") || arg_is(1,"objectBackend") || arg_is(1,"staticBackend") || arg_is(1,"sharedBackend")) == 0 {
-            if arg_is(4,"build") { write("expected build (SOURCE --baseline FILE | --source ID [--trusted-ref REF]) --out DIR [--target native|web|wasm|all]... [--backend c|direct] [--emit exe|object|staticlib|sharedlib|module] [--require-replay FILE [--replay-timeout-ms N]] [--require-translation-validation [--translation-timeout-ms N]] [--json]"); }
+            arg_is(1,"validationScope") || arg_is(1,"objectBackend") || arg_is(1,"staticBackend")) == 0 {
+            if arg_is(4,"build") { write("expected build (SOURCE --baseline FILE | --source ID [--trusted-ref REF]) --out DIR [--target native|web|wasm|all]... [--backend c|direct|llvm] [--emit exe|object|staticlib|sharedlib|module] [--require-replay FILE [--replay-timeout-ms N]] [--require-translation-validation [--translation-timeout-ms N]] [--json]"); }
             if arg_is(4,"baseline") { write("expected SOURCE --out FILE"); }
             if arg_is(4,"preview") { write("only static preview is supported; run gilt prove on the edited source"); }
             if arg_is(4,"obligation") { write("expected obligation SOURCE --function NAME --baseline FILE --replay FILE"); }

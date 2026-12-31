@@ -126,6 +126,7 @@ program {
     let entry = 0;
     let revision = 0;
     let direct = 0;
+    let llvm = 0;
     let object = 0;
     let archive = 0;
     let native = 0;
@@ -222,6 +223,7 @@ program {
                         }
                         if index == backend_arg {
                             if arg_is(option,"c") { seen = 1; }
+                            if arg_is(option,"llvm") { llvm = 1; seen = 1; }
                             if arg_is(option,"direct") { direct = 1; seen = 1; }
                         }
                         if index == emit_arg {
@@ -266,8 +268,8 @@ program {
             if problem == 0 && validate && (direct == 0 || object || web || wasm || module) { problem = 11; }
             if problem == 0 && (((web || wasm) && (backend_arg || (emit_arg && module == 0))) || (module && native)) { problem = 10; }
             if object && problem == 0 {
-                if backend_arg && direct == 0 { problem = 10; }
-                direct = 1;
+                if backend_arg == 0 { direct = 1; }
+                if direct == 0 && archive != 2 { problem = 10; }
             }
             if entry {
                 if positional || reviewed { problem = 1; }
@@ -907,22 +909,36 @@ program {
         let wasm_ok = arg_is(1,"wasmValidated");
         let linked = arg_is(1,"wasmLinked");
         let header = arg_is(1,"interface");
-        if object && ok {
+        if (object || llvm) && ok {
             if arg_is(1,"native") {
-                write("run interface 3 0 pure $2 $1 ");
-                if archive { write("library"); } else { write("object"); }
+                if direct { write("run interface 3 0 pure $2 $1 "); }
+                else { write("run interface 4 0 pure $2 $1 "); }
+                if archive || llvm { write("library"); } else { write("object"); }
                 write(" 0 "); print(budgets[0]);
             }
-            if header {
+            if header && llvm && object == 0 { print("run llvmSource 3 0 elf 0 $4 llvmExe"); }
+            if header && object && direct == 0 {
+                if llvm { print("run declaration 10 0 elf 0 $4 sharedHeader"); }
+                else { print("run declaration 10 0 elf 0 $4 cHeader"); }
+            }
+            if header && direct {
                 write("run declaration 10 0 elf 0 $3 ");
                 if archive == 2 { print("sharedHeader"); } else { print("header"); }
             }
-            if arg_is(1,"declaration") {
+            if arg_is(1,"declaration") && llvm { print("run llvmSource 3 0 elf 0 $4 llvmShared"); }
+            if arg_is(1,"declaration") && llvm == 0 && direct == 0 { print("run cSource 3 0 elf 0 $4 cShared"); }
+            if arg_is(1,"cSource") { print("execute compiled 3 9 30 18 CC gcc -std=c11 -O2 -shared -fPIC -x c - -o @artifact"); }
+            if arg_is(1,"declaration") && direct {
                 if archive == 2 { print("run objects 4 0 elf 0 $3 sharedlib"); }
                 else { if archive { print("run compiled 18 0 elf 0 $3 staticlib"); }
                 else { print("run compiled 18 0 elf 0 $3 object"); } }
             }
             if arg_is(1,"objects") { print("execute compiled 4 9 30 18 - ld -shared --whole-archive @input -o @artifact"); }
+            if arg_is(1,"llvmSource") {
+                write("produce compiled 3 18 30 - clang --target=x86_64-linux-gnu -fuse-ld=bfd -O2 ");
+                if object { write("-shared -fPIC "); }
+                print("-x ir - -o /proc/self/fd/1");
+            }
         }
         if direct && object == 0 && ok {
             if arg_is(1,"native") { write("run lowered 3 0 pure $2 $1 direct 0 "); print(budgets[0]); }
@@ -964,7 +980,7 @@ program {
             if wasm_obj { print("produce wasmLinked 9 20 30 - wasm-ld --no-entry @input -o -"); }
             if linked { print("external wasmValidated 20 9 10 - node -e process.exitCode=Number(!WebAssembly.validate(require('node:fs').readFileSync(0)))"); }
         }
-        if arg_is(1,"native") && direct == 0 && native {
+        if arg_is(1,"native") && direct == 0 && llvm == 0 && object == 0 && native {
             print("store prelude 3");
             print("#define _POSIX_C_SOURCE 200809L");
             print("#include <stdint.h>");
@@ -1153,11 +1169,21 @@ program {
                             if js { write("gilt-js-v2"); } else { write("gilt-wasm-v1"); }
                             emit(34); emit(44);
                             emit(34); write("emit"); emit(34); emit(58); emit(34); write("module");
+                        } else { if llvm {
+                            write("llvm"); emit(34); emit(44);
+                            emit(34); write("abi"); emit(34); emit(58); emit(34);
+                            if object { write("x86_64-linux-sysv-gilt-v1"); } else { write("x86_64-unknown-linux-gnu"); }
                         } else { if direct {
                             write("direct"); emit(34); emit(44);
                             emit(34); write("abi"); emit(34); emit(58); emit(34); write("x86_64-linux");
                             if object { write("-sysv-gilt-v1"); }
-                        } else { write("c"); } }
+                        } else {
+                            write("c");
+                            if object {
+                                emit(34); emit(44); emit(34); write("abi"); emit(34); emit(58); emit(34);
+                                write("x86_64-linux-sysv-gilt-c-v1");
+                            }
+                        } } }
                         emit(34); emit(44);
                         if object {
                             emit(34); write("emit"); emit(34); write(":"); emit(34);
@@ -1221,7 +1247,8 @@ program {
             }
             if web { write(" 19 program.mjs"); }
             if wasm { write(" 20 program.wasm"); }
-            if native && direct == 0 { write(" 3 program.c"); }
+            if llvm { write(" 3 program.ll"); }
+            else { if native && direct == 0 { write(" 3 program.c"); } }
             print(" 4 build.json");
         }
         if arg_is(1,"published") && ok {
@@ -1236,6 +1263,8 @@ program {
                 let group = native+web+wasm > 1;
                 if group && native { print("target: native; backend: c; startup: passed"); }
                 if direct { print("backend: direct"); }
+                if llvm { print("backend: llvm"); }
+                if object && direct == 0 && llvm == 0 { print("backend: c"); }
                 if web {
                     if group { print("target: web; backend: javascript; startup: passed"); }
                     else { print("backend: javascript"); }
@@ -1288,7 +1317,8 @@ program {
             let located = hi > lo && detail < saved && failure[detail] == 32;
             let hashing = arg_is(1,"components") || arg_is(1,"artifacts");
             let timed = (rejected && expired) || (hashing && (expired || arg_is(2,"142")));
-            let bad_body = located || header || wasm_src || exports;
+            let bad_body = located || header || wasm_src || exports || arg_is(1,"llvmSource") ||
+                arg_is(1,"cSource") || arg_is(1,"declaration");
             let excerpt[];
             let used = 0;
             if located {
@@ -1421,8 +1451,12 @@ program {
                     }
                 } } }
             } else { if arg_is(1,"compiled") && direct == 0 {
-                if arg_is(2,"127") { write("missing C compiler: set CC or install gcc"); }
-                else { write("C compiler failed"); }
+                if llvm {
+                    if absent { write("missing clang on PATH"); } else { write("clang failed"); }
+                } else {
+                    if arg_is(2,"127") { write("missing C compiler: set CC or install gcc"); }
+                    else { write("C compiler failed"); }
+                }
             } else { if hashing {
                 if absent { write("install sha256sum to hash build artifacts"); }
                 else { if timed { write("sha256sum timed out hashing build artifacts"); }
@@ -1471,7 +1505,13 @@ program {
                         while i < length { emit(byte(i)); i = i+1; }
                     }
                 }
-            } else { write("native build failed"); } } } } } } } } }
+            } else {
+                if bad_body {
+                    if object && llvm { write("expected Option or Result identities without requires"); }
+                    else { write("expected unary bool or u8 identities or literals without requires"); }
+                }
+                else { write("native build failed"); }
+            } } } } } } } } }
             if located {
                 write(": ");
                 let i = detail+1;
@@ -2038,7 +2078,6 @@ program {
         if unsupported == 10 { print("objectBackend"); }
         if unsupported == 11 { print("validationScope"); }
         if unsupported == 12 { print("staticBackend"); }
-        if unsupported == 13 { print("sharedBackend"); }
     }
     if arg_is(1,"copied") && (obligation == 0 || ok) {
         if ok { print("run scanned 1 0 scan $0 0 0"); } else { error = 1; }
@@ -2185,90 +2224,18 @@ program {
     }
     if diagnostic {
         error = 0;
-        print("report 1");
-        let unknown = reason == 33053979968501614;
-        if mode {
-            write("{"); emit(34); write("schema_version"); emit(34); write(":1,");
-            emit(34); write("evidence_kind"); emit(34); write(":"); emit(34); write("exhaustive-verification"); emit(34);
-            write(","); emit(34); write("status"); emit(34); write(":"); emit(34); write("failed"); emit(34);
-            write(","); emit(34); write("functions"); emit(34); write(":[],"); emit(34); write("tests_passed"); emit(34);
-            write(":0,"); emit(34); write("diagnostics"); emit(34); write(":[{"); emit(34); write("start"); emit(34);
-            write(":"); write(start); write(","); emit(34); write("end"); emit(34); write(":"); write(start+width);
-            write(","); emit(34); write("code"); emit(34); write(":"); emit(34);
-        } else { write("error["); }
-        if syntax { write("syntax"); } else { if unknown { write("name"); } else { write("type"); } }
-        if mode { emit(34); write(","); emit(34); write("message"); emit(34); write(":"); emit(34); }
-        else { write("]: "); }
-        if unknown {
-            if message[detail+8] == 110 { write("unknown variable `"); } else { write("unknown function `"); }
-            let pos = 0;
-            lines(6) {
-                if pos <= start && start < pos+length {
-                    let i = start-pos;
-                    while i < length && pos+i < start+width && byte(i) > 32 && byte(i) != 40 {
-                        emit(byte(i)); i = i+1;
-                    }
-                }
-                pos = pos+length+1;
-            }
-            emit(96);
-        } else {
-            if unexpected { write("unexpected character"); }
-            else { while detail < count { emit(message[detail]); detail = detail+1; } }
-        }
-        if mode { emit(34); print("}]}"); } else { emit(10); }
+        write("run fileDiagnostic 9 0 response fileDiagnostic $0 $4 $5 ");
+        write(start); write(" "); write(width); write(" "); write(detail); write(" "); write(reason);
+        write(" "); write(syntax); write(" "); write(unexpected); write(" "); print(mode);
     }
-    if diagnostic && mode == 0 {
-        write(" --> ");
-        let j = 0;
-        while j < size {
-            if path[j] < 32 || path[j] == 127 { emit(63); } else { emit(path[j]); }
-            j = j+1;
+    if arg_is(1,"fileDiagnostic") {
+        assert(ok);
+        print("report 1");
+        lines(12) {
+            let i = 0;
+            while i < length { emit(byte(i)); i = i+1; }
+            emit(10);
         }
-        let base = 0;
-        let line = 1;
-        lines(6) {
-            if base <= start && start <= base+length {
-                let col = start-base;
-                write(":"); write(line); write(":"); print(col+1);
-                write(line); write(" | ");
-                let left = 0;
-                if col > 48 { left = col-48; write("..."); }
-                j = left;
-                while j < length && j < col+96 && byte(j) != 13 {
-                    if (byte(j) < 32 && byte(j) != 9) || byte(j) == 127 { emit(63); }
-                    else { emit(byte(j)); }
-                    j = j+1;
-                }
-                if j < length && byte(j) != 13 { write("..."); }
-                emit(10);
-                let digits = line;
-                while digits { emit(32); digits = digits/10; }
-                write(" | ");
-                if left { write("   "); }
-                j = left;
-                while j < col {
-                    if byte(j) == 9 { emit(9); } else { emit(32); }
-                    j = j+1;
-                }
-                emit(94);
-                j = 1;
-                while j < width && j < 96 { emit(94); j = j+1; }
-                emit(10);
-            }
-            base = base+length+1;
-            line = line+1;
-        }
-        if start == base {
-            write(":"); write(line); print(":1");
-            write(line); print(" | ");
-            while line { emit(32); line = line/10; }
-            print(" | ^");
-        }
-        if reason == 33053979968501614 {
-            print("  help: Check the spelling against the parameters and function declarations in this file.");
-        }
-        print("failed; 0 tests passed");
     }
     if error {
         if error == 5 && (count == 0 || arg_is(2,"2") == 0) { error = 9; }

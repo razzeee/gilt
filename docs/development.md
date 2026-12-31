@@ -91,7 +91,34 @@ order and run `scripts/dev python3 scripts/retirement_inventory.py --qualify
 default.log recovery.log navigation.log`. The report lists every missing
 success by run, file and test name. Shared navigation tests must pass with
 and without the editor feature. Check the Cargo exit statuses separately.
-The counts only describe coverage of the frozen cases.
+The counts cover the 735 required and 244 ignored Rust cases in the freeze.
+
+Six cases under `additional_checks` came
+with revision `697981857a3675f7e191db706c247b02b1979aa5`, which allows
+pure functions to derive their bodies from exact postconditions. The
+default Cargo run must pass all three tests in `tests/executable_contracts.rs`,
+including the ignored solver case, and `derived_body_is_not_an_editable_range`
+in `tests/preview.rs`. Full discovery must run `test_executable_contracts`
+and `test_executable_contract_targets` in `scripts/test_self_host.py`.
+A skip for missing Wasm tools leaves coverage incomplete.
+
+Four more cases under `additional_checks` cover Linux x86-64. Full
+discovery must pass `test_native_backend_refusals`, `test_native_c_sharedlib`,
+`test_native_llvm_sharedlib` and `test_native_llvm_executable` in
+`scripts/test_self_host.py`. The LLVM cases require Clang. These results
+cover only the tested revision and architecture.
+
+Full discovery must also pass the eight CLI version 2 cases listed under
+`additional_checks` in `scripts/retirement_inventory.py`. They cover builds,
+replay, protected review and publication, proof scope and incomplete proofs,
+exhaustive checks and examples.
+
+To audit the change, compare `01000adf` with `69798185` for the upstream
+diff and `e5cf7c51` with `c3367ef4` for the merge. The inventory records
+the merged source hashes under `freeze.sources`. At `e5cf7c51` the Rust
+test declarations matched the frozen list. The separate Python digest
+covers the 372 pre-merge methods by class, name and decorators. Keep these
+inputs fixed and account for later tests separately.
 
 Follow [ADR 0006](adr/0006-retire-rust-before-python.md) when changing a
 compiler. Keep the original pins. For each change to Rust compiler sources
@@ -99,7 +126,10 @@ or the bootstrap compiler and scanner inputs, append a record to the
 `rust` or `bootstrap` list in
 [`retirement-changes.json`](../scripts/retirement-changes.json):
 
-* Copy `before` and `after` from the inventory diagnostic.
+* Copy `before` and `after` from the inventory diagnostic. The first
+  reviewed change after the merge starts at the corresponding
+  `freeze.sources` entry's `after` hash. Keep the 17 earlier bootstrap
+  records intact. The merge has no maintenance record.
 * Set `kind` to `correctness` or `compatibility` and explain the defect
   or compatibility requirement in `need`.
 * Only `bootstrap` permits `feature`. Name an open Rust dependency in
@@ -190,6 +220,11 @@ Run `scripts/dev suite retirement` to list the blockers for `HEAD` as JSON.
 The report includes the frozen production scope and a result for each
 requirement. The command exits with status 1 while any requirement remains
 failed, missing, stale or incomplete.
+
+The inherited language feature remains unresolved under ADR 0006.
+`requirements.freeze` blocks retirement even when every other check
+passes. A valid inventory establishes the scope of the change. It grants
+no approval or parity credit.
 
 To check local evidence, supply the directory of a full run and the same
 trial inputs you used for qualification:

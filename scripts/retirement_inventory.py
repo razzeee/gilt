@@ -1,5 +1,6 @@
 import argparse
 import ast
+from collections import Counter
 from copy import deepcopy
 import hashlib
 import json
@@ -222,14 +223,91 @@ def commands():
     return result
 
 
+ADDITIONAL_CHECKS = {
+    "tests/executable_contracts.rs": {
+        "omitted_bodies_survive_formatting_and_explicit_replacement": "required",
+        "omitted_bodies_require_a_definition": "required",
+        "execution_bounds_and_other_clauses_still_apply": "ignored",
+    },
+    "tests/preview.rs": {"derived_body_is_not_an_editable_range": "required"},
+    "scripts/test_self_host.py": {
+        "test_executable_contracts": "required",
+        "test_executable_contract_targets": "requires Wasm tools",
+        "test_native_backend_refusals": "requires Linux x86-64",
+        "test_native_c_sharedlib": "requires Linux x86-64",
+        "test_native_llvm_sharedlib": "requires Linux x86-64 and Clang",
+        "test_native_llvm_executable": "requires Linux x86-64 and Clang",
+        "test_versioned_build": "required",
+        "test_versioned_build_replay": "required",
+        "test_versioned_protected_build": "required",
+        "test_versioned_protected_review": "required",
+        "test_versioned_symbolic_scope": "required",
+        "test_versioned_proof_incomplete": "required",
+        "test_versioned_exhaustive_scope": "required",
+        "test_versioned_examples": "required",
+    },
+}
+
+
+LINUX_X86 = "platform.machine() == 'x86_64' and sys.platform == 'linux'"
+CHECK_DECORATORS = {
+    "required": [],
+    "requires Wasm tools": ["unittest.skipIf(MISSING, 'requires Wasm tools')"],
+    "requires Linux x86-64": [f"unittest.skipUnless({LINUX_X86}, 'requires Linux x86-64')"],
+    "requires Linux x86-64 and Clang": [
+        f"unittest.skipUnless({LINUX_X86} and shutil.which('clang'), 'requires Linux x86-64 and Clang')"
+    ],
+}
+
+
+def rust_declarations(text):
+    for attrs, name in re.findall(r"(?m)^\s*((?:#\[[^]]*\]\s*)+)fn (\w+)\(", text):
+        if re.search(r"#\[\s*test\s*\]", attrs):
+            yield name, "ignored" if re.search(r"#\[\s*ignore\b", attrs) else "required"
+
+
+def check_declarations(root, paths, frozen):
+    expected = Counter((path, name, kind) for group in (frozen, ADDITIONAL_CHECKS)
+                       for path, cases in group.items() if path.endswith(".rs") for name, kind in cases.items())
+    actual = Counter()
+    for path in paths:
+        if path == "build.rs" or path.startswith(("src/", "tests/")) and path.endswith(".rs"):
+            for name, kind in rust_declarations((root / path).read_text()):
+                actual[path, name, kind] += 1
+    if expected != actual:
+        raise ValueError(f"changed Rust checks: missing {expected - actual}, extra {actual - expected}")
+
+    path = "scripts/test_self_host.py"
+    prior = []
+    additions = {}
+    for cls in ast.parse((root / path).read_text()).body:
+        if not isinstance(cls, ast.ClassDef):
+            continue
+        for method in cls.body:
+            if not isinstance(method, ast.FunctionDef) or not method.name.startswith("test_"):
+                continue
+            name = method.name
+            decorators = [ast.unparse(d) for d in method.decorator_list]
+            if cls.name != "SelfHost" or name not in ADDITIONAL_CHECKS[path]:
+                prior.append((cls.name, name, decorators))
+                continue
+            kind = ADDITIONAL_CHECKS[path][name]
+            if name in additions or decorators != CHECK_DECORATORS[kind]:
+                raise ValueError(f"duplicate or reclassified check: {path}:{name}")
+            additions[name] = kind
+    if additions != ADDITIONAL_CHECKS[path]:
+        raise ValueError(f"changed additional checks in {path}: {additions}")
+    if digest(sorted(prior)) != "f00500c896165f56045ba2b9895a0856b04d6ca11d0dcb5cbe1b0c9449678c6c":
+        raise ValueError(f"changed pre-merge test declarations in {path}")
+
+
 def checks(root):
     result = {}
     for block in (root / "scripts/retirement-checks.txt").read_text().strip().split("\n\n"):
         path, *cases = block.splitlines()
         text = (root / path).read_text()
         if path.endswith(".rs"):
-            found = {("ignored " if "#[ignore" in attrs else "") + name for attrs, name in
-                     re.findall(r"(?m)^\s*#\[test\]\s*((?:#\[[^]]*\]\s*)*)fn (\w+)\(", text)}
+            found = {("ignored " if kind == "ignored" else "") + name for name, kind in rust_declarations(text)}
         else:
             found = {node.name for node in ast.walk(ast.parse(text)) if isinstance(node, ast.FunctionDef)}
         missing = set(cases) - found
@@ -270,9 +348,37 @@ ORIGINAL = {
     "bootstrap": "28cb40e0d83ee81bb0152aa2d489e2dd8f2af9a1978af8ce9730436f8efbd009",
 }
 
+FREEZE = {
+    "revision": "697981857a3675f7e191db706c247b02b1979aa5",
+    "feature": "Pure functions with bodies derived from exact postconditions",
+    "status": "unresolved",
+    "sources": {
+        "rust": {
+            "before": "76f23562b5ecc269c84851cd18ea385fe2e2c8a545cfcb7e7cc819b8e8c42065",
+            "after": "0a1d4e719e902ded612070f8bd7e09421cd341e22cb96ed7050c70f506eea0a0",
+        },
+        "bootstrap": {
+            "before": "dc894e72efed7b8f67ecfce89abc86d04f8d0f308fe257d40ce9d90bd9810529",
+            "after": "1c26b7cb522f3bd45b5da94932339f6cbed1f7613ce8732398d63d004f648792",
+        },
+    },
+}
+
+
+def reviewed_endpoint(root, compiler, previous, records):
+    for change in records:
+        review(root, compiler, change)
+        if change["before"] != previous:
+            raise ValueError(f"incomplete {compiler} change history")
+        previous = change["after"]
+    return previous
+
 
 def changes(root, paths):
     history = json.loads((root / "scripts/retirement-changes.json").read_text())
+    prior = {"rust": [], "bootstrap": history["bootstrap"][:17]}
+    if history.keys() != prior.keys() or digest(prior) != "047363904c6801c9372d6ec5b5ca3c6f3bcf5bd284a44801c2bbeb72a8609cb6":
+        raise ValueError("changed review history before the unresolved freeze")
     sources = {"rust": {}, "bootstrap": {}}
     for path in sorted(paths):
         if path.startswith("src/") and path.endswith(".rs") or path == "build.rs":
@@ -284,12 +390,12 @@ def changes(root, paths):
         sources[compiler][path] = hashlib.sha256((root / path).read_bytes()).hexdigest()
     for compiler, files in sources.items():
         current = digest(files)
-        previous = ORIGINAL[compiler]
-        for change in history[compiler]:
-            review(root, compiler, change)
-            if change["before"] != previous:
-                raise ValueError(f"incomplete {compiler} change history")
-            previous = change["after"]
+        previous = reviewed_endpoint(root, compiler, ORIGINAL[compiler], prior[compiler])
+        transition = FREEZE["sources"][compiler]
+        if transition["before"] != previous:
+            raise ValueError(f"incomplete {compiler} history before the unresolved freeze")
+        later = history[compiler][len(prior[compiler]):]
+        previous = reviewed_endpoint(root, compiler, transition["after"], later)
         if current != previous:
             raise ValueError(f"unreviewed {compiler} change: before {previous}, after {current}")
     return history
@@ -311,10 +417,12 @@ def inventory(root=ROOT):
     paths = subprocess.check_output(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
                                     cwd=root).decode().split("\0")
     report = dict(baseline=BASELINE, commands=commands(), dependencies=deepcopy(DEPENDENCIES), checks=checks(root),
-                  paths=classify(root, paths), crates=crates(root), changes=changes(root, paths))
+                  paths=classify(root, paths), crates=crates(root), changes=changes(root, paths),
+                  freeze=deepcopy(FREEZE), additional_checks=deepcopy(ADDITIONAL_CHECKS))
     for group, expected in PINS.items():
         if digest(report[group]) != expected:
             raise ValueError(f"changed retirement {group} against {BASELINE}")
+    check_declarations(root, paths, report["checks"])
     return report
 
 
@@ -355,6 +463,11 @@ def qualify(report, default, recovery, navigation):
             "editor": rust_results(navigation)}
     missing = []
     counts = {"required": 0, "ignored": 0}
+    for path, cases in report["additional_checks"].items():
+        if path.endswith(".rs"):
+            for name, kind in cases.items():
+                if (path, name) not in runs["default"]:
+                    missing.append(f"default {kind} {path}:{name}")
     for path, cases in report["checks"].items():
         if not path.endswith(".rs"):
             continue

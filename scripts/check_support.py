@@ -15,7 +15,8 @@ from installed_workflows import BUILD_USAGE, unsupported
 
 TARGETS = (*PINNED_TARGETS, "native sharedlib llvm")
 INSTALLED = {"native exe c", "native exe direct", "native object direct", "native staticlib direct",
-             "web module javascript", "wasm module c", "native sharedlib direct"}
+             "web module javascript", "wasm module c", "native sharedlib direct",
+             "native exe llvm", "native sharedlib llvm", "native sharedlib c"}
 LINKED_CLIENTS = {"native sharedlib llvm", "native object direct", "native staticlib direct",
                   "native sharedlib direct"}
 UNSUPPORTED = {"native module", "web exe", "wasm exe"}
@@ -100,7 +101,8 @@ def artifact_identity(compiler, route, runtime, combined):
     if route in ("native exe c", "native exe llvm"):
         cc = os.environ.get("CC", "gcc") if compiler == "installed" else "gcc"
         tool = "clang" if backend == "llvm" else cc
-        abi = subprocess.check_output([tool, "-dumpmachine"], text=True).strip()
+        flags = ["--target=x86_64-linux-gnu"] if compiler == "installed" and backend == "llvm" else []
+        abi = subprocess.check_output([tool, *flags, "-dumpmachine"], text=True).strip()
         path = "program"
     elif compiler == "installed" and target == "web":
         abi, path = RUNTIME_ABI[route]
@@ -128,7 +130,7 @@ def evidence(compiler, route, report, runtime=False, combined=False, scalar="u8"
             raise ValueError("unexpected certificate_replay")
         expected["certificate_replay"] = "not-run"
     paths = [item["path"] for item in report["artifacts"]]
-    if (route in LINKED_CLIENTS or (runtime and route == "native sharedlib c")) and sorted(paths) != sorted([path, "program.h"]):
+    if (route in LINKED_CLIENTS or route == "native sharedlib c") and sorted(paths) != sorted([path, "program.h"]):
         raise ValueError(f"expected {path} and program.h, got {paths}")
     if path not in paths:
         raise ValueError(f"missing {path}")
@@ -562,8 +564,8 @@ def matrix(compiler, tool, producer=None):
         yield rejected(compiler, tool, mixed, "wasm requires total functions", guarded=True)
         conflict = "build output must be a new directory"
     else:
-        yield rejected(compiler, tool, "--emit sharedlib --backend c",
-                       "--emit sharedlib requires --backend direct", capability="backend")
+        yield rejected(compiler, tool, "--emit staticlib --backend llvm",
+                       "--emit staticlib requires --backend direct", capability="backend")
         yield rejected(compiler, tool, mixed + " --backend c", MODULE_ERROR, capability="backend")
         yield rejected(compiler, tool, "--target native --require-translation-validation",
                        "translation validation requires one native direct executable", capability="proof")

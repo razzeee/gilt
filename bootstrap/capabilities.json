@@ -11,7 +11,7 @@
   },
   "build_options": {
     "--target": ["native", "web", "wasm", "all"],
-    "--backend": ["c", "direct"],
+    "--backend": ["c", "direct", "llvm"],
     "--emit": ["exe", "object", "staticlib", "sharedlib", "module"]
   },
   "timeout_ms": {"minimum": 0, "maximum": 60000, "default": 10000},
@@ -351,6 +351,10 @@
       "requires": ["CC or GCC", "assembler", "linker"],
       "limits": "Default. Run examples at startup. Only this route builds string labels. C callers must satisfy preconditions."
     },
+    "native exe llvm": {
+      "requires": ["Clang 15 or newer", "ld.bfd"],
+      "limits": "Up to 256 unary bool or u8 functions returning their input or a literal of the same type. No requires or decreases. Check startup with empty input."
+    },
     "native exe direct": {
       "requires": [],
       "limits": "Up to 256 functions. Check startup with empty input. Run examples separately."
@@ -366,6 +370,14 @@
     "native sharedlib direct": {
       "requires": ["ld"],
       "limits": "Same functions as native staticlib direct. Load libprogram.so and check gilt_abi_version() == 1 before calling gilt_v1_*. No execution."
+    },
+    "native sharedlib llvm": {
+      "requires": ["Clang 15 or newer", "ld.bfd"],
+      "limits": "Option or Result identities with bool, u8 or u64 payloads. No requires or decreases. Check gilt_abi_version() == 1 before calling gilt_v1_*. No execution."
+    },
+    "native sharedlib c": {
+      "requires": ["CC or GCC", "assembler", "linker"],
+      "limits": "Unary bool or u8 functions returning their input or a literal of the same type. No requires or decreases. Call gilt_c_v1_* with uint64_t input and output storage. No execution."
     },
     "web module javascript": {
       "requires": ["Node.js"],
@@ -388,7 +400,7 @@
     "unsupported-command": ["help", "explain", "bench", "lint", "doc", "induction", "contract-alternatives", "contract-compare", "contract-quality", "chunk", "merge", "bench-workflow", "native-check", "validate-translation", "store", "audit", "history"],
     "unsupported-option": ["fmt --diff", "build --view", "test --examples", "samples --json", "baseline --json", "runtime --json", "obligation --out", "verify --changed-since", "verify --reviewed-comments"],
     "unsupported-target": ["both", "linux-x86_64", "linux-arm64", "macos-arm64", "macos-x86_64", "windows-arm64", "windows-x86_64"],
-    "unsupported-backend": ["llvm", "web with explicit backend", "wasm with explicit backend", "native object c", "native staticlib c", "native sharedlib c"],
+    "unsupported-backend": ["runtime llvm", "web with explicit backend", "wasm with explicit backend", "native object c", "native staticlib c", "native object llvm", "native staticlib llvm"],
     "unsupported-emit": ["native module", "web exe", "wasm exe", "web object", "wasm object", "web sharedlib", "wasm sharedlib", "web staticlib", "wasm staticlib", "runtime module with --verify or --backend", "prove --emit"],
     "unsupported-proof": ["preview --prove", "verify --modular", "verify.proof other than required", "unsupported runtime verification", "runtime verification without obligations", "baseline --modular", "baseline --pin-dependencies", "obligation --generate", "obligation --check", "build --modular", "translation outside native exe direct", "Boolean translation input", "replay outside the Boolean fragment", "string content reasoning"],
     "unsupported-limit": ["multi-file replay", "arithmetic budget exhausted"]

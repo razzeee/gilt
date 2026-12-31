@@ -44,6 +44,115 @@ def check_stage(stage):
 
 
 class SelfHost(BrowserCases, PackageRelease, unittest.TestCase):
+    @unittest.skipUnless(platform.machine() == "x86_64" and sys.platform == "linux", "requires Linux x86-64")
+    def test_native_backend_refusals(self):
+        for backend, emit, source in (
+                ("llvm", "exe", "fn lower(x:u8)->u8 requires x>0; ensures result==x; {x}"),
+                ("llvm", "sharedlib", "fn echo(x:u8)->u8 ensures result==x; {x}"),
+                ("c", "sharedlib", "fn maybe(x:Option<u8>)->Option<u8> {x}")):
+            with self.subTest(backend=backend, emit=emit):
+                self.trusted.write_text(source)
+                self.source.write_text(source)
+                result = run(self.tool, "build", self.source, "--baseline", self.trusted, "--backend",
+                             backend, "--emit", emit, "--out", self.out, "--json")
+                self.assertEqual(result.returncode, 2, result)
+                self.assertEqual(json.loads(result.stdout)["code"], "unsupported-backend")
+                self.assertFalse(self.out.exists())
+
+    @unittest.skipUnless(platform.machine() == "x86_64" and sys.platform == "linux", "requires Linux x86-64")
+    def test_native_c_sharedlib(self):
+        reviewed = ("fn echo(x:u8)->u8 ensures result==x; {x}\n"
+                    "fn flag(x:bool)->bool ensures result; {true}\n")
+        self.trusted.write_text(reviewed)
+        self.source.write_text(reviewed)
+        self.check_shared_client("c", ["gilt_c_v1_echo", "gilt_c_v1_flag"], """
+int main(void) {
+    uint64_t out = 17;
+    if (gilt_c_v1_echo(0,0) != 1 || gilt_c_v1_echo(256,&out) != 1 || out != 17) return 1;
+    if (gilt_c_v1_flag(2,&out) != 1 || out != 17) return 2;
+    if (gilt_c_v1_flag(0,&out) || out != 1) return 3;
+    for (int i = 0; i < 256; ++i) {
+        out = UINT64_MAX;
+        if (gilt_c_v1_echo(i,&out) || out != i) return 4;
+    }
+    return 0;
+}
+""")
+
+    @unittest.skipUnless(platform.machine() == "x86_64" and sys.platform == "linux" and shutil.which("clang"),
+                         "requires Linux x86-64 and Clang")
+    def test_native_llvm_sharedlib(self):
+        reviewed = ("fn maybe(x:Option<u8>)->Option<u8> {x}\n"
+                    "fn reply(x:Result<bool,u64>)->Result<bool,u64> {x}\n")
+        self.trusted.write_text(reviewed)
+        self.source.write_text(reviewed)
+        self.check_shared_client("llvm", ["gilt_abi_version", "gilt_v1_maybe", "gilt_v1_reply"], """
+#include <string.h>
+_Static_assert(sizeof(gilt_tagged_v1) == 16 && _Alignof(gilt_tagged_v1) == 8, "layout");
+int main(void) {
+    if (gilt_abi_version() != 1) return 1;
+    gilt_tagged_v1 out = {1,{0},17}, before = out;
+    gilt_tagged_v1 bad[] = {{2,{0},0},{1,{1},1},{0,{0},1},{1,{0},256}};
+    for (int i = 0; i < 4; ++i)
+        if (gilt_v1_maybe(bad[i], &out) != 1 || memcmp(&out,&before,16)) return 2;
+    if (gilt_v1_maybe(before, NULL) != 1) return 3;
+    for (int i = -1; i < 256; ++i) {
+        gilt_tagged_v1 in = {i >= 0,{0},i < 0 ? 0 : i};
+        if (gilt_v1_maybe(in, &out) || memcmp(&out,&in,16)) return 4;
+    }
+    gilt_tagged_v1 wide = {1,{0},UINT64_MAX};
+    return gilt_v1_reply(wide,&out) || memcmp(&out,&wide,16);
+}
+""")
+        self.assertFalse((self.out / "program.c").exists())
+        self.assertTrue((self.out / "program.ll").is_file())
+
+    def check_shared_client(self, backend, symbols, client):
+        args = (self.tool, "build", self.source, "--baseline", self.trusted, "--backend",
+                backend, "--emit", "sharedlib", "--out", self.out, "--json")
+        report = json.loads(run(*args, check=True).stdout)
+        self.assertEqual(report["source_proof"]["status"], "passed")
+        self.assertEqual([a["path"] for a in report["artifacts"]], ["libprogram.so", "program.h"])
+        abi = "gilt-v1" if backend == "llvm" else "gilt-c-v1"
+        for artifact in report["artifacts"]:
+            self.assertEqual(artifact["backend"], backend)
+            self.assertEqual(artifact["abi"], "x86_64-linux-sysv-" + abi)
+            self.assertEqual(artifact["execution"], "not-run")
+            data = (self.out / artifact["path"]).read_bytes()
+            self.assertEqual(artifact["sha256"], hashlib.sha256(data).hexdigest())
+        library = self.out / "libprogram.so"
+        exports = run("nm", "-D", "--defined-only", library, check=True).stdout
+        self.assertEqual(sorted(line.split()[-1] for line in exports.splitlines()), symbols)
+        self.assertNotIn("TEXTREL", run("readelf", "-d", library, check=True).stdout)
+        run("gcc", "-std=c11", "-Werror", "-x", "c", "-", "-x", "none", "./libprogram.so",
+            "-o", "host", cwd=self.out, input='#include "program.h"\n' + client, check=True)
+        run("./host", cwd=self.out, check=True)
+
+    @unittest.skipUnless(platform.machine() == "x86_64" and sys.platform == "linux" and shutil.which("clang"),
+                         "requires Linux x86-64 and Clang")
+    def test_native_llvm_executable(self):
+        reviewed = ("fn echo(x:u8)->u8 ensures result==x; {x}\n"
+                    "fn flag(x:bool)->bool ensures result; {true}\n")
+        self.trusted.write_text(reviewed)
+        self.source.write_text(reviewed)
+        args = (self.tool, "build", self.source, "--baseline", self.trusted, "--backend",
+                "llvm", "--emit", "exe", "--out", self.out, "--json")
+        report = json.loads(run(*args, check=True, env=dict(os.environ, CC="/bin/false")).stdout)
+        artifact, = report["artifacts"]
+        self.assertEqual((artifact["backend"], artifact["startup"]), ("llvm", "passed"))
+        self.assertEqual(report["source_proof"]["status"], "passed")
+        rebuilt = self.work / "rebuilt"
+        run("clang", "--target=x86_64-linux-gnu", "-Werror=override-module",
+            self.out / "program.ll", "-o", rebuilt, check=True)
+        for binary in (self.out / "program", rebuilt):
+            for bad in ("2 0", "0 256", "0", "1 2", "0 1x", "0 -1"):
+                result = run(binary, input="0 0\n0 255\n1 0\n" + bad)
+                self.assertEqual((result.returncode, result.stdout), (4, "0\n255\n1\n"))
+        self.source.write_text(reviewed.replace("{x}", "{42}"))
+        failed = run(*args[:-2], self.work / "failed", "--json")
+        self.assertEqual(failed.returncode, 1, failed)
+        self.assertFalse((self.work / "failed").exists())
+
     @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
                          "requires Linux x86-64")
     def test_native_sharedlib(self):
@@ -2193,6 +2302,9 @@ fn check(x:u64)->u64
                 self.assertFalse(list(self.work.iterdir()))
         listing = run(driver, "build", "--list-targets", env=env, check=True).stdout
         for row in ("verification missing absent-z3", "native exe c missing absent cc",
+                    "native exe llvm missing clang, missing ld.bfd",
+                    "native sharedlib llvm missing clang, missing ld.bfd",
+                    "native sharedlib c missing absent cc",
                     "native exe direct available x86_64-linux", "web exe unsupported",
                     "web module javascript missing node", "wasm module c missing clang, missing wasm-ld, missing node"):
             self.assertIn(row, listing.splitlines())
@@ -9979,8 +10091,9 @@ test uint64 {boolean(byte(2)<3)}"""
                 (("obligation", self.source, "--function", "keep", "--baseline", self.trusted,
                   "--generate", self.out), "unsupported-proof", "--replay"),
                 ((*build, "--target", "both"), "unsupported-target", "--target native"),
-                ((*build, "--backend", "llvm"), "unsupported-backend", "--backend c"),
-                ((*build, "--emit", "sharedlib", "--backend", "c"), "unsupported-backend", "--backend direct"),
+                ((*build, "--backend", "unknown"), "unsupported-backend", "--backend c"),
+                ((*build, "--emit", "staticlib", "--backend", "c"), "unsupported-backend", "--backend direct"),
+                ((*build, "--emit", "object", "--backend", "llvm"), "unsupported-backend", "--backend direct"),
                 ((*build, "--target", "web", "--backend", "direct"), "unsupported-backend", "no native backend"),
                 ((*build, "--target", "native", "--emit", "module"), "unsupported-emit", "--emit module"),
                 ((*build, "--require-translation-validation"), "unsupported-proof", "native direct"),
