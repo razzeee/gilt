@@ -1,5 +1,7 @@
+import hashlib
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -11,6 +13,111 @@ with patch.object(sys, "path", [str(Path(__file__).parent), *sys.path]):
 
 
 class Production(unittest.TestCase):
+    def test_later_source_edits_must_link_to_the_observed_merge(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            for folder in ("scripts", "src", "bootstrap"):
+                shutil.copytree(scope.ROOT / folder, root / folder)
+            shutil.copy(scope.ROOT / "build.rs", root)
+            record = root / "scripts/retirement-changes.json"
+            history = json.loads(record.read_text())
+            paths = [p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()]
+            transition = scope.FREEZE["sources"]["rust"]
+            row = dict(transition, kind="compatibility", need="Keep the command interface.",
+                       test="scripts/test_self_host.py:test_driver_help_and_targets")
+            history["rust"].insert(0, row)
+            record.write_text(json.dumps(history))
+            with self.assertRaisesRegex(ValueError, "incomplete rust"):
+                scope.changes(root, paths)
+            history["rust"].pop(0)
+            history["bootstrap"][1]["before"] = "0" * 64
+            record.write_text(json.dumps(history))
+            with self.assertRaisesRegex(ValueError, "history"):
+                scope.changes(root, paths)
+            shutil.copy(scope.ROOT / "scripts/retirement-changes.json", record)
+            history = json.loads(record.read_text())
+            source = root / "src/main.rs"
+            source.write_bytes(source.read_bytes() + b"\n")
+            with self.assertRaisesRegex(ValueError, "unreviewed rust"):
+                scope.changes(root, paths)
+            files = {p: hashlib.sha256((root / p).read_bytes()).hexdigest() for p in paths
+                     if p == "build.rs" or p.startswith("src/") and p.endswith(".rs")}
+            row["before"] = history["rust"][-1]["after"] if history["rust"] else transition["after"]
+            row["after"] = hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()
+            history["rust"].append(row)
+            record.write_text(json.dumps(history))
+            self.assertEqual(scope.changes(root, paths), history)
+
+    def test_changed_declarations_cannot_hide_behind_frozen_counts(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            for folder in ("scripts", "tests", "src"):
+                shutil.copytree(scope.ROOT / folder, root / folder)
+            frozen = scope.checks(root)
+            paths = [p.relative_to(root).as_posix() for p in root.rglob("*.rs")]
+            for path, before, after in (
+                ("tests/executable_contracts.rs", '#[ignore = "requires Z3"]', ""),
+                ("tests/preview.rs", "derived_body_is_not_an_editable_range", "renamed"),
+                ("tests/preview.rs", "", "\n#[test]\nfn derived_body_is_not_an_editable_range() {}\n"),
+                ("tests/preview.rs", "", "\n#[test]\nfn unlisted() {}\n"),
+                ("scripts/test_self_host.py", "test_executable_contract_targets", "renamed"),
+                ("scripts/test_self_host.py", "", "\nclass Extra:\n    def test_unlisted(self): pass\n"),
+            ):
+                target = root / path
+                original = target.read_text()
+                target.write_text(original.replace(before, after) if before else original + after)
+                with self.subTest(path=path, after=after), self.assertRaises(ValueError):
+                    scope.check_declarations(root, paths, frozen)
+                target.write_text(original)
+
+    def test_upstream_cases_are_additive_and_require_the_default_target(self):
+        report = scope.inventory()
+        cases = report["additional_checks"]
+        self.assertEqual(sum(map(len, cases.values())), 6)
+        self.assertNotIn("test_named_review", cases["scripts/test_self_host.py"])
+        name = "execution_bounds_and_other_clauses_still_apply"
+        self.assertEqual(cases["tests/executable_contracts.rs"][name], "ignored")
+        wrong = f"Running tests/preview.rs (preview)\ntest {name} ... ok"
+        right = wrong.replace("preview.rs", "executable_contracts.rs")
+        with self.assertRaises(ValueError) as failure:
+            scope.qualify(report, wrong, right, right)
+        self.assertIn(f"default ignored tests/executable_contracts.rs:{name}", str(failure.exception))
+
+    def test_successful_additions_leave_frozen_qualification_counts_unchanged(self):
+        report = scope.inventory()
+        lines = []
+        for group in ("checks", "additional_checks"):
+            for path, cases in report[group].items():
+                if not path.endswith(".rs"):
+                    continue
+                parts = path[:-3].split("/")
+                if parts[0] == "tests":
+                    target = f"tests/{parts[1]}.rs"
+                    prefix = parts[2:]
+                else:
+                    target = "src/main.rs" if parts[1] in ("build", "wasm") else "src/lib.rs"
+                    prefix = parts[1:]
+                lines.append(f"Running {target} (binary)")
+                lines.extend(f"test {'::'.join([*prefix, name])} ... ok" for name in cases)
+        log = "\n".join(lines)
+        self.assertEqual(scope.qualify(report, log, log, log), {"required": 735, "ignored": 244})
+        self.assertEqual(report["freeze"]["status"], "unresolved")
+
+    def test_inherited_feature_is_separate_from_reviewed_changes(self):
+        report = scope.inventory()
+        freeze = report["freeze"]
+        self.assertEqual(freeze["revision"], "697981857a3675f7e191db706c247b02b1979aa5")
+        self.assertEqual(freeze["status"], "unresolved")
+        for compiler in ("rust", "bootstrap"):
+            transition = freeze["sources"].pop(compiler)
+            self.assertNotIn(transition["after"], [row["after"] for row in report["changes"][compiler]])
+            with self.assertRaisesRegex(ValueError, "freeze"):
+                scope.validate(report)
+            freeze["sources"][compiler] = transition
+        freeze["revision"] = "0" * 40
+        with self.assertRaisesRegex(ValueError, "freeze"):
+            scope.validate(report)
+
     def test_inventory_preserves_both_command_sets(self):
         run = subprocess.run([sys.executable, "scripts/retirement_inventory.py"],
                              text=True, capture_output=True)
