@@ -408,6 +408,12 @@ def command_cases(producer):
         prefix += "gilt build PROJECT --target web --out DIR [--json]\n"
         prefix += "gilt build PROJECT --target server --out DIR [--json]\n"
         prefix += "gilt --cli-version 2 check [PATH] [--edition 1] [--json | --jsonl]\n"
+        prefix += "gilt --cli-version 2 prove [PATH] [--json | --jsonl]\n"
+        prefix += "gilt --cli-version 2 exhaustive [PATH] [--json | --jsonl]\n"
+        prefix += "gilt exhaustive [PATH] [--json | --jsonl]\n"
+        prefix += "gilt --cli-version 2 test [PATH] [--examples FILE] [--filter TEXT | --exact ID] [--json | --jsonl]\n"
+        prefix += "gilt --cli-version 2 build [PATH] [--baseline FILE] [--out DIR] [--json | --jsonl]\n"
+        prefix += "gilt --cli-version 2 verify [PATH] [--trusted-ref REF] [--json | --jsonl]\n"
         if not text.startswith(prefix):
             return False
         text = text.removeprefix(prefix)

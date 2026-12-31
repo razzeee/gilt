@@ -8318,10 +8318,241 @@ fn empty(x:i8)->Option<u8> {None}
             self.assertEqual((result.returncode, result.stderr), (2, ""))
             self.assertEqual(json.loads(result.stdout)["results"], [
                 {"phase": "command", "id": "check", "status": "error", "detail": detail}])
-        for command in ("prove", "exhaustive", "test", "build", "verify"):
-            result = run(self.tool, "--cli-version", "2", command, "input.gilt", "--json", cwd=self.work)
+
+    def test_versioned_build(self):
+        run(self.tool, "init", cwd=self.work, check=True)
+        name = "src/main.gilt"
+        contracts = json.loads((self.work / "contracts.json").read_text())
+        (self.work / "review.json").write_text(json.dumps(contracts[name]))
+        for flag, requires in (("--translation-timeout-ms", "--require-translation-validation"),
+                               ("--replay-timeout-ms", "--require-replay")):
+            result = run(self.tool, "--cli-version", "2", "build", "--out", "products", flag, "1",
+                         "--json", cwd=self.work)
             self.assertEqual(result.returncode, 2, result)
-            self.assertEqual(json.loads(result.stdout)["diagnostics"][0]["code"], "unsupported-command")
+            self.assertIn(f"{flag} requires {requires}", json.loads(result.stdout)["results"][0]["detail"])
+            self.assertFalse((self.work / "products").exists())
+        for args, product in ((("--cli-version", "2", "build", name, "--baseline", "review.json"), "file"),
+                              (("build", ".", "--cli-version", "2"), "project")):
+            invocation = (*args, "--target", "web", "--out", product, "--json")
+            result = run(self.tool, *invocation, cwd=self.work)
+            self.assertEqual(result.returncode, 0, result)
+            report = json.loads(result.stdout)
+            self.assertEqual(report["command"], "build")
+            self.assertEqual(report["rerun"], ["gilt", *invocation])
+            output = self.work / product
+            if product == "project":
+                output /= name
+            evidence = json.loads((output / "build.json").read_text())
+            artifact = output / "program.mjs"
+            original = artifact.read_bytes()
+            self.assertEqual(evidence["artifacts"][0]["sha256"], hashlib.sha256(original).hexdigest())
+            phases = {row["phase"]: row for row in report["results"]}
+            self.assertEqual(phases["source-proof"]["status"], "passed")
+            for phase in ("certificate-replay", "executable-validation"):
+                self.assertEqual(phases[phase]["status"], "skipped")
+            built = phases["artifact"]
+            self.assertEqual(built["id"], str(artifact.relative_to(self.work)))
+            self.assertEqual(built["sha256"], hashlib.sha256(original).hexdigest())
+            self.assertEqual(built["entry_points"], ["matches_byte"])
+            self.assertEqual(built["target"], "web")
+            self.assertEqual(run(self.tool, *invocation, cwd=self.work).returncode, 2)
+            self.assertEqual(artifact.read_bytes(), original)
+        contracts["src/other.gilt"] = contracts[name]
+        (self.work / "contracts.json").write_text(json.dumps(contracts))
+        (self.work / "src/other.gilt").write_text("fn matches_byte(x:u8)->bool ensures result==(x==7); {false}")
+        failed = run(self.tool, *args, "--out", "rejected", "--jsonl", cwd=self.work)
+        self.assertEqual(failed.returncode, 1, failed)
+        *events, summary = map(json.loads, failed.stdout.splitlines())
+        self.assertEqual(summary["exit"], 1)
+        self.assertNotIn("artifact", [event["result"]["phase"] for event in events])
+        self.assertFalse((self.work / "rejected").exists())
+
+    def test_versioned_build_replay(self):
+        _, baseline, producer, _, proof = self.boolean_certificate()
+        certificate = self.work / "proof.json"
+        args = (self.tool, "--cli-version", "2", "build", self.source, "--baseline", baseline,
+                "--target", "web", "--require-replay", certificate, "--out", self.out, "--json")
+        env = dict(os.environ, GILT_REPLAY_PRODUCER_SHA256=producer)
+        for case, status in ((proof | {"steps": ["1", "1", ""]}, 1), (proof, 0)):
+            certificate.write_text(json.dumps(case))
+            result = run(*args, env=env, cwd=self.work)
+            self.assertEqual(result.returncode, status, result)
+            rows = json.loads(result.stdout)["results"]
+            replay = next(row for row in rows if row["phase"] == "certificate-replay")
+            self.assertEqual(replay["status"], "failed" if status else "passed")
+            self.assertEqual(self.out.exists(), status == 0)
+        self.assertEqual(replay["evidence"]["function"], "flip")
+
+    def test_versioned_protected_build(self):
+        source, baseline, producer, obligation, proof = self.boolean_certificate()
+        run(self.tool, "init", cwd=self.work, check=True)
+        name = "src/main.gilt"
+        candidate = self.work / name
+        candidate.write_text(source + "test yes { !flip(true) }\n")
+        run(self.tool, "fmt", candidate, check=True)
+        (self.work / "expected.gilt").write_text("test checked { flip(true) == false }\n")
+        snapshot = json.loads(baseline.read_text())
+        (self.work / "contracts.json").write_text(json.dumps({name: snapshot}))
+        obligation["source_sha256"] = hashlib.sha256(candidate.read_bytes()).hexdigest()
+        canonical = json.dumps(snapshot, sort_keys=True, separators=(",", ":")).encode()
+        obligation["baseline_sha256"] = hashlib.sha256(canonical).hexdigest()
+        (self.work / "proof.json").write_text(json.dumps(proof))
+        run("git", "init", "-q", cwd=self.work, check=True)
+        run("git", "add", ".", cwd=self.work, check=True)
+        run("git", "-c", "user.name=Test", "-c", "user.email=test@example.org",
+            "-c", "commit.gpgsign=false", "commit", "-qm", "Reviewed flip", cwd=self.work, check=True)
+        args = (self.tool, "--cli-version", "2", "verify", "--trusted-ref", "HEAD", "--target", "web",
+                "--require-replay", "proof.json", "--out", "products", "--json")
+        env = dict(os.environ, GILT_REPLAY_PRODUCER_SHA256=producer)
+        node = self.work / "node"
+        node.write_text('#!/bin/sh\nprintf "\\n" >> "$SOURCE"\nexec "$REAL_NODE" "$@"\n')
+        node.chmod(0o700)
+        changed = run(*args, env=dict(env, PATH=f"{self.work}:{env['PATH']}", SOURCE=str(candidate),
+                                     REAL_NODE=shutil.which("node")), cwd=self.work)
+        self.assertEqual(changed.returncode, 1, changed)
+        phases = [row["phase"] for row in json.loads(changed.stdout)["results"]]
+        self.assertIn("source-changed", phases)
+        self.assertNotIn("artifact", phases)
+        self.assertFalse((self.work / "products").exists())
+        run("git", "restore", name, cwd=self.work, check=True)
+        result = run(*args, env=env, cwd=self.work)
+        self.assertEqual(result.returncode, 0, result)
+        rows = {r["phase"]: r for r in json.loads(result.stdout)["results"]}
+        self.assertEqual(rows["certificate-replay"]["status"], "passed")
+        self.assertEqual(rows["artifact"]["trusted_tree"], rows["trusted-tree"]["id"])
+        self.assertEqual(rows["artifact"]["source_sha256"], obligation["source_sha256"])
+        self.assertTrue((self.work / "products" / name / "program.mjs").is_file())
+
+    def test_versioned_protected_review(self):
+        run(self.tool, "init", cwd=self.work, check=True)
+        run("git", "init", "-q", cwd=self.work, check=True)
+        run("git", "add", ".", cwd=self.work, check=True)
+        run("git", "-c", "user.name=Test", "-c", "user.email=test@example.org",
+            "-c", "commit.gpgsign=false", "commit", "-qm", "Reviewed project", cwd=self.work, check=True)
+        missing = run(self.tool, "--cli-version", "2", "verify", "--json", cwd=self.work)
+        self.assertEqual(missing.returncode, 2, missing)
+        self.assertIn("--trusted-ref", json.loads(missing.stdout)["results"][0]["detail"])
+        for args, scope in ((("--cli-version", "2", "verify"), "project"),
+                            (("verify", "src/main.gilt", "--cli-version", "2"), "file")):
+            result = run(self.tool, *args, "--trusted-ref", "HEAD", "--json", cwd=self.work)
+            self.assertEqual(result.returncode, 0, result)
+            rows = json.loads(result.stdout)["results"]
+            self.assertEqual([r["id"] for r in rows[1:3]], [scope, "protected"])
+            self.assertIn({"phase": "baseline", "status": "passed", "id": "src/main.gilt"}, rows)
+        refused = run(self.tool, *args, "--trusted-ref", "HEAD", "--out", "products", "--json", cwd=self.work)
+        self.assertEqual(refused.returncode, 2, refused)
+        self.assertIn("protected builds require", refused.stdout)
+        self.assertFalse((self.work / "products").exists())
+        (self.work / "src/main.gilt").write_text((self.work / "src/main.gilt").read_text().split("test seven")[0])
+        missing_example = run(self.tool, *args, "--trusted-ref", "HEAD", "--json", cwd=self.work)
+        self.assertEqual(missing_example.returncode, 1, missing_example)
+        self.assertIn("missing-source-examples", missing_example.stdout)
+        blocked = run(self.tool, *args, "--trusted-ref", "HEAD", "--out", "products",
+                      "--require-replay", "proof.json", "--jsonl", cwd=self.work)
+        self.assertEqual(blocked.returncode, 1, blocked)
+        *events, summary = map(json.loads, blocked.stdout.splitlines())
+        self.assertEqual(summary["exit"], 1)
+        phases = {e["result"]["phase"]: e["result"]["status"] for e in events}
+        self.assertEqual(phases["certificate-replay"], "blocked")
+        self.assertEqual(phases["executable-validation"], "skipped")
+        self.assertFalse((self.work / "products").exists())
+        (self.work / "expected.gilt").write_text("test changed {true}")
+        result = run(self.tool, *args, "--trusted-ref", "HEAD", "--jsonl", cwd=self.work)
+        self.assertEqual(result.returncode, 2, result)
+        self.assertIn("trusted input changed: expected.gilt", result.stdout)
+
+    def test_versioned_symbolic_scope(self):
+        self.source.write_text("fn keep(x:u8)->u8 ensures result==x; {x} test wrong {false}")
+        (self.work / "gilt.json").write_text(json.dumps({
+            "edition": 1, "sources": ["input.gilt"], "verify": {"proof": "required", "contracts": "absent.json"}}))
+        for args, scope in ((("--cli-version", "2", "prove", "input.gilt"), "file"),
+                            (("prove", "--cli-version", "2"), "project")):
+            result = run(self.tool, *args, "--json", cwd=self.work)
+            self.assertEqual(result.returncode, 0, result)
+            report = json.loads(result.stdout)
+            self.assertEqual(report["command"], "prove")
+            self.assertEqual(report["rerun"], ["gilt", *args, "--json"])
+            rows = report["results"]
+            self.assertEqual([row["id"] for row in rows[:2]], [scope, "symbolic"])
+            self.assertEqual([row["phase"] for row in rows if row["status"] == "skipped"],
+                             ["examples", "exhaustive", "baseline", "certificate", "executable"])
+            self.assertEqual([(r["phase"], r["id"], r["status"]) for r in rows[-3:]],
+                             [("types", "input.gilt", "passed"), ("function", "input.gilt::keep", "verified"),
+                              ("proof", "input.gilt", "passed")])
+            self.assertEqual(rows[-2]["contract"], "fn keep(x:u8)->u8 ensures result==x;")
+            self.assertEqual((rows[-2]["non_vacuity"], rows[-2]["counterexample_query"]), ("sat", "unsat"))
+        self.source.write_text("fn keep(x:u8)->u8 ensures result==x; {0}")
+        failed = run(self.tool, *args, "--jsonl", cwd=self.work)
+        self.assertEqual(failed.returncode, 1, failed)
+        *events, summary = map(json.loads, failed.stdout.splitlines())
+        self.assertEqual(summary["exit"], 1)
+        self.assertTrue(next(e["result"] for e in events if e["result"]["phase"] == "function")["counterexample_replayed"])
+
+    def test_versioned_proof_incomplete(self):
+        self.source.write_text("enum Flag { Off, On }\nfn same(x: Flag) -> Flag ensures result == x; { x }\n")
+        args = (self.tool, "--cli-version", "2", "prove", self.source, "--json")
+        rows = json.loads(run(*args, check=True).stdout)["results"]
+        self.assertEqual(rows[-2]["contract"], "fn same(x: Flag) -> Flag ensures result == x;")
+        original = self.source.read_text()
+        self.source.write_text(original.replace("{ x }", "{ Off }"))
+        failed = run(*args)
+        self.assertEqual(failed.returncode, 1, failed)
+        phases = {row["phase"]: row for row in json.loads(failed.stdout)["results"]}
+        self.assertTrue(phases["function"]["counterexample_replayed"])
+        self.assertEqual(phases["diagnostic"]["diagnostic"]["counterexample"], {"x": "On"})
+        self.source.write_text(original)
+        solver = self.work / "solver"
+        solver.write_text('#!/bin/sh\nif [ "$1" = -version ]; then echo "Z3 version fixture"; exit; fi\n'
+                          'cat >/dev/null\nprintf "sat\\nunknown\\n"\n')
+        solver.chmod(0o700)
+        for z3 in (str(solver), "/missing"):
+            result = run(*args, env=dict(os.environ, GILT_Z3=z3))
+            self.assertEqual(result.returncode, 3, result)
+            self.assertEqual(json.loads(result.stdout)["status"], "incomplete")
+
+    def test_versioned_exhaustive_scope(self):
+        (self.work / "gilt.json").write_text(json.dumps({
+            "edition": 1, "sources": ["input.gilt"], "verify": {"proof": "required", "contracts": "absent.json"}}))
+        for args in (("--cli-version", "2", "exhaustive"), ("exhaustive", "input.gilt", "--cli-version", "2"),
+                     ("exhaustive",)):
+            self.source.write_text("fn keep(x:u8)->u8 ensures result==x; {x} test wrong {false}")
+            result = run(self.tool, *args, "--json", cwd=self.work, env={"PATH": ""})
+            self.assertEqual(result.returncode, 0, result)
+            row = json.loads(result.stdout)["results"][-1]
+            self.assertEqual((row["phase"], row["id"], row["total_inputs"], row["admitted_inputs"], row["limit"]),
+                             ("exhaustive", "input.gilt::keep", 256, 256, 65536))
+            self.source.write_text("fn keep(x:u8)->u8 ensures result==x; {0}")
+            failed = run(self.tool, *args, "--jsonl", cwd=self.work)
+            self.assertEqual(failed.returncode, 1, failed)
+            *events, summary = map(json.loads, failed.stdout.splitlines())
+            self.assertEqual(summary["rerun"], ["gilt", *args, "--jsonl"])
+            self.assertEqual(events[-1]["result"]["diagnostic"]["counterexample"], {"x": 1})
+            self.source.write_text("fn keep(x:u64)->u64 {x}")
+            self.assertEqual(run(self.tool, *args, cwd=self.work).returncode, 3)
+        self.source.write_text("enum Flag { Off, On }\nfn same(x: Flag) -> Flag { x }\n")
+        result = run(self.tool, "--cli-version", "2", "exhaustive", self.source, "--json", cwd=self.work)
+        self.assertEqual(result.returncode, 3, result)
+        self.assertEqual(json.loads(result.stdout)["results"][-1]["diagnostic"]["code"], "unsupported-domain")
+
+    def test_versioned_examples(self):
+        self.source.write_text("fn keep(x:u8)->u8 ensures result==x; {0} test zero {keep(0)==0}")
+        extra = self.work / "cases.gilt"
+        extra.write_text("test one {keep(1)==1} test good {keep(0)==0}")
+        for args in (("--cli-version", "2", "test", "input.gilt", "--examples", "cases.gilt"),
+                     ("test", "--cli-version", "2")):
+            if args[0] == "test":
+                (self.work / "gilt.json").write_text(json.dumps({
+                    "edition": 1, "sources": ["input.gilt"], "verify": {"proof": "required",
+                    "contracts": "absent.json", "examples": {"input.gilt": "cases.gilt"}}}))
+            for selection, status, counts in (((), 1, [(1, 0, 0), (2, 1, 0)]),
+                                               (("--exact", "cases.gilt::good"), 0, [(0, 0, 1), (1, 0, 1)])):
+                result = run(self.tool, *args, *selection, "--json", cwd=self.work, env={"PATH": ""})
+                self.assertEqual(result.returncode, status, result)
+                rows = json.loads(result.stdout)["results"]
+                self.assertEqual([(r["selected"], r["failed"], r["filtered"]) for r in rows[-2:]], counts)
+                self.assertIn({"phase": "test", "id": "cases.gilt::good", "status": "passed",
+                               "kind": "independent"}, rows)
+                self.assertFalse((self.work / ".gilt/failed.json").exists())
 
     def test_offline_check_guidance(self):
         skill = run(self.tool, "skills", env={"PATH": ""}, check=True).stdout

@@ -15,16 +15,33 @@ program {
     }
     let ok = arg_is(2,"0");
     let init = arg_is(4,"init");
-    let test = arg_is(4,"test");
+    let prefix_version = arg_is(4,"--cli-version");
+    let command = 4+38*prefix_version;
+    let test = arg_is(command,"test");
     let build = arg_is(4,"build");
-    let verify = arg_is(4,"verify") || build;
+    if build {
+        let i = 41;
+        while i < arg(3)+39 {
+            if arg_is(i,"--cli-version") { build = 0; }
+            i = i+1;
+        }
+    }
+    let products = arg_is(command,"build") && build == 0;
+    let verify = arg_is(command,"verify") || build;
     let entry = 0;
     let replay = 0;
     let source[];
     let source_size = 0;
-    let prefix_version = arg_is(4,"--cli-version");
     let version = prefix_version;
-    let project = init || arg_is(4,"check") || prefix_version || test || verify;
+    let symbolic = arg_is(command,"prove");
+    let enumerate = arg_is(command,"exhaustive");
+    let project = init || arg_is(command,"check") || symbolic || enumerate || test || verify || products;
+    if project == 0 {
+        print("report 2");
+        write("{"); emit(34); write("status"); emit(34); emit(58); emit(34); write("invalid"); emit(34);
+        emit(44); emit(34); write("diagnostics"); emit(34); write(":[{"); emit(34); write("code"); emit(34);
+        emit(58); emit(34); write("unsupported-command"); emit(34); print("}]}");
+    }
     let revision = 0;
     let ref[];
     let ref_length = 0;
@@ -41,6 +58,22 @@ program {
     let pattern[];
     let width_filter = 0;
     let exhaustive = 0;
+    let examples_arg = 0;
+    let extra[];
+    let extra_length = 0;
+    let destination = 0;
+    let reviewed = 0;
+    let target_arg = 0;
+    let value_arg = 0;
+    let forward[];
+    let forwarded = 0;
+    let validation = 0;
+    let direct = 0;
+    let module = 0;
+    let replay_limit = 0;
+    let translation_limit = 0;
+    let compatible = 0;
+    let outputs = products || (verify && build == 0);
     if project {
         let index = 2;
         lines(11) {
@@ -68,13 +101,29 @@ program {
                     else { if arg_is(option,"2") == 0 { problem = 29; } }
                     version = 2;
                 } else { if prefix_version && index == 3 {
-                    assert(arg_is(option,"check"));
+                    assert(option == command);
                 } else { if edition == 1 {
                     if length == 0 || (length >= 2 && byte(0) == 45 && byte(1) == 45) { problem = 11; }
                     else { if arg_is(option,"1") == 0 { problem = 30; } }
                     edition = 2;
                 } else { if problem == 0 {
-                    if (selector == 1 || selector == 2) && width_filter == 0 {
+                    if outputs && (index == value_arg || index == destination || index == reviewed) {
+                        if length == 0 || byte(0) == 45 { problem = 1; }
+                        if index == value_arg {
+                            if arg_is(option-1,"--backend") { direct = arg_is(option,"direct"); }
+                            if arg_is(option-1,"--target") {
+                                module = arg_is(option,"web") || arg_is(option,"wasm");
+                                if module == 0 && arg_is(option,"native") == 0 { problem = 56; }
+                            }
+                            if arg_is(option-1,"--emit") && arg_is(option,"exe") == 0 && arg_is(option,"module") == 0 {
+                                problem = 50;
+                            }
+                            forward[forwarded] = index; forwarded = forwarded+1;
+                        }
+                    } else { if examples_arg == index {
+                        if length == 0 || byte(0) == 45 { problem = 39; }
+                        while extra_length < length { extra[extra_length] = byte(extra_length); extra_length = extra_length+1; }
+                    } else { if (selector == 1 || selector == 2) && width_filter == 0 {
                         if length == 0 || (length >= 2 && byte(0) == 45 && byte(1) == 45) { problem = 1; }
                         while width_filter < length {
                             pattern[width_filter] = byte(width_filter);
@@ -82,10 +131,34 @@ program {
                         }
                     } else {
                         let list_option = test && arg_is(option,"--list");
+                        let examples_option = test && arg_is(option,"--examples");
+                        if examples_option {
+                            if examples_arg { problem = 40; }
+                            examples_arg = index+1;
+                        }
                         let show_option = test && arg_is(option,"--show-output");
                         let select_option = test && (arg_is(option,"--filter") || arg_is(option,"--exact") || arg_is(option,"--failed"));
                         let edition_option = arg_is(option,"--edition");
-                        let version_option = (prefix_version || arg_is(4,"check")) && arg_is(option,"--cli-version");
+                        let output_dir = outputs && arg_is(option,"--out");
+                        let baseline_arg = products && arg_is(option,"--baseline");
+                        let parameter = outputs && (arg_is(option,"--target") || arg_is(option,"--backend") ||
+                            arg_is(option,"--emit") || arg_is(option,"--require-replay") ||
+                            arg_is(option,"--replay-timeout-ms") || arg_is(option,"--translation-timeout-ms"));
+                        let validate = outputs && arg_is(option,"--require-translation-validation");
+                        let compatibility = verify && arg_is(option,"--allow-compatible");
+                        if compatibility { if compatible { problem = 1; } compatible = 1; }
+                        if validate { validation = 1; }
+                        if output_dir { if destination { problem = 1; } destination = index+1; }
+                        if baseline_arg { if reviewed { problem = 1; } reviewed = index+1; }
+                        if parameter || validate {
+                            if arg_is(option,"--replay-timeout-ms") { replay_limit = 1; }
+                            if arg_is(option,"--translation-timeout-ms") { translation_limit = 1; }
+                            if parameter { value_arg = index+1; }
+                            if arg_is(option,"--target") { if target_arg { problem = 1; } target_arg = value_arg; }
+                            if arg_is(option,"--require-replay") { replay = 1; }
+                            forward[forwarded] = index; forwarded = forwarded+1;
+                        }
+                        let version_option = init == 0 && arg_is(option,"--cli-version");
                         if version_option {
                             if version { problem = 36; } else { version = 1; }
                         }
@@ -109,7 +182,8 @@ program {
                             if revision { problem = 1; }
                             revision = index+1;
                         }
-                        if (output_option || list_option || show_option || select_option || edition_option || version_option || pin) == 0 {
+                        if (output_option || list_option || show_option || select_option || edition_option || version_option ||
+                            pin || examples_option || output_dir || baseline_arg || parameter || validate || compatibility) == 0 {
                             stronger = arg_is(option,"--modular") || arg_is(option,"--proof") ||
                                 arg_is(option,"--require-proof") || arg_is(option,"--require-replay") ||
                                 arg_is(option,"--require-translation-validation");
@@ -118,14 +192,30 @@ program {
                             else { if selected { problem = 38; } }
                             selected = index;
                         }
-                    }
+                    } } }
                 } } } } } }
             }
             index = index+1;
         }
         if revision && ref_length == 0 { problem = 1; }
+        let protected_build = verify && build == 0 && (destination || forwarded);
+        if (protected_build || compatible) && version == 0 { problem = 1; bad_option = 1; }
+        if (products || protected_build) && problem == 0 {
+            if destination == 0 || destination >= index { problem = 46; }
+            if value_arg >= index || reviewed >= index || forwarded > 23 { problem = 1; }
+            if validation && (direct == 0 || module) { problem = 57; }
+            if replay_limit && replay == 0 { problem = 58; }
+            if translation_limit && validation == 0 { problem = 59; }
+            if protected_build && (destination == 0 || (replay || validation) == 0) { problem = 52; }
+            if protected_build && compatible { problem = 53; }
+        }
+        if version && verify && revision == 0 && problem == 0 { problem = 43; }
         if edition == 1 && problem == 0 { problem = 11; }
         if version == 1 && problem == 0 { problem = 33; }
+        if examples_arg && extra_length == 0 && problem == 0 { problem = 39; }
+        if problem == 0 && ((version && (listing || show || selector == 3)) || (examples_arg && version == 0)) {
+            problem = 1; bad_option = 1;
+        }
         if (selector == 1 || selector == 2) && width_filter == 0 && problem == 0 { problem = 1; }
         if arg_is(1,"start") && problem == 0 && init {
             write("create created "); print(selected);
@@ -219,7 +309,7 @@ program {
                 if ok { write("manifest opened "); write(selected); write(" "); print(verify); }
                 else { problem = 8; }
             }
-            let file_check = verify == 0 && arg(13) && selected == 2 && edition == 0 && version == 0 && mode != 2;
+            let file_check = verify == 0 && enumerate == 0 && arg(13) && selected == 2 && edition == 0 && version == 0 && mode != 2;
             exhaustive = file_check && selector == 0 && listing == 0 && show == 0;
             if arg_is(1,"cleared") { write("phase file "); print(mode); }
             if arg_is(1,"file") { print("dispatch driver cleared"); }
@@ -383,7 +473,7 @@ program {
                 if ok { print("run policy 13 0 baseline $1 policy"); } else { problem = 5; }
             }
             if arg_is(1,"parsed") && arg_is(2,"2") { problem = 28; }
-            if arg_is(1,"policy") && verify {
+            if arg_is(1,"policy") && (verify || (products && arg(13) == 0)) {
                 if ok { print("assign policySaved 28 13"); } else { problem = 5; }
             }
             if arg_is(1,"policySaved") { print("run contractPath 16 0 response after $28 1"); }
@@ -431,7 +521,7 @@ program {
                 } else { problem = 5; }
             }
             if arg_is(1,"protected") { print("extend savedManifest 21 0"); }
-            if (arg_is(1,"policy") && test == 0 && verify == 0) || arg_is(1,"savedManifest") {
+            if (arg_is(1,"policy") && test == 0 && verify == 0 && (products == 0 || arg(13))) || arg_is(1,"savedManifest") {
                 if ok {
                     if arg(13) { print("run selected 4 0 project select $3 $8"); }
                     else { print("run paths 1 0 project paths $2"); }
@@ -451,7 +541,7 @@ program {
                     if byte(0) == 47 { problem = 27; } else { map = 1; }
                 }
                 if problem == 0 {
-                    if map && verify == 0 { print("relative discoveredMap 4"); }
+                    if map && verify == 0 && products == 0 { print("relative discoveredMap 4"); }
                     else { print("run selected 4 0 project select $3 $8"); }
                 }
             }
@@ -467,9 +557,9 @@ program {
             if arg_is(1,"mapChecked") {
                 if ok { print("run selected 4 0 project select $3 $8"); } else { problem = 27; }
             }
-            if arg_is(1,"selected") && test {
+            if (arg_is(1,"selected") && test && version == 0) || arg_is(1,"selectExamples") {
                 if ok {
-                    if listing && selector != 3 { print("store ready 10"); }
+                    if version || (listing && selector != 3) { print("store ready 10"); }
                     else { print("store previous 10"); }
                     let i = 0;
                     while i < width_filter { emit(pattern[i]); i = i+1; }
@@ -512,7 +602,27 @@ program {
                     }
                 }
                 print("phase scope selected");
-                if ok { print("project"); } else { print("selection"); }
+                if version && arg(13) { print("file"); } else {
+                    if ok { print("project"); } else { print("selection"); }
+                }
+                if version {
+                    print("phase policy selected"); print("protected");
+                    if protected_build == 0 {
+                        print("phase certificate skipped"); print("protected");
+                        print("phase executable skipped"); print("protected");
+                    }
+                    print("phase exhaustive skipped"); print("protected");
+                    print("phase bounded skipped"); print("protected");
+                    if compatible { print("phase contract-policy selected"); print("compatible"); }
+                    let prefix = 0;
+                    lines(31) { prefix = length+(length > 1); }
+                    lines(7) {
+                        print("phase source selected");
+                        let i = prefix;
+                        while i < length { emit(byte(i)); i = i+1; }
+                        emit(10);
+                    }
+                }
             }
             if arg_is(1,"whole") {
                 let prefix = 0;
@@ -542,7 +652,8 @@ program {
                     emit(10);
                 }
             }
-            if (arg_is(1,"ids") && build == 0) || arg_is(1,"entrySelected") { print("run exampleKeys 3 0 project keys $15"); }
+            if arg_is(1,"ids") && products { print("append allKeys"); }
+            if (arg_is(1,"ids") && build == 0 && products == 0) || arg_is(1,"entrySelected") { print("run exampleKeys 3 0 project keys $15"); }
             if arg_is(1,"exampleKeys") {
                 if ok { print("extend allKeys 31 3"); } else { problem = 8; }
             }
@@ -551,7 +662,10 @@ program {
                 if ok {
                     let missing = 0;
                     lines(15) { missing = 1; }
-                    write("append firstFile "); print(missing);
+                    if products {
+                        if missing { print("append failed"); } else { print("append prepare"); }
+                    } else { if test { write("append selectExamples "); print(missing); }
+                    else { write("append firstFile "); print(missing); } }
                     lines(15) {
                         print("phase missing-source failed");
                         let i = 0;
@@ -560,20 +674,53 @@ program {
                     }
                 } else { problem = 8; }
             }
-            if arg_is(1,"selected") && version {
-                if ok { print("compare checkScope 8 25"); } else { problem = 8; }
+            if arg_is(1,"selected") && (version || enumerate) && verify == 0 {
+                if ok {
+                    if products && arg(13) && reviewed == 0 { problem = 47; }
+                    else { if products && arg(13) == 0 && reviewed { problem = 48; }
+                    else { if examples_arg && arg(13) == 0 { problem = 41; }
+                    else { print("compare checkScope 8 25"); }
+                    } }
+                } else { problem = 8; }
             }
             if arg_is(1,"checkScope") {
-                print("append firstFile");
+                if ok && (products || test) && arg(13) == 0 { print("append whole"); }
+                else { if products { print("append prepare"); } else {
+                    if test { print("append selectExamples"); } else { print("append firstFile"); }
+                } }
                 print("phase scope selected");
                 if arg(13) { print("file"); } else {
                     if ok { print("project"); } else { print("selection"); }
                 }
-                print("phase policy selected"); print("types");
-                print("phase examples skipped"); print("types");
-                print("phase exhaustive skipped"); print("types");
-                print("phase proof skipped"); print("types");
-                print("phase baseline skipped"); print("types");
+                if products {
+                    print("phase policy selected"); print("build");
+                    print("phase exhaustive skipped"); print("build");
+                    print("phase bounded-exploration skipped"); print("build");
+                    print("phase trusted-examples skipped"); print("build");
+                } else { if test {
+                    print("phase policy selected"); print("examples");
+                    print("phase exhaustive skipped"); print("examples");
+                    print("phase proof skipped"); print("examples");
+                    print("phase baseline skipped"); print("examples");
+                } else { if enumerate {
+                    print("phase policy selected"); print("exhaustive");
+                    print("phase examples skipped"); print("exhaustive");
+                    print("phase proof skipped"); print("exhaustive");
+                    print("phase baseline skipped"); print("exhaustive");
+                } else { if symbolic {
+                    print("phase policy selected"); print("symbolic");
+                    print("phase examples skipped"); print("symbolic");
+                    print("phase exhaustive skipped"); print("symbolic");
+                    print("phase baseline skipped"); print("symbolic");
+                    print("phase certificate skipped"); print("symbolic");
+                    print("phase executable skipped"); print("symbolic");
+                } else {
+                    print("phase policy selected"); print("types");
+                    print("phase examples skipped"); print("types");
+                    print("phase exhaustive skipped"); print("types");
+                    print("phase proof skipped"); print("types");
+                    print("phase baseline skipped"); print("types");
+                } } } }
                 let prefix = 0;
                 lines(31) { prefix = length+(length > 1); }
                 lines(7) {
@@ -587,16 +734,51 @@ program {
                     emit(10);
                 }
             }
-            if (arg_is(1,"selected") && test == 0 && verify == 0 && version == 0) || arg_is(1,"firstFile") || arg_is(1,"ready") || arg_is(1,"more") {
+            if arg_is(1,"prepare") {
+                let count = 0;
+                lines(7) { count = count+1; }
+                if count == 0 { problem = 9; }
+                else { if count > 1 && replay { problem = 24; }
+                else { write("prepareProducts prepared "); print(destination); } }
+            }
+            if arg_is(1,"prepared") {
+                if ok {
+                    if protected_build { print("append building"); } else { print("append firstFile"); }
+                    print("phase target selected");
+                    if target_arg == 0 { print("native"); } else {
+                        let i = 2;
+                        lines(11) {
+                            if i == target_arg {
+                                let j = 0;
+                                while j < length { emit(byte(j)); j = j+1; }
+                                emit(10);
+                            }
+                            i = i+1;
+                        }
+                    }
+                } else { problem = 49; }
+            }
+            if (arg_is(1,"selected") && test == 0 && verify == 0 && version == 0 && enumerate == 0) || arg_is(1,"firstFile") || arg_is(1,"ready") || arg_is(1,"more") {
                 if ok {
                     if arg_is(1,"more") { print("next loaded"); } else { print("next first"); }
                 } else { problem = 8; }
             }
             if arg_is(1,"first") || arg_is(1,"loaded") {
-                if ok { print("run valid 3 0 project source-utf8 $0"); } else {
+                if ok {
+                    if products {
+                        if reviewed { print("append product"); }
+                        else { print("run product 33 0 baseline $27 replay-contract $9"); }
+                    } else {
+                        if protected_build { print("rememberSource remembered"); }
+                        else { print("run valid 3 0 project source-utf8 $0"); }
+                    }
+                } else {
                     if arg_is(2,"1") {
                         if arg_is(1,"first") { problem = 9; }
-                        else { if test {
+                        else { if products {
+                            write("commitProducts committed "); print(destination);
+                        } else { if test || (verify && version) {
+                            if version { print("append counted"); } else {
                             if selector == 3 {
                                 print("store ran 23");
                                 lines(20) {
@@ -606,13 +788,101 @@ program {
                                         emit(10);
                                     }
                                 }
-                            } else { print("append summary"); }
+                            } else { print("append summary"); } }
                         } else {
                             if arg(14) == 3 { print("append incomplete"); }
                             else { if arg(14) { print("append failed"); } else { print("append passed"); } }
-                        } }
+                        } } }
                     } else { problem = 8; }
                 }
+            }
+            if arg_is(1,"remembered") { print("digests reviewedHash 30 0"); }
+            if arg_is(1,"reviewedHash") {
+                if ok {
+                    print("append reviewedFile"); print("phase reviewed-source selected fields");
+                    lines(12) {
+                        let i = 0;
+                        while i < length { emit(byte(i)); i = i+1; }
+                        emit(10);
+                    }
+                    emit(34); write("source_sha256"); emit(34); emit(58); emit(34);
+                    lines(36) {
+                        let i = 0;
+                        while i < 64 { emit(byte(i)); i = i+1; }
+                    }
+                    emit(34); emit(44); emit(34); write("trusted_tree"); emit(34); emit(58); emit(34);
+                    lines(32) {
+                        let i = 0;
+                        while i < length { emit(byte(i)); i = i+1; }
+                    }
+                    emit(34); emit(10);
+                } else { problem = 8; }
+            }
+            if arg_is(1,"reviewedFile") { print("run valid 3 0 project source-utf8 $0"); }
+            if arg_is(1,"productFile") {
+                if ok { print("run product 33 0 baseline $27 replay-contract $9"); }
+                else {
+                    if arg_is(2,"1") { write("commitProducts committed "); print(destination); }
+                    else { problem = 8; }
+                }
+            }
+            if arg_is(1,"product") {
+                if ok {
+                    write("product built "); write(reviewed); write(" 11");
+                    let i = 0;
+                    while i < forwarded { emit(32); write(forward[i]); i = i+1; }
+                    emit(10);
+                } else {
+                    print("append failed"); print("phase missing-baseline failed");
+                    lines(12) {
+                        let i = 0;
+                        while i < length { emit(byte(i)); i = i+1; }
+                        emit(10);
+                    }
+                }
+            }
+            if arg_is(1,"built") {
+                if ok { print("run productScan 1 0 scan $0 0 0"); }
+                else {
+                    let present = 0;
+                    lines(17) { present = 1; }
+                    if present == 0 && arg_is(2,"1") { problem = 54; }
+                    else { if present { write("run evidence 3 0 project product $11 $9 $7 $2 "); }
+                    else { problem = 51; } }
+                }
+            }
+            if arg_is(1,"productScan") {
+                if ok { print("run entries 2 0 project entries $0 $1"); } else { problem = 8; }
+            }
+            if arg_is(1,"entries") {
+                if ok { write("run evidence 3 0 project product $11 $9 $7 $2 "); } else { problem = 8; }
+            }
+            if (arg_is(1,"entries") || (arg_is(1,"built") && ok == 0)) && problem == 0 {
+                write(destination); emit(32); write(reviewed); emit(32); write(replay); emit(32); write(validation);
+                emit(32); write(arg(2)); emit(32); write(protected_build); print(" $26");
+            }
+            if arg_is(1,"evidence") {
+                if ok == 0 { problem = 51; }
+                let first = 1;
+                lines(15) {
+                    if first {
+                        if byte(0) == 48 {
+                            if protected_build { print("append nextProduct"); } else { print("append more"); }
+                        } else { if byte(0) == 49 { print("append failed"); }
+                        else { if byte(0) == 51 { print("append incomplete"); } else { print("append invalid"); } } }
+                        first = 0;
+                    } else {
+                        let i = 0;
+                        while i < length { emit(byte(i)); i = i+1; }
+                        emit(10);
+                    }
+                }
+                if first { problem = 51; }
+            }
+            if arg_is(1,"building") { print("store nextProduct 34"); print(1); }
+            if arg_is(1,"nextProduct") { print("next productFile"); }
+            if arg_is(1,"committed") {
+                if ok { print("append passed"); } else { if arg_is(2,"1") { problem = 54; } else { problem = 49; } }
             }
             let examples = trusted_text || arg_is(1,"recordedExamples");
             if candidate_text || examples || arg_is(1,"recordedSource") || arg_is(1,"pinnedSource") {
@@ -630,7 +900,7 @@ program {
                 }
             }
             let named = 0;
-            if verify == 0 && (arg_is(1,"tokens") || arg_is(1,"checked")) {
+            if verify == 0 && (arg_is(1,"tokens") || arg_is(1,"checked") || arg_is(1,"sourceTests")) {
                 lines(17) {
                     let i = 0;
                     let head = 0;
@@ -638,8 +908,9 @@ program {
                     named = head == 125779785511524 || head/65536 == 1701737837;
                 }
             }
-            if verify && (arg_is(1,"codeScan") || arg_is(1,"types") || arg_is(1,"checked") ||
-                arg_is(1,"examples") || arg_is(1,"snapshot") || arg_is(1,"match") || arg_is(1,"scalar")) {
+            if (verify || symbolic) && (arg_is(1,"codeScan") || arg_is(1,"types") || (verify && arg_is(1,"checked")) ||
+                arg_is(1,"examples") || arg_is(1,"snapshot") || arg_is(1,"match") || arg_is(1,"scalar") ||
+                arg_is(1,"oldMatch") || arg_is(1,"reviewed") || arg_is(1,"headers") || arg_is(1,"replayContract")) {
                 lines(28) {
                     let i = 0;
                     let head = 0;
@@ -667,7 +938,9 @@ program {
                             write("run checked 3 0 ");
                             if named { write("named "); } else { write("pure "); }
                             write("$11 $1 ");
-                            if test { write("tests 0 "); } else { write("check 0 "); }
+                            if enumerate { write("exhaustive 0 "); } else {
+                                if test { write("tests 0 "); } else { write("check 0 "); }
+                            }
                             print(budgets[0]);
                         }
                     }
@@ -681,7 +954,7 @@ program {
             if bad_text {
                 lines(22) { while n < length { id[n] = byte(n); n = n+1; } }
             } else {
-                if verify || failed || arg_is(1,"checked") || arg_is(1,"lookup") {
+                if verify || symbolic || (version && test) || failed || arg_is(1,"checked") || arg_is(1,"lookup") {
                     lines(12) { while n < length { id[n] = byte(n); n = n+1; } }
                 }
             }
@@ -720,15 +993,27 @@ program {
                     while i < n { emit(id[i]); i = i+1; }
                     emit(10);
                 } else { if ok && test && failed == 0 {
+                    if version {
+                        print("append sourceTests"); print("passed");
+                        let i = 0;
+                        while i < n { emit(id[i]); i = i+1; }
+                        emit(10);
+                    } else {
                     write("run identities 12 0 ");
                     if named { write("named "); } else { write("pure "); }
                     write("$11 $1 test-ids $9 "); print(budgets[0]);
+                    }
                 } else { if ok {
                     if failed {
                         if bad_text && verify { print("append invalid"); } else { print("append more 1"); }
                         if encoding { write("utf8"); } else { write("failed"); }
                         if mode { emit(10); } else { print(" context"); }
-                    } else { print("append more"); print("passed"); }
+                    } else {
+                        if enumerate { print("append enumerate"); } else {
+                            if symbolic { print("append symbolic"); } else { print("append more"); }
+                        }
+                        print("passed");
+                    }
                     let i = 0;
                     while i < n { emit(id[i]); i = i+1; }
                     emit(10);
@@ -736,6 +1021,18 @@ program {
                         lines(9) {
                             i = 0;
                             while i < length { emit(byte(i)); i = i+1; }
+                            emit(10);
+                        }
+                        if (enumerate || symbolic) && encoding == 0 {
+                            if enumerate { print("phase exhaustive blocked"); } else { print("phase proof blocked"); }
+                            i = 0;
+                            while i < n { emit(id[i]); i = i+1; }
+                            emit(10);
+                        }
+                        if test && version {
+                            print("phase test blocked");
+                            i = 0;
+                            while i < n { emit(id[i]); i = i+1; }
                             emit(10);
                         }
                         if verify && bad_text {
@@ -767,6 +1064,32 @@ program {
                         write(" "); print(budgets[0]);
                     } else { problem = 8; }
                 } } }
+            }
+            if arg_is(1,"sourceTests") {
+                write("run identities 12 0 ");
+                if named { write("named "); } else { write("pure "); }
+                write("$11 $1 test-ids $9 "); print(budgets[0]);
+            }
+            if arg_is(1,"enumerate") {
+                write("run domains 11 10 samples $0 $3 domains "); write(budgets[1]); print(" $9");
+            }
+            if arg_is(1,"domains") {
+                if ok {
+                    let first = 1;
+                    lines(17) {
+                        if first {
+                            write("append more");
+                            if byte(0) != 48 { emit(32); emit(byte(0)); }
+                            emit(10);
+                            first = 0;
+                        } else {
+                            let i = 0;
+                            while i < length { emit(byte(i)); i = i+1; }
+                            emit(10);
+                        }
+                    }
+                    if first { problem = 8; }
+                } else { problem = 8; }
             }
             if arg_is(1,"lint") {
                 let row = 0;
@@ -874,14 +1197,19 @@ program {
                 if ok {
                     if trusted {
                         if running { write("run trustedRun 2 10 samples $3 $11 project $18 "); }
-                        else { write("run trustedRecords 13 0 project examples $2 $12 trusted "); }
-                        if selector != 3 { selector = 0; }
+                        else {
+                            write("run trustedRecords 13 0 project examples $2 $12 ");
+                            if version { write("independent "); } else { write("trusted "); }
+                        }
+                        if version == 0 && selector != 3 { selector = 0; }
                         show = 0;
                     } else {
                         if running { write("run executed 11 10 samples $0 $3 project $9 "); }
                         else { write("run records 13 0 project examples $11 $12 candidate "); }
                     }
-                    if running == 0 { if verify { write("verify "); } else { write("test "); } }
+                    if running == 0 {
+                        if version { write("examples "); } else { if verify { write("verify "); } else { write("test "); } }
+                    }
                     if selector == 0 { write("all "); }
                     if selector == 1 { write("--filter "); }
                     if selector == 2 { write("--exact "); }
@@ -892,15 +1220,23 @@ program {
                 } else { problem = 12; }
             }
             if arg_is(1,"records") {
-                if ok { if verify { print("append recorded"); } else { print("extend recorded 14 13"); } } else { problem = 12; }
+                if ok {
+                    if verify && version { print("extend recorded 32 13"); } else {
+                        if verify { print("append recorded"); } else { print("extend recorded 14 13"); }
+                    }
+                } else { problem = 12; }
             }
             if arg_is(1,"trustedRecords") {
-                if ok { if verify { print("append trustedDone"); } else { print("extend trustedDone 14 13"); } } else { problem = 12; }
+                if ok {
+                    if verify && version { print("extend trustedDone 32 13"); } else {
+                        if verify { print("append trustedDone"); } else { print("extend trustedDone 14 13"); }
+                    }
+                } else { problem = 12; }
             }
             if arg_is(1,"recorded") || arg_is(1,"trustedDone") {
                 let failures = 0;
                 let passed = 0;
-                if verify {
+                if verify && version == 0 {
                     lines(19) {
                         if byte(0) == 67 {
                             failures = byte(length-1)-48;
@@ -914,11 +1250,33 @@ program {
                         }
                     }
                 }
+                let missing = 0;
+                if verify && version {
+                    lines(19) { if byte(0) == 67 && byte(1) == 48 { missing = 1; } }
+                    if missing { failures = 1; }
+                }
                 if arg_is(1,"recorded") { write("append lookup"); } else {
                     if verify { write("append restore"); } else { write("append more"); }
                 }
                 if failures { write(" 1"); }
                 emit(10);
+                if missing {
+                    print("phase missing-source-examples failed");
+                    let i = 0;
+                    while i < n { emit(id[i]); i = i+1; }
+                    emit(10);
+                }
+                if version && arg_is(1,"trustedDone") {
+                    print("phase independent selected");
+                    lines(22) {
+                        let i = 0;
+                        while i < length { emit(byte(i)); i = i+1; }
+                        emit(10);
+                    }
+                    let i = 0;
+                    while i < n { emit(id[i]); i = i+1; }
+                    emit(10);
+                }
                 lines(19) {
                     if byte(0) == 84 {
                         let i = 1;
@@ -926,7 +1284,7 @@ program {
                         emit(10);
                     }
                 }
-                if verify && arg_is(1,"recorded") {
+                if verify && version == 0 && arg_is(1,"recorded") {
                     if failures { write("phase test failed "); } else { write("phase test passed "); }
                     print(passed);
                     let i = 0;
@@ -944,7 +1302,8 @@ program {
                         while i < n && i < length && id[i] == byte(i) { i = i+1; }
                         match = i == n && i == length;
                     } else {
-                        if match {
+                        if match && examples_arg { problem = 42; found = 1; }
+                        if match && examples_arg == 0 {
                             print("store mappedPath 16");
                             let i = 0;
                             while i < length { emit(byte(i)); i = i+1; }
@@ -956,15 +1315,22 @@ program {
                 }
                 if found == 0 {
                     if verify {
-                        if row {
+                        if row || version {
                             print("append proof 1"); print("phase missing-trusted-examples failed");
                             let i = 0;
                             while i < n { emit(id[i]); i = i+1; }
                             emit(10);
                         } else { print("append proof"); }
                     } else {
-                        if row { print("run unmapped 17 0 project functions $0 $1"); }
-                        else { print("next loaded"); }
+                        if examples_arg {
+                            print("store mappedPath 16");
+                            let i = 0;
+                            while i < extra_length { emit(extra[i]); i = i+1; }
+                            emit(10);
+                        } else {
+                            if row && version == 0 { print("run unmapped 17 0 project functions $0 $1"); }
+                            else { print("next loaded"); }
+                        }
                     }
                 }
             }
@@ -973,14 +1339,27 @@ program {
                 if ok == 0 { problem = 12; }
                 if problem == 0 { print("next loaded"); }
             }
-            if arg_is(1,"mappedPath") { print("run safe 3 0 project paths $16"); }
+            if arg_is(1,"mappedPath") {
+                if examples_arg { print("run explicitExamples 4 0 project legacy $16"); }
+                else { print("run safe 3 0 project paths $16"); }
+            }
+            if arg_is(1,"explicitExamples") {
+                if ok == 0 { problem = 8; }
+                else {
+                    lines(7) { problem = 27; }
+                    if problem == 0 { print("run functions 17 0 project functions $0 $1"); }
+                }
+            }
             if arg_is(1,"safe") {
                 if ok { print("run functions 17 0 project functions $0 $1"); } else { problem = 13; }
             }
             if arg_is(1,"functions") {
                 if ok {
                     if verify { print("assign savedSource 29 0"); }
-                    else { print("separate separateFile 16"); }
+                    else {
+                        if examples_arg { write("separateArgument separateFile "); print(examples_arg); }
+                        else { print("separate separateFile 16"); }
+                    }
                 } else { problem = 12; }
             }
             if arg_is(1,"savedSource") { print("separate separateFile 16"); }
@@ -1004,11 +1383,13 @@ program {
             }
             if arg_is(1,"caseTests") {
                 if ok {
-                    print("store caseId 18");
-                    lines(12) {
-                        let i = 0;
-                        while i < length { emit(byte(i)); i = i+1; }
-                        print("::trusted");
+                    if version { print("assign caseId 18 16"); } else {
+                        print("store caseId 18");
+                        lines(12) {
+                            let i = 0;
+                            while i < length { emit(byte(i)); i = i+1; }
+                            print("::trusted");
+                        }
                     }
                 } else {
                     if verify && arg_is(2,"2") {
@@ -1041,11 +1422,23 @@ program {
                 lines(18) { present = 1; }
                 if ok == 0 { problem = 8; } else {
                     if present {
-                        if replay && arg_is(1,"snapshot") { print("run replayContract 33 0 baseline $27 replay-contract $9"); }
-                        else {
-                            write("run contracts 11 0 ");
-                            if named { write("named "); } else { write("pure "); }
-                            write("$2 $1 contracts 0 "); print(budgets[0]);
+                        if version {
+                            print("store oldPath 16");
+                            lines(32) {
+                                let i = 0;
+                                while i < length { emit(byte(i)); i = i+1; }
+                            }
+                            write(":./");
+                            let i = 0;
+                            while i < n { emit(id[i]); i = i+1; }
+                            emit(10);
+                        } else {
+                            if replay && arg_is(1,"snapshot") { print("run replayContract 33 0 baseline $27 replay-contract $9"); }
+                            else {
+                                write("run contracts 11 0 ");
+                                if named { write("named "); } else { write("pure "); }
+                                write("$2 $1 contracts 0 "); print(budgets[0]);
+                            }
                         }
                     }
                     else {
@@ -1059,6 +1452,30 @@ program {
                     }
                 }
             }
+            if arg_is(1,"oldPath") { print("external oldSource 10 29 10 - git --no-replace-objects -C $25 cat-file blob $16"); }
+            if arg_is(1,"oldSource") && ok { print("run oldScan 17 0 scan $29 0 0"); }
+            if arg_is(1,"oldScan") && ok { print("run oldTokens 18 0 project tokens $29 $17"); }
+            if arg_is(1,"oldTokens") && ok {
+                lines(24) {
+                    let i = 0;
+                    let head = 0;
+                    while i < 6 && i < length { head = head*256+byte(i); i = i+1; }
+                    named = head == 125779785511524 || head/65536 == 1701737837;
+                }
+                write("run oldContracts 11 0 ");
+                if named { write("named "); } else { write("pure "); }
+                write("$18 $17 contracts 0 "); print(budgets[0]);
+            }
+            if arg_is(1,"oldContracts") && ok { print("run oldDecoded 13 0 baseline $11 decode contracts"); }
+            if arg_is(1,"oldDecoded") && ok { print("run oldSnapshot 11 0 baseline $13 contracts"); }
+            if arg_is(1,"oldSnapshot") && ok { print("compare oldMatch 12 11"); }
+            if arg_is(1,"oldMatch") && ok {
+                write("run contracts 11 0 ");
+                if named { write("named "); } else { write("pure "); }
+                write("$2 $1 contracts 0 "); print(budgets[0]);
+            }
+            if (arg_is(1,"oldSource") || arg_is(1,"oldScan") || arg_is(1,"oldTokens") || arg_is(1,"oldContracts") ||
+                arg_is(1,"oldDecoded") || arg_is(1,"oldSnapshot") || arg_is(1,"oldMatch")) && ok == 0 { problem = 44; }
             if arg_is(1,"contracts") {
                 if ok { print("run decodedCandidate 13 0 baseline $11 decode contracts"); } else { problem = 8; }
             }
@@ -1068,7 +1485,30 @@ program {
             if arg_is(1,"candidate") {
                 if ok { print("compare match 12 11"); } else { problem = 8; }
             }
-            if arg_is(1,"match") {
+            if arg_is(1,"symbolic") { print("assign symbolicTokens 22 11"); }
+            if arg_is(1,"symbolicTokens") { print("assign match 2 11"); }
+            if arg_is(1,"match") && verify && version && ok {
+                print("append reviewed"); print("phase baseline passed");
+                let i = 0;
+                while i < n { emit(id[i]); i = i+1; }
+                emit(10);
+            }
+            if arg_is(1,"match") && compatible && ok == 0 { problem = 55; }
+            if version && (arg_is(1,"reviewed") || (arg_is(1,"match") && symbolic)) {
+                write("run headers 33 0 ");
+                if named { write("named "); } else { write("pure "); }
+                write("$2 $1 headers 0 "); print(budgets[0]);
+            }
+            if arg_is(1,"headers") && ok && verify {
+                lines(39) {
+                    let k = 0;
+                    let name = 0;
+                    while k < length && k < 8 && byte(k) != 32 { name = name*256+byte(k); k = k+1; }
+                    if byte(length-1) == 49 || (name == 7597139782324019566 && byte(8) == 116 && byte(9) == 32) { problem = 45; }
+                }
+            }
+            if arg_is(1,"headers") && ok == 0 { problem = 8; }
+            if (arg_is(1,"match") && problem == 0 && (version == 0 || ok == 0)) || (arg_is(1,"headers") && problem == 0) {
                 if ok { write("run locations 11 0 "); } else { write("run spans 13 0 "); }
                 if named { write("named "); } else { write("pure "); }
                 if ok { write("$2 $1 locations 0 "); } else { write("$2 $1 review 0 "); }
@@ -1111,7 +1551,8 @@ program {
                 arg_is(1,"lines") || arg_is(1,"completeProof") || arg_is(1,"proofs")) && ok == 0 {
                 if arg_is(1,"version") && (arg_is(2,"127") || arg_is(2,"126")) {
                     print("append incomplete"); print("error missing-dependency");
-                    print("verify: missing Z3 executable; set GILT_Z3 or install z3");
+                    if symbolic { write("prove"); } else { write("verify"); }
+                    print(": missing Z3 executable; set GILT_Z3 or install z3");
                 } else { inconclusive = 1; }
             }
             if arg_is(1,"proofs") && ok {
@@ -1129,29 +1570,83 @@ program {
                 }
                 if unknown == 0 { print("store function 12"); print(errors); }
             }
-            if arg_is(1,"function") || arg_is(1,"violation") {
+            if arg_is(1,"function") || arg_is(1,"violation") || arg_is(1,"replayDone") {
                 let row = 0;
+                let label[];
+                let width = 0;
+                let position = 0;
                 lines(25) {
                     if row == 0 {
                         let i = 0;
                         while byte(i) != 32 { i = i+1; }
                         i = i+1;
-                        if arg_is(1,"function") {
-                            if byte(0) == 102 { print("append violation 1"); print("phase function failed"); }
-                            else { print("append advance"); print("phase function verified"); }
-                            let j = 0;
-                            while j < n { emit(id[j]); j = j+1; }
-                            write("::");
-                            while byte(i) != 32 { emit(byte(i)); i = i+1; }
-                            emit(10);
+                        if version && arg_is(1,"function") && byte(0) == 102 {
+                            print("append violation 1");
+                        } else { if arg_is(1,"violation") == 0 {
+                            if byte(0) == 102 {
+                                if version { print("append advance"); } else { print("append violation 1"); }
+                                write("phase function failed");
+                            } else { print("append advance"); write("phase function verified"); }
+                            while byte(i) != 32 { label[width] = byte(i); width = width+1; i = i+1; }
+                            i = i+1;
+                            while i < length { position = position*10+(byte(i)-48); i = i+1; }
                         } else {
                             while byte(i) != 32 { i = i+1; }
                             write("run location 11 0 response select $14");
                             while i < length { emit(byte(i)); i = i+1; }
                             emit(10);
-                        }
+                        } }
                     }
                     row = row+1;
+                }
+                if width {
+                    if version {
+                        let start = 0;
+                        let stop = 0;
+                        lines(39) {
+                            let p = 0;
+                            while p < width && p < length && byte(p) == label[p] { p = p+1; }
+                            if p == width && byte(p) == 32 {
+                                p = p+1;
+                                while byte(p) != 32 { start = start*10+(byte(p)-48); p = p+1; }
+                                p = p+1;
+                                while byte(p) != 32 { stop = stop*10+(byte(p)-48); p = p+1; }
+                            }
+                        }
+                        assert(stop > start);
+                        let answer_index = 0;
+                        let queries = 0;
+                        lines(24) {
+                            answer_index = answer_index+1;
+                            if (answer_index-1)/2 == (position-1)/2 { queries = queries*2+(length == 3); }
+                        }
+                        let cursor = 0;
+                        let body[];
+                        let used = 0;
+                        let count = 1;
+                        lines(6) {
+                            let p = 0;
+                            while p <= length && cursor+p < stop {
+                                if cursor+p >= start {
+                                    if p == length { body[used] = 10; count = count+1; }
+                                    else { body[used] = byte(p); }
+                                    used = used+1;
+                                }
+                                p = p+1;
+                            }
+                            cursor = cursor+length+1;
+                        }
+                        emit(32); write(queries); emit(32); print(count);
+                        let k = 0;
+                        while k < used { emit(body[k]); k = k+1; }
+                    }
+                    emit(10);
+                    let j = 0;
+                    while j < n { emit(id[j]); j = j+1; }
+                    write("::");
+                    let k = 0;
+                    while k < width { emit(label[k]); k = k+1; }
+                    emit(10);
                 }
                 if row == 0 {
                     lines(18) {
@@ -1334,7 +1829,21 @@ program {
                                 emit(10); emit(10); emit(10); emit(10); emit(10); emit(10);
                             }
                             if arg_is(1,"issued") {
-                                if kind == 99 { print("append unproved"); }
+                                if kind == 99 {
+                                    if version {
+                                        print("append more 1");
+                                        let j = 0;
+                                        while j < 3 {
+                                            if j == 0 { print("phase baseline failed"); }
+                                            if j == 1 { print("phase symbolic-induction blocked"); }
+                                            if j == 2 { print("phase proof blocked"); }
+                                            let k = 0;
+                                            while k < n { emit(id[k]); k = k+1; }
+                                            emit(10);
+                                            j = j+1;
+                                        }
+                                    } else { print("append unproved"); }
+                                }
                                 else { if kind == 116 {
                                     print("append restore 1"); print("phase trusted-examples failed");
                                     let j = 0;
@@ -1342,7 +1851,7 @@ program {
                                     emit(10);
                                 } else {
                                     if kind == 112 && byte(i+1) == 114 { print("append unknown"); }
-                                    else { print("append advance"); }
+                                    else { if version { print("append replayDone"); } else { print("append advance"); } }
                                 } }
                             }
                         }
@@ -1369,10 +1878,51 @@ program {
             if arg_is(1,"verified") || arg_is(1,"unproved") || arg_is(1,"unknown") {
                 if arg_is(1,"verified") { print("append more"); print("phase proof passed"); }
                 if arg_is(1,"unproved") { print("append more 1"); print("phase proof failed"); }
-                if arg_is(1,"unknown") { print("append more 3"); print("phase proof unknown"); }
+                if arg_is(1,"unknown") {
+                    print("append more 3");
+                    if version { print("phase proof incomplete"); } else { print("phase proof unknown"); }
+                }
                 let i = 0;
                 while i < n { emit(id[i]); i = i+1; }
                 emit(10);
+                if verify && version {
+                    print("phase symbolic-induction skipped");
+                    i = 0;
+                    while i < n { emit(id[i]); i = i+1; }
+                    emit(10);
+                }
+            }
+            if arg_is(1,"counted") {
+                if verify { print("assign totals 14 32"); } else { print("append totals"); }
+            }
+            if arg_is(1,"totals") {
+                let totals[8];
+                lines(20) {
+                    if byte(0) == 67 || byte(0) == 73 {
+                        let i = 1;
+                        let part = 0;
+                        while part < 4 {
+                            let value = 0;
+                            while i < length && byte(i) != 32 { value = value*10+(byte(i)-48); i = i+1; }
+                            let slot = 4*(byte(0) == 73)+part;
+                            totals[slot] = totals[slot]+value;
+                            i = i+1;
+                            part = part+1;
+                        }
+                    }
+                }
+                let empty = selector && totals[0]+totals[4] == 0;
+                if arg(14) == 3 { print("append incomplete"); } else {
+                    if empty || totals[3] || totals[7] || arg(14) { print("append failed"); }
+                    else { if protected_build { print("append prepare"); } else { print("append passed"); } }
+                }
+                if empty { print("phase test failed"); print("no matching examples"); }
+                let k = 0;
+                while k < 8 {
+                    write("phase examples counted "); write(totals[k]); emit(32); write(totals[k+3]); emit(32); print(totals[k+1]);
+                    if k { print("independent"); } else { print("source"); }
+                    k = k+4;
+                }
             }
             if arg_is(1,"ran") { print("run summary 22 0 project missing $23 $10"); }
             if arg_is(1,"summary") && ok == 0 { problem = 12; }
@@ -1456,6 +2006,19 @@ program {
         if arg_is(1,"failed") || arg_is(1,"rerun1") { result = 1; }
         if arg_is(1,"invalid") || arg_is(1,"rerun2") { result = 2; }
         if arg_is(1,"incomplete") || arg_is(1,"rerun3") { result = 3; }
+        if finished && result && protected_build && problem == 0 {
+            let started = 0;
+            lines(40) { started = 1; }
+            if started == 0 {
+                write("append rerun"); print(result);
+                if replay { print("phase certificate-replay blocked"); } else { print("phase certificate-replay skipped"); }
+                print("protected");
+                if validation { print("phase executable-validation blocked"); } else { print("phase executable-validation skipped"); }
+                print("protected");
+                finished = 0;
+                result = 0;
+            }
+        }
         if build && finished {
             write("store rerun"); write(result); print(" 24");
             if revision {
@@ -1466,19 +2029,23 @@ program {
             }
             if mode { print("--json"); }
         }
-        if arg_is(1,"rerun0") { print("run verification 25 0 report json 0 verify $24 $6"); }
-        if (finished && build == 0) || (build && result && finished == 0) {
+        if arg_is(1,"rerun0") { print("run verification 25 0 report json 0 verify $24 $6 0"); }
+        if (finished && build == 0) || ((build || protected_build) && result && finished == 0) {
             write("run output"); write(result); write(" 4 0 report ");
             if mode == 0 { write("human "); }
             if mode == 1 { write("json "); }
             if mode == 2 { write("jsonl "); }
             write(result);
             if init { print(" init $7 $6"); } else {
-                if build { print(" verify $24 $6"); } else { if verify { print(" verify $7 $6"); } else {
-                    if test { print(" test $7 $6"); } else {
-                        if prefix_version { print(" versioned $7 $6"); } else { print(" check $7 $6"); }
+                if products { write(" build $7 $6 "); print(prefix_version); } else {
+                if build { print(" verify $24 $6 0"); } else { if verify { write(" verify $7 $6 "); print(prefix_version); } else {
+                    if test { write(" test $7 $6 "); print(prefix_version); } else {
+                        if enumerate { write(" exhaustive"); } else {
+                            if symbolic { write(" prove"); } else { write(" check"); }
+                        }
+                        write(" $7 $6 "); print(prefix_version);
                     }
-                } }
+                } } }
             }
         } else {
             if arg_is(1,"output0") || arg_is(1,"output1") || arg_is(1,"output2") || arg_is(1,"output3") {
@@ -1494,6 +2061,15 @@ program {
                     }
                 } else { print("exit 3"); print("gilt: cannot report results"); }
             } else {
+                if problem == 54 {
+                    print("append failed"); print("phase source-changed failed");
+                    lines(12) {
+                        let i = 0;
+                        while i < length { emit(byte(i)); i = i+1; }
+                        emit(10);
+                    }
+                    problem = 0;
+                }
                 if problem {
                     if problem == 8 || problem == 10 || problem == 12 || problem == 16 || problem == 17 || problem == 25 || problem == 26 || ((problem == 2 || problem == 3 || problem == 6) && arg_is(2,"3")) { print("append incomplete"); }
                     else { print("append invalid"); }
@@ -1502,7 +2078,7 @@ program {
                         if stronger { write(" unsupported-proof"); } else { write(" unsupported-option"); }
                     }
                     if problem == 17 { write(" missing-dependency"); }
-                    if problem == 28 { write(" unsupported-proof"); }
+                    if problem == 28 || problem == 45 || problem == 55 { write(" unsupported-proof"); }
                     if problem == 10 || problem == 25 || problem == 26 || problem == 24 { write(" unsupported-limit"); }
                     emit(10);
                     if problem == 1 {
@@ -1545,6 +2121,26 @@ program {
                     if problem == 36 { print("duplicate option: --cli-version"); }
                     if problem == 37 { print("duplicate option: --edition"); }
                     if problem == 38 { print("expected one path"); }
+                    if problem == 39 { print("--examples requires a value"); }
+                    if problem == 40 { print("duplicate option: --examples"); }
+                    if problem == 41 { print("--examples requires a single source file"); }
+                    if problem == 42 { print("source already has configured examples"); }
+                    if problem == 43 { print("protected verification requires --trusted-ref REF"); }
+                    if problem == 44 { print("trusted revision does not match the reviewed contracts"); }
+                    if problem == 45 { print("protected dependencies and induction require additional verification"); }
+                    if problem == 46 { print("expected --out DIRECTORY"); }
+                    if problem == 47 { print("expected --baseline FILE"); }
+                    if problem == 48 { print("project builds use gilt.json contracts; --baseline requires a file selection"); }
+                    if problem == 49 { print("build output must be a new directory"); }
+                    if problem == 50 { print("unsupported build output: expected --emit exe or module"); }
+                    if problem == 51 { print("cannot build selected source with the supplied baseline"); }
+                    if problem == 52 { print("protected builds require --out and --require-replay or --require-translation-validation"); }
+                    if problem == 53 { print("protected builds require exact contract matching"); }
+                    if problem == 55 { print("cannot establish compatibility for changed contracts"); }
+                    if problem == 56 { print("unsupported target: expected native, web or wasm"); }
+                    if problem == 57 { print("unsupported executable validation: select --target native with --backend direct"); }
+                    if problem == 58 { print("--replay-timeout-ms requires --require-replay"); }
+                    if problem == 59 { print("--translation-timeout-ms requires --require-translation-validation"); }
                     if problem == 12 { print("cannot run project examples"); }
                     if problem == 14 { print("no previous test run"); }
                     if problem == 15 { print("unsafe or invalid failed.json"); }
