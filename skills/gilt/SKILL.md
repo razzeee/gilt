@@ -161,10 +161,10 @@ For records and enums, use `second/gilt-driver prove
 examples/inventory-adjust.gilt --baseline
 examples/inventory-adjust.contracts.json --json`. The snapshot pins
 reachable field and case order as well as payload types. Inline proofs
-over named values report failures without a replayed input. The driver
-replays scalar counterexamples before reporting them. A failed
-proof exits 1, including solver errors and `unknown` answers. Treat
-`inconclusive` functions as unproved. An `incomplete` result exits 2.
+replay scalar, record and enum counterexamples before reporting them.
+Check `counterexample_replayed` and read the diagnostic's `expression`
+and `counterexample`. A failed inline proof exits 1. An `incomplete`
+result exits 2. A timeout or `unknown` leaves the proof incomplete.
 Z3 and hashing require `pidfd_open` for timeouts.
 JSON reports need `sha256sum` on the system search path and include the input
 hashes and per-function results. Add `--modular` to check callers against

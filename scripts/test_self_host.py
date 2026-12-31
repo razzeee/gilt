@@ -275,6 +275,67 @@ test expected { copy(Missing) == Missing }
             self.assertEqual(result.returncode, 1, result)
             self.assertFalse(output.exists())
 
+    def test_proof_outcomes(self):
+        reviewed = "fn same(x:u8)->u8 ensures result == x; {x}"
+        self.trusted.write_text(reviewed)
+        faulty = reviewed.replace("{x}", "{if x==255 {0} else {x}}")
+        for candidate, status in ((faulty, "failed"), (reviewed, "passed"), (faulty, "failed")):
+            self.source.write_text(candidate)
+            for mode in ("exhaustive", "inline", "modular"):
+                with self.subTest(mode=mode, status=status):
+                    args = ["check", self.source] if mode == "exhaustive" else [
+                        "prove", self.source, "--baseline", self.trusted]
+                    if mode == "modular":
+                        args.append("--modular")
+                    result = run(self.tool, *args, "--json")
+                    self.assertEqual(result.returncode, 0 if status == "passed" else 1 + (mode == "modular"))
+                    report = json.loads(result.stdout)
+                    self.assertEqual(report["status"], status)
+                    if mode == "exhaustive":
+                        self.assertEqual(report["evidence_kind"], "exhaustive-verification")
+                        function, = report["functions"]
+                        self.assertEqual((function["admitted_inputs"], function["total_inputs"]), (256, 256))
+                    else:
+                        self.assertEqual(report["proof_mode"], mode)
+                    if status == "failed":
+                        issue, = report["diagnostics"]
+                        self.assertEqual(candidate[issue["start"]:issue["end"]], "result == x")
+                        self.assertEqual(issue["counterexample"], {"x": 255 if mode == "exhaustive" else "255"})
+        self.source.write_text(faulty.replace("ensures", "requires x<255; ensures"))
+        restricted = json.loads(run(self.tool, "check", self.source, "--json", check=True).stdout)
+        function, = restricted["functions"]
+        self.assertEqual((function["admitted_inputs"], function["total_inputs"]), (255, 256))
+        for flags in ([], ["--modular"]):
+            rejected = run(self.tool, "prove", self.source, "--baseline", self.trusted, *flags, "--json")
+            self.assertNotEqual(rejected.returncode, 0)
+            self.assertEqual(json.loads(rejected.stdout)["diagnostics"][0]["expression"], "x<255")
+        self.assertEqual(self.trusted.read_text(), reviewed)
+
+    def test_named_model_must_replay(self):
+        self.source.write_text("enum Flag { Off, On }\nfn same(x:Flag)->Flag ensures result==x; {x}")
+        solver = self.work / "solver"
+        solver.write_text('#!/bin/sh\nif [ "$1" = -version ]; then echo "Z3 version fixture"; exit; fi\n'
+                          'printf "sat\\nsat\\n"\n'
+                          'if grep -q get-value; then echo "((x0 $VALUE))"; fi\n')
+        solver.chmod(0o700)
+        for value in ("100000000000000000001", "100000000000000000003", "0"):
+            result = run(self.tool, "prove", self.source, "--json",
+                         env=dict(os.environ, GILT_Z3=str(solver), VALUE=value))
+            self.assertEqual(result.returncode, 2, result)
+            report = json.loads(result.stdout)
+            self.assertEqual(report["status"], "incomplete")
+            self.assertNotIn("counterexample", report["diagnostics"][0])
+
+    def test_named_unsupported_proofs(self):
+        self.source.write_text("enum Flag { Off, On }\nfn same(x:Flag)->Flag ensures result==x; {x}")
+        for args in (["check", self.source], ["prove", self.source, "--modular"]):
+            result = run(self.tool, *args, "--json")
+            self.assertEqual(result.returncode, 2, result)
+            report = json.loads(result.stdout)
+            self.assertEqual(report["status"], "invalid")
+            self.assertEqual(report["diagnostics"][0]["code"], "unsupported-proof")
+            self.assertIn("inline", run(self.tool, *args).stderr)
+
     def test_inventory_review(self):
         source = ROOT / "examples/inventory-adjust.gilt"
         baseline = source.with_suffix(".contracts.json")
@@ -335,7 +396,12 @@ test empty { copy(Reply { outcome: None }).outcome == None }
             self.assertEqual(result.returncode, status, result)
             report = json.loads(result.stdout)
             self.assertEqual(report["functions"][0]["counterexample_query"], "sat" if status else "unsat")
-            self.assertFalse(report["functions"][0]["counterexample_replayed"])
+            self.assertEqual(report["functions"][0]["counterexample_replayed"], bool(status))
+            if status:
+                issue = report["diagnostics"][0]
+                self.assertEqual(issue["expression"], "result == r")
+                self.assertRegex(issue["counterexample"]["r"],
+                                 r"^Reply\{outcome:Some\(Err\(Full\(Item\{count:\d+\}\)\)\)\}$")
 
     def test_named_project_review(self):
         run(self.tool, "init", cwd=self.work, check=True)
@@ -373,6 +439,37 @@ test local { code(Found(Item { count: 7 })) == 7 }
         self.assertEqual(result.returncode, 1, result)
         self.assertIn({"phase": "proof", "id": "src/main.gilt", "status": "failed"},
                       json.loads(result.stdout)["results"])
+        issue, = [r["diagnostic"] for r in json.loads(result.stdout)["results"] if "diagnostic" in r]
+        self.assertEqual(issue["counterexample"], {"x": "Missing"})
+        self.assertEqual(issue["expression"], "(x != Missing) || (result == 0)")
+
+    def test_named_counterexample(self):
+        reviewed = """record Item { count: u64, active: bool }
+enum Reply { Missing, Found(Item) }
+fn identity(x: u8) -> u8 ensures result == x; { x }
+fn copy(r: Reply, n: i8) -> Reply
+    requires n == -128;
+    requires r == Found(Item { count: 18446744073709551615, active: true });
+    ensures result == r;
+{ r }
+"""
+        self.trusted.write_text(reviewed)
+        self.source.write_text(reviewed.replace("{ r }", "{ Missing }"))
+        args = (self.tool, "prove", self.source, "--baseline", self.trusted)
+        failed = run(*args, "--json")
+        self.assertEqual(failed.returncode, 1, failed)
+        report = json.loads(failed.stdout)
+        self.assertEqual(report["proof_mode"], "inline")
+        self.assertEqual([f["counterexample_replayed"] for f in report["functions"]], [False, True])
+        issue, = report["diagnostics"]
+        self.assertEqual(issue["expression"], "result == r")
+        expected = "Found(Item{count:18446744073709551615,active:true})"
+        self.assertEqual(issue["counterexample"], {"r": expected, "n": "-128"})
+        human = run(*args)
+        self.assertIn(f"r={expected} n=-128", human.stderr)
+        self.assertNotIn("((x0 ", human.stderr)
+        self.source.write_text(reviewed)
+        run(*args, check=True)
 
     def test_enum_round_trip(self):
         source = (ROOT / "examples/inventory-error.gilt").read_text()

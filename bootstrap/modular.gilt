@@ -246,7 +246,7 @@ program {
             }
         }
         write("run failed 4 0 response diagnostic ");
-        if json { write("json "); } else { write("human "); }
+        if json { write("modular "); } else { write("human "); }
         write(lo); write(" "); write(hi); write(" $24 $0 ");
         if issue == 6 { print("contract-insufficient"); }
         if issue == 10 { print("counterexample"); }
