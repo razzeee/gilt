@@ -14,6 +14,7 @@ import unittest
 from dataclasses import replace
 from unittest.mock import patch
 
+from scripts.browser_cases import BrowserCases
 from scripts.package_release_cases import PackageRelease
 
 
@@ -42,7 +43,7 @@ def check_stage(stage):
         raise AssertionError(f"unexpected installed shell: {stage / 'gilt'}")
 
 
-class SelfHost(PackageRelease, unittest.TestCase):
+class SelfHost(BrowserCases, PackageRelease, unittest.TestCase):
     @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
                          "requires Linux x86-64")
     def test_native_sharedlib(self):

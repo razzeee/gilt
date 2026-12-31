@@ -1,7 +1,10 @@
 # Run the station finder offline
 
-Put `gilt`, `gilt-web` and Z3 on `PATH`. From the repository root, build
-into a new directory and serve it on the loopback interface:
+Use Python 3, Node.js and Z3. From the repository root, build the compiler
+once with `scripts/dev build stage`. To use another stage, set `GILT_DRIVER`
+to the absolute path of its `gilt-driver`. The builder runs `scripts/gilt-web`
+against the reviewed snapshots. Build into a new directory and serve it on
+the loopback interface:
 
 ```sh
 python3 examples/browser-search/offline/build.py target/stations

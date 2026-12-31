@@ -1,0 +1,74 @@
+#!/usr/bin/env python3
+import argparse
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+from browser_policy import Policy, driver, digest, read_json
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    commands = parser.add_subparsers(dest="command", required=True)
+    draft = commands.add_parser("baseline")
+    draft.add_argument("source", type=Path)
+    draft.add_argument("--view", type=Path)
+    draft.add_argument("--out", dest="output", type=Path)
+    build = commands.add_parser("build")
+    build.add_argument("source", type=Path)
+    build.add_argument("paths", nargs="*", type=Path)
+    build.add_argument("--baseline", type=Path)
+    build.add_argument("--target", choices=["web"])
+    build.add_argument("--view", type=Path)
+    build.add_argument("--out", dest="output", type=Path)
+    args = parser.parse_args()
+    if args.source.suffix == ".proof" or args.view and args.view.suffix == ".proof":
+        parser.error("rename the source file to .gilt")
+    if args.command == "baseline" and (args.view or args.output):
+        if not args.view or not args.output:
+            parser.error("expected --view FILE --out FILE")
+        from browser_views import baseline_views
+        return baseline_views(args)
+    if args.command == "build":
+        if args.view or args.baseline or args.target or args.output:
+            if args.paths or not all((args.view, args.baseline, args.target, args.output)):
+                parser.error("expected --baseline FILE --target web --view FILE --out DIR")
+            from browser_views import build_views
+            return build_views(args)
+        if len(args.paths) != 2:
+            parser.error("expected SOURCE TRUSTED_BASELINE NEW_OUTPUT.mjs")
+        args.baseline, args.output = args.paths
+    source = args.source.read_bytes()
+    policy = Policy(source.decode())
+    with tempfile.TemporaryDirectory() as work:
+        lowered = Path(work) / "policy.gilt"
+        lowered.write_text(policy.source)
+        contracts = Path(work) / "contracts.json"
+        if args.command == "baseline":
+            driver("baseline", lowered, "--out", contracts)
+            print(json.dumps(policy.snapshot(read_json(contracts.read_bytes())), indent=2))
+            return
+        reviewed = args.baseline.read_bytes()
+        contracts.write_text(json.dumps(policy.contracts(read_json(reviewed))))
+        out = Path(work) / "web"
+        proof = driver("prove", lowered, "--baseline", contracts, "--json")
+        print(proof)
+        driver("build", lowered, "--baseline", contracts, "--target", "web", "--out", out)
+        module = policy.module((out / "program.mjs").read_text())
+        with tempfile.TemporaryDirectory(dir=args.output.parent) as temp:
+            path = Path(temp) / "policy.mjs"
+            path.write_text(f"// source-sha256: {digest(source)}\n"
+                            f"// baseline-sha256: {digest(reviewed)}\n{module}")
+            os.link(path, args.output)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (KeyError, TypeError, AttributeError) as error:
+        sys.exit(f"invalid browser baseline: {error}")
+    except (OSError, ValueError, RecursionError, subprocess.CalledProcessError) as error:
+        sys.exit(str(error))

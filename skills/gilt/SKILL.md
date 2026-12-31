@@ -846,6 +846,11 @@ depth. It cannot establish induction, fairness or eventual completion.
 
 ## Browser views
 
+In the source checkout, run `scripts/dev build stage` once. With Node.js
+and Z3 available, use `scripts/gilt-web` in place of `gilt` for web-only
+`build` and `baseline` commands with `--view`. Set `GILT_DRIVER` to the
+absolute path of another stage's `gilt-driver` to select it.
+
 Append `--view views.gilt` to `gilt build` for a scalar source when the
 selected targets include `web`. Each declaration exports a function that takes a DOM
 element followed by the policy arguments and returns the policy result.
@@ -2042,7 +2047,8 @@ Runtime checks remain.
   `execution` at `not-run`.
 - `gilt audit FILE` gives advisory examples of behavior permitted by simple
   `u8` contracts. Review intent before suggesting any contract change.
-- For `.vts`, run `gilt-web build FILE TRUSTED.json NEW_OUTPUT.mjs`.
+- For `.vts`, run `scripts/gilt-web build FILE TRUSTED.json NEW_OUTPUT.mjs`
+  from the checkout with a standalone stage.
   Run the application's integration tests against the new module. The
   source proof excludes JavaScript callers and asynchronous scheduling.
 

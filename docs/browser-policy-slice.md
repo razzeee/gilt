@@ -11,10 +11,11 @@ policy code; the proof is not of a parallel, unused model.
 
 ## Run
 
-Requires Cargo, Node and Z3. Set `GILT_Z3` to your Z3 executable if it is not on
-PATH (the existing toolchain setup in README applies).
+Use Python 3, Node.js and Z3. Set `GILT_Z3` to the Z3 executable if it is
+outside `PATH`. Build a standalone stage once in a new directory:
 
 ```sh
+scripts/dev build stage
 python3 scripts/browser_search_demo.py
 # Open target/browser-state/prototype.html directly in a browser.
 ```
@@ -27,12 +28,16 @@ production frontend integration.
 The CLI is also usable separately:
 
 ```sh
-cargo build --locked --bin gilt-web
-target/debug/gilt-web build examples/browser-search/policy.vts \
-  examples/browser-search/policy.contracts.json /tmp/new-policy.mjs
+scripts/gilt-web build examples/browser-search/policy.vts \
+  examples/browser-search/policy.contracts.json new-policy.mjs
 ```
 
-`gilt-web baseline SOURCE` verifies a proposed initial source and prints a contract
+`scripts/gilt-web` lowers the browser dialect to gilt. It runs `stage/gilt-driver`
+for proof and JavaScript generation. To select a different stage, export
+`GILT_DRIVER` with the absolute path to its `gilt-driver`. A missing stage
+stops the build.
+
+`scripts/gilt-web baseline SOURCE` verifies a proposed initial source and prints a contract
 snapshot for review. Normal builds require that snapshot and never update it.
 Protect its provenance in the caller/CI, as with existing gilt baselines.
 
