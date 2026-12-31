@@ -40,6 +40,14 @@ OPTIONAL = {
         ("requires a private trial", "GILT_TRIAL_ARCHIVE"),
     "test_trial_source.MatchingSource.test_conflicting_floor_fails_before_bootstrap":
         ("requires a private trial", "GILT_TRIAL_ARCHIVE"),
+    "test_trial_source.MatchingSource.test_checkout_rejects_changed_version_before_bootstrap":
+        ("requires a private trial", "GILT_TRIAL_ARCHIVE"),
+    "test_trial_source.MatchingSource.test_missing_linked_dependency_fails_before_bootstrap":
+        ("requires a private trial", "GILT_TRIAL_ARCHIVE"),
+    "test_trial_source.MatchingSource.test_rebuild_requires_declared_tools":
+        ("requires a private trial", "GILT_TRIAL_ARCHIVE"),
+    "test_trial_source.MatchingSource.test_source_includes_rebuild_files_from_trial_revision":
+        ("requires a private trial", "GILT_TRIAL_ARCHIVE"),
     "test_trial_source.MatchingSource.test_offline_rebuild":
         ("requires a private trial", "GILT_TRIAL_ARCHIVE"),
 }

@@ -524,6 +524,21 @@ class Inventory(unittest.TestCase):
                 self.assertTrue(report[name], name)
 
     def test_suite_skip_policy(self):
+        with patch.object(sys, "path", [str(Path(__file__).parent), *sys.path]):
+            import full_suite
+            import test_trial_source
+
+        reason = "requires a private trial"
+        with patch.dict(os.environ):
+            os.environ.pop("GILT_TRIAL_ARCHIVE", None)
+            for case in unittest.defaultTestLoader.loadTestsFromTestCase(test_trial_source.MatchingSource):
+                with self.subTest(case=case.id()):
+                    self.assertTrue(full_suite.optional(case.id(), reason))
+                    self.assertFalse(full_suite.optional(case.id(), "different reason"))
+                    with patch.dict(os.environ, GILT_TRIAL_ARCHIVE="private-input"):
+                        self.assertFalse(full_suite.optional(case.id(), reason))
+            self.assertFalse(full_suite.optional("test_trial_source.MatchingSource.test_unknown", reason))
+
         output = self.suite_fixture(self.main, """
     def test_driver_previous_compiler(self):
         import os
