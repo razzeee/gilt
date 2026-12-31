@@ -11,10 +11,10 @@ import compare_installed
 import linux_default
 
 
-def web_report(driver="/c/gilt-driver", stage="c" * 64, digest="a" * 64):
+def web_report(driver="/c/gilt-driver", stage="c" * 64, digest=compare_installed.PRODUCTION_SHA256):
     builds = compare_installed.installed_builds
     entry = "web module javascript"
-    changed, missing, step = compare_installed.installed_workflows.reviewed()[entry][1]
+    changed, missing, step = compare_installed.installed_workflows.reviewed(digest)[entry][1]
     rows = {}
     output = "".join(f"{i}\n" for i in range(256))
     for role, binary in (("production", "/bin/reference"), ("installed", driver)):
@@ -37,7 +37,7 @@ def web_report(driver="/c/gilt-driver", stage="c" * 64, digest="a" * 64):
                    stdout=builds.human(step) if installed else json.dumps(manifest),
                    stderr="" if installed else "targets: web\n", unchanged=True,
                    results={"web": output}, digests={"program.mjs": "d" * 64},
-                   pinned_consumer=dict(argv=builds.web_caller("production"), exit=int(installed),
+                   pinned_consumer=dict(argv=builds.web_caller(pinned=True), exit=int(installed),
                                         stdout="" if installed else output,
                                         stderr="wrong byte ABI" if installed else ""))
         if installed:
@@ -145,17 +145,17 @@ class LinuxDefault(unittest.TestCase):
     def test_bigint_consumer_failure_blocks_only_promotion_but_missing_probe_is_invalid(self):
         report = web_report()
         entry = "web module javascript"
-        gaps = linux_default.comparison_gaps(report, "a" * 64)
+        gaps = linux_default.comparison_gaps(report, compare_installed.PRODUCTION_SHA256)
         self.assertNotIn(entry, gaps["shell_retirement"]["targets"])
         self.assertEqual(gaps["default_promotion"]["targets"][entry], "incompatible")
         row = report["workflows"][entry]["installed"][-1]
         probe = row.pop("pinned_consumer")
         with self.assertRaises(ValueError):
-            linux_default.comparison_gaps(report, "a" * 64)
+            linux_default.comparison_gaps(report, compare_installed.PRODUCTION_SHA256)
         for change in ({"exit": False}, {"skipped": True}, {"argv": ["node"]}, {"exit": None}):
             row["pinned_consumer"] = probe | change
             with self.subTest(change=change), self.assertRaises(ValueError):
-                linux_default.comparison_gaps(report, "a" * 64)
+                linux_default.comparison_gaps(report, compare_installed.PRODUCTION_SHA256)
 
     def test_exact_workflow_needs_both_compilers_and_a_real_exit_code(self):
         entry = "check FILE (repaired identity)"
@@ -295,10 +295,10 @@ class LinuxDefault(unittest.TestCase):
     def test_driver_record_must_match_every_observed_route_and_build(self):
         report = web_report()
         route = dict(backend="c", driver="/c/gilt-driver", stage_sha256="c" * 64, shell_absent=True)
-        linux_default.comparison_gaps(report, "a" * 64, route)
+        linux_default.comparison_gaps(report, compare_installed.PRODUCTION_SHA256, route)
         for change in ({"driver": "/other/gilt-driver"}, {"stage_sha256": "f" * 64}):
             with self.subTest(change=change), self.assertRaises(ValueError):
-                linux_default.comparison_gaps(report, "a" * 64, route | change)
+                linux_default.comparison_gaps(report, compare_installed.PRODUCTION_SHA256, route | change)
         rows = report["workflows"]["web module javascript"]["installed"]
         manifest = rows[-1]["manifest"]
         for change in ({}, {"compiler_sha256": "d" * 64}):
@@ -306,7 +306,7 @@ class LinuxDefault(unittest.TestCase):
             del altered["compiler_sha256"]
             rows[-1]["manifest"] = altered | change
             with self.subTest(change=change), self.assertRaises(ValueError):
-                linux_default.comparison_gaps(report, "a" * 64, route)
+                linux_default.comparison_gaps(report, compare_installed.PRODUCTION_SHA256, route)
         rows[-1]["manifest"] = manifest
         row = rows[0]
         for change in ({"argv": ["/other/gilt-driver", *row["argv"][1:]]},
@@ -314,7 +314,7 @@ class LinuxDefault(unittest.TestCase):
                        {"success": False}, {"input": None}):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 rows[0] = row | change
-                linux_default.comparison_gaps(report, "a" * 64, route)
+                linux_default.comparison_gaps(report, compare_installed.PRODUCTION_SHA256, route)
 
     def test_missing_evidence_keeps_the_current_default(self):
         with tempfile.TemporaryDirectory() as work:

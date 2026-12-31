@@ -950,7 +950,7 @@ and any canonical contract change fail. The comparison is intentionally syntacti
 even a logically equivalent contract rewrite needs an explicit baseline update.
 Implementation refactors do not require review under the default policy.
 
-With the Rust compiler, `gilt baseline source.gilt --pin-dependencies --out
+`gilt baseline source.gilt --pin-dependencies --out
 reviewed.json` writes a version 2 snapshot. It also records the canonical
 bodies of functions called by `requires` or `ensures`, including every
 helper they call. Names resolve in the reviewed file. The snapshot pins

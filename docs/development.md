@@ -115,6 +115,8 @@ compatibility proofs, induction, proof scope and incomplete proofs,
 exhaustive checks and examples. Six cases check schema 2 snapshots against
 reviewed Git sources, including transitive helpers, cycles, constructor
 resolution, type layouts, integer aliases and induction predicates.
+`test_pinned_file_review` checks that both compilers can read each other's
+file snapshots and reject a changed helper under the original snapshot.
 
 To audit the change, compare `01000adf` with `69798185` for the upstream
 diff and `e5cf7c51` with `c3367ef4` for the merge. The inventory records

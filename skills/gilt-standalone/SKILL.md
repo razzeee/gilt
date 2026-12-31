@@ -196,6 +196,8 @@ The standalone formatter refuses files with comments.
   project, `gilt test PATH` runs examples. Run `gilt verify` at the
   project root with Z3 and require whole-project scope.
 - `gilt prove FILE --baseline TRUSTED.json` uses Z3 for source proof.
+  Run `gilt baseline FILE --pin-dependencies --out TRUSTED.json` on
+  reviewed code to pin the helpers called by contracts.
   For records and enums, keep the reviewed field order, case order and
   payload types. Inline proofs replay counterexamples and report the
   failing expression and input. Use a separate reviewed

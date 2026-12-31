@@ -27,6 +27,7 @@ program {
     let expired = arg_is(2,"124");
     let format = arg_is(4,"fmt");
     let snapshot = arg_is(4,"baseline");
+    let pins = 0;
     let check = arg(3) > 3 && arg_is(42,"--check");
     let error = 0;
     if invalid {
@@ -193,12 +194,13 @@ program {
                             byte(length-2) == 111 && byte(length-1) == 110;
                     }
                 } else { if snapshot {
-                    if index == 3 && arg_is(42,"--out") { destination = 4; }
+                    if destination == 0 && arg_is(index+39,"--out") { destination = index+1; }
+                    else { if pins == 0 && arg_is(index+39,"--pin-dependencies") { pins = 1; }
                     else {
                         problem = 1;
-                        if arg_is(index+39,"--modular") || arg_is(index+39,"--pin-dependencies") { unsupported = 6; }
+                        if arg_is(index+39,"--modular") { unsupported = 6; }
                         else { if byte(0) == 45 && unsupported == 0 { unsupported = 2; } }
-                    }
+                    } }
                 } else {
                     let option = index+39;
                     let seen = 0;
@@ -255,7 +257,7 @@ program {
             index = index+1;
         }
         if index != arg(3) || index < 3 || reviewed >= index { problem = 1; }
-        if snapshot && (index != 5 || destination != 4) { problem = 1; }
+        if snapshot && (index != 5+pins || destination == 0 || destination >= index) { problem = 1; }
         if recheck >= index || (recheck && modular == 0) { problem = 1; }
         if build && (required >= index || timeout_arg >= index || (timeout_arg && required == 0) ||
                      validation_arg >= index || (validation_arg && validate == 0) ||
@@ -328,7 +330,10 @@ program {
             }
             if arg_is(1,"trusted") {
                 if ok {
-                    if json { write("run contracts 3 0 "); stage = 3; }
+                    if json {
+                        lines(16) { if length && byte(0) == 50 { pins = 1; } }
+                        write("run contracts 3 0 "); stage = 3;
+                    }
                     else { write("run candidate 11 0 "); stage = 4; }
                 } else {
                     problem = 2;
@@ -767,11 +772,11 @@ program {
                 }
             }
             if stage {
-                if named_proof && modular == 0 { write("named "); } else { write("pure "); }
+                if (named_proof && modular == 0) || (stage == 3 && pins) { write("named "); } else { write("pure "); }
                 if stage == 2 { write("$9 $4 "); } else { write("$2 $1 "); }
                 if stage == 1 { write("expected"); }
                 if stage == 2 || stage == 4 { write("baseline"); }
-                if stage == 3 { write("contracts"); }
+                if stage == 3 { if pins { write("pinned"); } else { write("contracts"); } }
                 if stage == 5 { write("review"); }
                 if stage == 6 { write("smt"); }
                 if stage == 7 { write("locations"); }
@@ -2141,7 +2146,7 @@ program {
                 if test { write("file-tests "); } else { write("exhaustive "); }
                 write(budgets[1]); write(" "); write(mode); print(" $5");
             }
-            if snapshot { print("newFile saved 4 3"); }
+            if snapshot { write("newFile saved "); write(destination); print(" 3"); }
             if samples { write("run tested 4 10 samples $0 $3 samples "); print(budgets[1]); }
         } else {
             if arg_is(2,"2") {

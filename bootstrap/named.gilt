@@ -102,6 +102,7 @@ program {
     let result_kw = 125780054338676;
     let true_kw = 1953658213;
     let false_kw = 439721161573;
+    let convert_kw = 27988542917800564;
     let maximum = 18446744073709551615;
     let cap[];
     cap[1] = 1; cap[2] = 255; cap[3] = 65535; cap[4] = 4294967295; cap[5] = maximum;
@@ -232,7 +233,7 @@ program {
             if w == 60 || w == 62 || w == 15421 || w == 15933 { precedence[p] = 4; }
             if w == 43 || w == 45 { precedence[p] = 5; }
             if w == 42 || w == 47 || w == 37 { precedence[p] = 6; }
-            if pinned && w == 40 && p >= 4 && word[p-4] == 27988542917800564 &&
+            if pinned && w == 40 && p >= 4 && word[p-4] == convert_kw &&
                 word[p-3] == 60 && word[p-1] == 62 {
                 precedence[p-3] = 0; precedence[p-1] = 0;
             }
@@ -615,7 +616,7 @@ program {
                 t = 16;
                 while t < types {
                     if reachable[t] && word[label[t]] == code { code = alias[scalar]; }
-                    if references[t]+argument[t] > 1 && (word[label[t]] == 7680310 || word[label[t]] == 7680818) {
+                    if references[t]+argument[t] > 1 && (word[label[t]] == canonical[3] || word[label[t]] == canonical[4]) {
                         distinct = 1;
                     }
                     t = t+1;
@@ -634,7 +635,7 @@ program {
                     let k = begin[t];
                     while k < begin[t]+2 {
                         let u = member_type[k];
-                        if u > 5 && (u < 16 || (word[label[u]] != 7680310 && word[label[u]] != 7680818)) {
+                        if u > 5 && (u < 16 || (word[label[u]] != canonical[3] && word[label[u]] != canonical[4])) {
                             ambiguous = 0;
                         }
                         k = k+1;
@@ -998,7 +999,7 @@ program {
                         left[nodes] = a; right[nodes] = split;
                         left[nodes+1] = split+1; right[nodes+1] = b;
                         nodes = nodes+2;
-                    } else { if pinned && w == 27988542917800564 && word[a+1] == 60 {
+                    } else { if pinned && w == convert_kw && word[a+1] == 60 {
                         assert(word[a+3] == 62 && word[a+4] == 40 && close[a+4]+1 == b);
                         op[n] = 264;
                         ty[n] = resolved[a+2];

@@ -743,6 +743,8 @@ program {
             print("  project, `gilt test PATH` runs examples. Run `gilt verify` at the");
             print("  project root with Z3 and require whole-project scope.");
             print("- `gilt prove FILE --baseline TRUSTED.json` uses Z3 for source proof.");
+            print("  Run `gilt baseline FILE --pin-dependencies --out TRUSTED.json` on");
+            print("  reviewed code to pin the helpers called by contracts.");
             print("  For records and enums, keep the reviewed field order, case order and");
             print("  payload types. Inline proofs replay counterexamples and report the");
             print("  failing expression and input. Use a separate reviewed");
@@ -1309,6 +1311,8 @@ program {
         let layout = 0;
         let layout_name[];
         let layout_width = 0;
+        let definitions = 0;
+        let dependency = 0;
         let header[];
         let used = 0;
         let previous = 0;
@@ -1321,6 +1325,25 @@ program {
                 while i < length && base+i < offset[row] && old[base+i] == byte(i) { i = i+1; }
                 mismatch = i != length || base+i != offset[row] || row > rows;
                 if json {
+                    if definitions && length && byte(0) == 125 { definitions = 0; }
+                    if definitions {
+                        if definitions == 1 {
+                            width = 0;
+                            i = 0;
+                            while i < length && byte(i) != 34 { i = i+1; }
+                            i = i+1;
+                            while i < length { name[width] = byte(i); width = width+1; i = i+1; }
+                        }
+                        dependency = mismatch;
+                        definitions = 3-definitions;
+                    }
+                    if length >= 12 && byte(length-12) == 34 && byte(length-11) == 100 &&
+                       byte(length-10) == 101 && byte(length-9) == 102 && byte(length-8) == 105 &&
+                       byte(length-7) == 110 && byte(length-6) == 105 && byte(length-5) == 116 &&
+                       byte(length-4) == 105 && byte(length-3) == 111 && byte(length-2) == 110 && byte(length-1) == 115 {
+                        definitions = 1;
+                        layout = 0;
+                    }
                     if row == 2 || (length >= 2 && byte(0) == 125 && byte(1) == 34) {
                         width = 0;
                         while width+2 < length { name[width] = byte(width+2); width = width+1; }
@@ -1423,6 +1446,12 @@ program {
             }
         }
         write(start); emit(32); write(end);
+        if dependency {
+            write(" @ definition of `");
+            let i = 0;
+            while i < width { emit(name[i]); i = i+1; }
+            write("` used by a reviewed contract changed; review its definition before accepting this edit");
+        }
         if used {
             write(" baseline mismatch at declaration "); write(row); write(": expected ");
             while previous+1 < stop { emit(old[previous]); previous = previous+1; }
@@ -1482,6 +1511,8 @@ program {
         let insufficient = arg_is(7,"contract-insufficient");
         let incomplete = arg_is(7,"incomplete");
         let unsupported = arg_is(7,"proof") && start[2] >= 2 && text[0] == 33 && text[1] == 32;
+        let dependency = arg_is(7,"proof") && start[2] >= 2 && text[0] == 64 && text[1] == 32;
+        if dependency { start[1] = 2; }
         if unsupported { start[1] = 2; }
         let test = arg_is(7,"test-failed");
         let inputs = start[4] != start[5] || replayed || confirmed;
@@ -1506,6 +1537,7 @@ program {
                 }
                 emit(123);
                 if unsupported { emit(34); write("code"); emit(34); emit(58); emit(34); write("unsupported-proof"); emit(34); emit(44); }
+                if dependency { emit(34); write("code"); emit(34); emit(58); emit(34); write("dependency-changed"); emit(34); emit(44); }
                 emit(34); write("source"); emit(34); emit(58);
             }
         }

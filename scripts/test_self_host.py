@@ -27,7 +27,7 @@ TARGETS = NATIVE_WEB if MISSING else ("--target", "all")
 
 def run(*args, **kwargs):
     check = kwargs.pop("check", False)
-    result = subprocess.run(args, text=True, capture_output=True, timeout=60, **kwargs)
+    result = subprocess.run(args, text=True, capture_output=True, timeout=kwargs.pop("timeout", 60), **kwargs)
     if check and result.returncode:
         raise AssertionError(f"{args}: {result.stdout}\n{result.stderr}")
     return result
@@ -8564,6 +8564,34 @@ fn empty(x:i8)->Option<u8> {None}
             yield self.reference()
         yield self.tool
 
+    def test_pinned_file_review(self):
+        source = ("fn helper(x:bool)->bool {x}\n"
+                  "fn accept(x:bool)->bool ensures result == helper(x); {x}\n")
+        self.source.write_text(source)
+        paths = []
+        for index, tool in enumerate(self.review_compilers()):
+            path = self.work / f"snapshot{index}.json"
+            run(tool, "baseline", self.source, "--pin-dependencies", "--out", path, check=True)
+            data = json.loads(path.read_bytes())
+            self.assertEqual(data["schema_version"], 2)
+            self.assertEqual(data["definitions"], {"helper": "x"})
+            self.assertEqual(data["bindings"]["accept"]["targets"], [["function:helper", "bool"]])
+            paths.append((path, path.read_bytes()))
+        edited = source.replace("; {x}", "; {!!x}")
+        for text, code in ((source, 0), (edited, 0), (edited.replace("{x}", "{!!x}"), 1)):
+            self.source.write_text(text)
+            for path, original in paths:
+                for tool in self.review_compilers():
+                    with self.subTest(tool=tool, text=text, path=path):
+                        result = run(tool, "prove", self.source, "--baseline", path, "--json")
+                        self.assertEqual(result.returncode, code, result)
+                        report = json.loads(result.stdout)
+                        self.assertEqual(report["status"], "failed" if code else "passed")
+                        if code:
+                            self.assertEqual(report["diagnostics"][0]["code"], "dependency-changed")
+                            self.assertIn("`helper`", report["diagnostics"][0]["message"])
+                        self.assertEqual(path.read_bytes(), original)
+
     def test_versioned_pinned_review(self):
         original = """fn key(x:u8)->u8 {x}
             fn valid(x:u8)->bool {convert<uint16>(x) == 7}
@@ -10926,9 +10954,9 @@ test minimum { remainder(-128, -1) == 0 }
         reference = self.reference()
         command = (sys.executable, ROOT / "scripts/check_reference.py", reference, self.tool)
         record = self.work / "record.json"
-        run(*command, "--record-gates", record, check=True)
+        run(*command, "--record-gates", record, check=True, timeout=240)
         replay = (*command, "--replay-gates", record)
-        run(*replay, check=True)
+        run(*replay, check=True, timeout=240)
         original = record.read_bytes()
         with patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
             import check_reference
@@ -10968,7 +10996,7 @@ test minimum { remainder(-128, -1) == 0 }
                 record.write_text(json.dumps(altered))
                 with self.assertRaisesRegex(ValueError, f"installed.{case}.{key}"):
                     check_reference.check_record(fresh, record)
-        result = run(*replay)
+        result = run(*replay, timeout=240)
         self.assertEqual(result.returncode, 1, result)
         self.assertIn("installed.replay.output", result.stderr)
 

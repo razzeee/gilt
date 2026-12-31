@@ -82,7 +82,8 @@ def cases(producer=""):
                  "check [PATH] --json", "test [PATH] --failed --jsonl",
                  "verify [PATH] --trusted-ref REF --json", "prove FILE --baseline FILE --json",
                  "prove FILE --modular --baseline FILE --json", "build FILE --require-translation-validation",
-                 "build FILE --require-replay FILE", "native exe c", "native exe direct", "runtime FILE --backend c"):
+                 "build FILE --require-replay FILE", "web module javascript", "native exe c", "native exe direct",
+                 "runtime FILE --backend c"):
         yield name, reviewed[name][1]
 
 
