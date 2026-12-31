@@ -58,7 +58,8 @@ def failures(tool, work, original, reviewed, flags):
 
         attempt = prove("main.gilt", "--recheck", "edit.gilt")
         clean = prove(target)
-        if (attempt.returncode != 2 or clean.returncode != 2 or attempt.stderr != clean.stderr
+        expected = 1 if status == "failed" else 2
+        if (attempt.returncode != expected or clean.returncode != expected or attempt.stderr != clean.stderr
                 or json.loads(attempt.stdout) != json.loads(clean.stdout)):
             raise AssertionError((case, attempt, clean))
         report = json.loads(attempt.stdout)

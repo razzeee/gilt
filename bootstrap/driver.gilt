@@ -703,8 +703,11 @@ program {
             }
             if arg_is(1,"progress") { print("extend advance 3 18"); }
             if arg_is(1,"diagnostic") || arg_is(1,"invalidDiagnostic") {
-                if arg_is(1,"invalidDiagnostic") || modular { write("run proofInvalid "); }
-                else { write("run proofFailed "); }
+                if arg_is(1,"invalidDiagnostic") { write("run proofInvalid "); }
+                else {
+                    if modular && mode { write("run contractChanged "); }
+                    else { write("run proofFailed "); }
+                }
                 write("4 0 response diagnostic ");
                 if mode { write("json "); } else { write("human "); }
                 print("0 0 $24 $0 proof 0");
@@ -781,8 +784,11 @@ program {
                 write(" 0 "); print(budgets[0]);
             }
             let refused = arg_is(1,"proofInvalid") || arg_is(1,"noSolver");
-            if mode && refused {
-                if ok { print("report 2"); proof_report = 2; } else { problem = 3; }
+            if mode && (refused || arg_is(1,"contractChanged")) {
+                if ok {
+                    if refused { print("report 2"); } else { print("report 1"); }
+                    proof_report = 2;
+                } else { problem = 3; }
             }
             if mode == 0 && (completed || refused) {
                 if ok {

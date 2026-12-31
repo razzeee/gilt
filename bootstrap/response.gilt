@@ -1145,7 +1145,8 @@ program {
     }
     let request = arg_is(1,"request");
     let witness = arg_is(1,"witness");
-    let replay = arg_is(1,"replay");
+    let structured = arg_is(1,"replay-json");
+    let replay = structured || arg_is(1,"replay");
     let arguments = arg_is(1,"arguments");
     if request || witness || replay || arguments {
         let names[];
@@ -1224,13 +1225,18 @@ program {
                         let marker = names[name];
                         let float = arguments == 0 && (marker == 64 || marker == 35);
                         if arguments == 0 {
-                            data[used] = 32; used = used+1;
+                            data[used] = 32;
+                            if structured && index { data[used] = 44; }
+                            used = used+1;
+                            if structured { data[used] = 34; used = used+1; }
                             if float { name = name+1; }
                             while name < size && names[name] != 32 {
                                 data[used] = names[name]; used = used+1; name = name+1;
                             }
                             name = name+1;
-                            data[used] = 61; used = used+1;
+                            if structured {
+                                data[used] = 34; data[used+1] = 58; used = used+2;
+                            } else { data[used] = 61; used = used+1; }
                         }
                         if float {
                             let bits = 0;
@@ -1251,7 +1257,7 @@ program {
                         }
                         while i < end {
                             let c = byte(i);
-                            assert((c >= 48 && c <= 57) || (replay && (c == 45 || c == 58 || c >= 128 ||
+                            assert((structured && c == 34) || (c >= 48 && c <= 57) || (replay && (c == 45 || c == 58 || c >= 128 ||
                                 (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95 ||
                                 c == 123 || c == 125 || c == 40 || c == 41 || c == 44)));
                             if arguments { emit(c); } else { data[used] = c; used = used+1; }
@@ -1547,6 +1553,10 @@ program {
             let float = 0;
             let limit = size;
             if field < 6 { limit = start[field+1]; }
+            let raw = field == 4 && human == 0 && arg_is(7,"named-counterexample");
+            if raw {
+                while i < limit { emit(text[i]); i = i+1; }
+            }
             if human == 0 && (field != 4 || i < limit) { emit(34); }
             if field == 1 {
                 if test { write("test "); }
@@ -1599,6 +1609,7 @@ program {
             }
             if field == 1 {
                 if test { write(" failed"); }
+                if arg_is(7,"vacuous-contract") { write(" admits no inputs"); }
                 if replayed { write(" failed during replay"); }
                 if incomplete {
                     if arg_is(8,"translate") { write(" of "); } else { emit(32); }
@@ -1607,7 +1618,7 @@ program {
                 }
                 if replayed || insufficient || incomplete { write("; callers blocked"); }
             }
-            if human == 0 && (field != 4 || i != start[field]) { emit(34); }
+            if human == 0 && raw == 0 && (field != 4 || i != start[field]) { emit(34); }
             if float { emit(125); }
             if field == 5 {
                 if human { write(": "); } else { emit(44); emit(34); write("message"); emit(34); emit(58); }

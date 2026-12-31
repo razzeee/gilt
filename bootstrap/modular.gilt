@@ -192,18 +192,25 @@ program {
     if arg_is(1,"unknown") { print("compare malformed 4 14"); }
     if arg_is(1,"malformed") { issue = 8+ok; }
     if arg_is(1,"arguments") && ok {
-        if named { write("run examples 21 0 named $2 $1 replay $20 "); write(budget[0]); emit(32); print(id); }
+        if named {
+            write("run examples 21 0 named $2 $1 ");
+            if json { write("replay-json "); } else { write("replay "); }
+            write("$20 "); write(budget[0]); emit(32); print(id);
+        }
         else { write("run examples 21 0 pure $2 $1 samples 0 "); print(budget[0]); }
     }
     if arg_is(1,"examples") {
         if ok {
             write("run span 22 10 samples $0 $21 ");
-            if named { write("named "); } else { write("replay "); }
+            if named { write("named-modular "); } else { write("replay "); }
             write(id); write(" $20 "); print(budget[1]);
         } else { issue = 7; }
     }
     if arg_is(1,"span") {
-        if ok { print("run witness 23 0 response replay $16 $22 0"); } else { issue = 7; }
+        if ok {
+            if named && json { print("run witness 23 0 response replay-json $16 $22 0"); }
+            else { print("run witness 23 0 response replay $16 $22 0"); }
+        } else { issue = 7; }
     }
     if arg_is(1,"witness") {
         if ok { issue = 10; } else { issue = 7; }
@@ -255,6 +262,8 @@ program {
             while i < length { issue = issue*10+byte(i)-48; i = i+1; }
         }
     }
+    let vacuous = named && issue == 5;
+    let failed = vacuous || issue == 6 || issue == 10 || issue == 11;
     if arg_is(1,"diagnostic") {
         if issue == 10 {
             lo = 0; hi = 0;
@@ -277,7 +286,9 @@ program {
         if issue == 2 { print("incomplete failed"); }
         if issue == 3 { print("incomplete missing"); }
         if issue == 4 { print("incomplete timeout"); }
-        if issue == 5 { print("incomplete admission"); }
+        if issue == 5 {
+            if vacuous { print("vacuous-contract"); } else { print("incomplete admission"); }
+        }
         if issue == 7 { print("incomplete replay"); }
         if issue == 8 { print("incomplete malformed"); }
         if issue == 9 { print("incomplete unknown"); }
@@ -285,7 +296,7 @@ program {
     if arg_is(1,"issue") {
         print("store diagnostic 24");
         let i = 0;
-        if issue == 6 || issue == 10 || issue == 11 {
+        if failed {
             while i < width { emit(name[i]); i = i+1; }
         } else {
             if admission { write("admission"); }
@@ -296,10 +307,13 @@ program {
         i = 0;
         if test == 0 { while i < width { emit(name[i]); i = i+1; } }
         emit(10);
+        if vacuous { print("vacuous-contract"); }
         if issue == 6 { print("contract-insufficient"); }
-        else { if issue == 10 { print("counterexample"); }
-        else { if issue == 11 { print("test-failed"); }
-        else { if issue == 3 { print("missing-dependency"); } else { print("incomplete"); } } } }
+        if issue == 10 && named == 0 { print("counterexample"); }
+        if issue == 11 { print("test-failed"); }
+        if failed == 0 {
+            if issue == 3 { print("missing-dependency"); } else { print("incomplete"); }
+        }
         if issue == 10 {
             lines(29) {
                 i = 0;
@@ -307,6 +321,10 @@ program {
                 i = i+1;
                 while i < length && byte(i) != 32 { i = i+1; }
                 i = i+1;
+                if named {
+                    while i < length && byte(i) != 32 { emit(byte(i)); i = i+1; }
+                    emit(10); i = i+1;
+                }
                 while i < length { emit(byte(i)); i = i+1; }
             }
         }
@@ -329,7 +347,7 @@ program {
             }
             else {
                 if json { write("report "); } else { write("exit "); }
-                if named && (issue == 6 || issue == 10 || issue == 11) { print(1); } else { print(2); }
+                if failed { print(1); } else { print(2); }
             }
             lines(7) {
                 let i = 0;

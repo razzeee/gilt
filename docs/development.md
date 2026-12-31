@@ -123,6 +123,10 @@ for records and enums.
 each caller's input when a helper rejects an enum value.
 `test_named_modular_contracts` distinguishes a missing helper guarantee
 from a helper that violates its guarantee.
+`test_named_modular_witnesses` checks the failure code, expression and nested
+inputs. `test_named_modular_admission` checks that an impossible precondition
+fails with `vacuous-contract`. `test_named_modular_model_must_replay` checks
+that a model which satisfies the contract leaves the proof incomplete.
 
 To audit the change, compare `01000adf` with `69798185` for the upstream
 diff and `e5cf7c51` with `c3367ef4` for the merge. The inventory records
