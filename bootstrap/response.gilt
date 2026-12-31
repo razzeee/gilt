@@ -347,8 +347,8 @@ program {
             print("  project root with Z3 and require whole-project scope.");
             print("- `gilt prove FILE --baseline TRUSTED.json` uses Z3 for source proof.");
             print("  For records and enums, keep the reviewed field order, case order and");
-            print("  payload types. Inline proofs over named values report a failing");
-            print("  expression without replaying a counterexample. Use a separate reviewed");
+            print("  payload types. Inline proofs replay counterexamples and report the");
+            print("  failing expression and input. Use a separate reviewed");
             print("  source as the baseline to pin tests too.");
             print("  Put z3 on PATH or set GILT_Z3. Inline JSON and witness hashes need");
             print("  sha256sum. A timeout, unknown answer or inconclusive check leaves");
@@ -372,7 +372,8 @@ program {
     let exhausted = arg_is(1,"exhausted");
     let module = arg_is(1,"moduleBackend") || arg_is(1,"moduleEmit");
     let backend = arg_is(1,"badBackend") || arg_is(1,"moduleBackend") || arg_is(1,"objectBackend") || arg_is(1,"staticBackend") || arg_is(1,"sharedBackend");
-    let proof = arg_is(1,"badProof") || arg_is(1,"validationScope");
+    let named = arg_is(1,"namedProof");
+    let proof = arg_is(1,"badProof") || arg_is(1,"validationScope") || named;
     if usage || exhausted || module || backend || proof || arg_is(1,"badCommand") ||
        arg_is(1,"badOption") || arg_is(1,"badTarget") || arg_is(1,"badEmit") || arg_is(1,"badLimit") {
         let structured = 0;
@@ -410,7 +411,8 @@ program {
         if arg_is(1,"objectBackend") { write("--emit object requires --backend direct"); }
         if arg_is(1,"staticBackend") { write("--emit staticlib requires --backend direct"); }
         if arg_is(1,"sharedBackend") { write("--emit sharedlib requires --backend direct"); }
-        if (exhausted || module || arg_is(1,"badCommand") || arg_is(1,"badLimit") ||
+        if named { write("records and enums require an inline proof. Run gilt prove SOURCE without --modular"); }
+        if (named || exhausted || module || arg_is(1,"badCommand") || arg_is(1,"badLimit") ||
             arg_is(1,"validationScope") || arg_is(1,"objectBackend") || arg_is(1,"staticBackend") || arg_is(1,"sharedBackend")) == 0 {
             if arg_is(4,"build") { write("expected build (SOURCE --baseline FILE | --source ID [--trusted-ref REF]) --out DIR [--target native|web|wasm|all]... [--backend c|direct] [--emit exe|object|staticlib|sharedlib|module] [--require-replay FILE [--replay-timeout-ms N]] [--require-translation-validation [--translation-timeout-ms N]] [--json]"); }
             if arg_is(4,"baseline") { write("expected SOURCE --out FILE"); }
@@ -520,14 +522,12 @@ program {
         let checks = 0;
         lines(6) { answers[checks] = length; checks = checks+1; }
         let witness[];
-        let refuted[];
         lines(9) {
             let n = 0;
             let i = 0;
             while i < length && byte(i) != 32 { n = n*10+(byte(i)-48); i = i+1; }
             assert(n && n <= checks && length == i+4);
             witness[n-1] = byte(i+1) == 49;
-            refuted[n-1] = byte(i+1) == 51;
             if byte(i+3) == 49 { model = model+1; }
         }
         lines(2) {
@@ -601,7 +601,7 @@ program {
                 while i < length && byte(i) != 32 { emit(byte(i)); i = i+1; }
                 emit(34); emit(44); emit(34); write("status"); emit(34); emit(58); emit(34);
                 if answers[row] == 3 && answers[row+1] == 5 { write("verified"); } else {
-                    if replayed || refuted[row+1] || answers[row] == 5 { write("failed"); } else { write("inconclusive"); }
+                    if replayed || answers[row] == 5 { write("failed"); } else { write("inconclusive"); }
                 }
                 let query = 0;
                 while query < 2 {
@@ -845,7 +845,9 @@ program {
                         }
                         while i < end {
                             let c = byte(i);
-                            assert((c >= 48 && c <= 57) || (replay && (c == 45 || c == 58 || c == 97 || c >= 128)));
+                            assert((c >= 48 && c <= 57) || (replay && (c == 45 || c == 58 || c >= 128 ||
+                                (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95 ||
+                                c == 123 || c == 125 || c == 40 || c == 41 || c == 44)));
                             if arguments { emit(c); } else { data[used] = c; used = used+1; }
                             i = i+1;
                         }
@@ -1033,9 +1035,9 @@ program {
         let expression = arg_is(2,"expression");
         let lo = arg(3);
         let hi = arg(4);
-        let confirmed = arg_is(7,"confirmed");
+        let confirmed = arg_is(7,"confirmed") || arg_is(7,"named");
         let header = confirmed || arg_is(7,"proof");
-        if confirmed && human {
+        if arg_is(7,"confirmed") && human {
             lines(8) {
                 if length && byte(0) == 40 {
                     let i = 0;
@@ -1094,6 +1096,9 @@ program {
                     emit(123); emit(34); write("status"); emit(34); emit(58); emit(34);
                     if incomplete { write("incomplete"); } else { if unsupported { write("invalid"); } else { write("failed"); } }
                     emit(34);
+                    if arg_is(2,"modular") {
+                        emit(44); emit(34); write("proof_mode"); emit(34); emit(58); emit(34); write("modular"); emit(34);
+                    }
                     emit(44); emit(34); write("diagnostics"); emit(34); write(":[");
                 }
                 emit(123);
@@ -1137,7 +1142,7 @@ program {
                     }
                     i = i+2; c = text[i];
                 }
-                if field == 4 && c == 58 { c = 32; } else {
+                if field == 4 && c == 58 && arg_is(7,"named") == 0 { c = 32; } else {
                     if field == 4 && human == 0 && (c == 61 || c == 32) {
                         emit(34);
                         if float { emit(125); float = 0; }

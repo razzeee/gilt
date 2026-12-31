@@ -192,8 +192,8 @@ The standalone formatter refuses files with comments.
   project root with Z3 and require whole-project scope.
 - `gilt prove FILE --baseline TRUSTED.json` uses Z3 for source proof.
   For records and enums, keep the reviewed field order, case order and
-  payload types. Inline proofs over named values report a failing
-  expression without replaying a counterexample. Use a separate reviewed
+  payload types. Inline proofs replay counterexamples and report the
+  failing expression and input. Use a separate reviewed
   source as the baseline to pin tests too.
   Put z3 on PATH or set GILT_Z3. Inline JSON and witness hashes need
   sha256sum. A timeout, unknown answer or inconclusive check leaves

@@ -299,7 +299,10 @@ program {
             }
             let stage = 0;
             if arg_is(1,"tokens") && ok { print("assign typed 26 2"); }
-            if arg_is(1,"typed") && ok { write("run expected 12 0 "); stage = 1; }
+            if arg_is(1,"typed") && ok {
+                if named_proof && modular { print("dispatch response namedProof"); }
+                else { write("run expected 12 0 "); stage = 1; }
+            }
             if arg_is(1,"expected") {
                 if ok == 0 {
                     write("run traceProof 3 0 pure $2 $1 diagnose-proof 0 "); print(budgets[0]);
@@ -423,7 +426,7 @@ program {
             let next = arg_is(1,"locations") || arg_is(1,"advance");
             let record = arg_is(1,"record") || arg_is(1,"recordWitness");
             if next || record || arg_is(1,"params") || arg_is(1,"arguments") ||
-                arg_is(1,"examples") || arg_is(1,"witness") || (arg_is(1,"values") && ok == 0) {
+                arg_is(1,"parsedModel") || arg_is(1,"examples") || arg_is(1,"witness") || (arg_is(1,"values") && ok == 0) {
                 let previous = 0;
                 lines(15) {
                     if length >= 3 && byte(length-3) == 50 { incomplete = 1; }
@@ -518,8 +521,8 @@ program {
                 if record {
                     print("store progress 18");
                     write(row); write(" ");
-                    if unresolved || (kind == 115 && named_proof == 0 && arg_is(1,"record")) { write(2); }
-                    else { if kind == 115 && named_proof { write(3); } else { write(arg_is(1,"recordWitness")); } }
+                    if unresolved || (kind == 115 && arg_is(1,"record")) { write(2); }
+                    else { write(arg_is(1,"recordWitness")); }
                     write(" ");
                     print(kind == 115 && unresolved == 0 && used != 0);
                 }
@@ -529,7 +532,7 @@ program {
                         write("4 0 response failures $9 "); write(mode); write(" "); print(incomplete);
                     }
                     else {
-                        if kind == 115 && unresolved == 0 && named_proof == 0 {
+                        if kind == 115 && unresolved == 0 {
                             print("store params 16");
                             let i = 0;
                             while i < used { emit(params[i]); i = i+1; }
@@ -553,7 +556,9 @@ program {
                     else { write("run parsedModel 20 0 response arguments $16 $19 "); print(row); }
                 }
                 if arg_is(1,"examples") {
-                    write("run replay 22 10 samples $0 $21 replay "); write(target); write(" $20 "); print(budgets[1]);
+                    write("run replay 22 10 samples $0 $21 ");
+                    if named_proof { write("named "); } else { write("replay "); }
+                    write(target); write(" $20 "); print(budgets[1]);
                 }
                 if arg_is(1,"witness") { diagnose = 2; }
             }
@@ -579,7 +584,12 @@ program {
                 if ok { print("compare arguments 4 19"); } else { problem = 6; }
             }
             if arg_is(1,"parsedModel") {
-                if ok { write("run examples 21 0 pure $2 $1 exhaustive 0 "); print(budgets[0]); }
+                if ok {
+                    write("run examples 21 0 ");
+                    if named_proof { write("named $2 $1 replay $20 "); }
+                    else { write("pure $2 $1 exhaustive 0 "); }
+                    write(budgets[0]); write(" "); print(target);
+                }
                 else { problem = 6; }
             }
             if arg_is(1,"replay") {
@@ -636,7 +646,6 @@ program {
                     if unresolved == 3 { write("solver timeout: "); }
                     if unresolved == 0 && kind == 97 { write("failed admission: "); }
                     if unresolved == 0 && kind == 116 { write("failed test: "); }
-                    if unresolved == 0 && kind == 115 && named_proof { write("failed safety: "); }
                     if bounds { write("slice out of bounds: "); }
                     else { if diagnose == 2 { write("counterexample: "); } }
                     while i < width { emit(fn[i]); i = i+1; }
@@ -674,7 +683,10 @@ program {
                 write("4 0 response diagnostic ");
                 if mode { write("fragment "); } else { write("human "); }
                 if violation { print("0 0 $24 $0 proof 0"); }
-                else { print("0 0 $24 $0 confirmed $19"); }
+                else {
+                    if named_proof { print("0 0 $24 $0 named 0"); }
+                    else { print("0 0 $24 $0 confirmed $19"); }
+                }
             }
             if arg_is(1,"fragment") {
                 if ok { print("extend record 9 4"); } else { problem = 6; }
@@ -2050,13 +2062,13 @@ program {
                 }
             }
             if unexpected == 0 {
-                if format || samples { print("run tokens 11 0 project tokens $0 $1"); }
+                if format || samples || exhaustive { print("run tokens 11 0 project tokens $0 $1"); }
                 else { print("run tokens 2 0 project tokens $0 $1"); }
             }
         } else { error = 2; }
     }
     let named = 0;
-    if (format || samples) && (arg_is(1,"tokens") || arg_is(1,"translated")) {
+    if (format || samples || exhaustive) && (arg_is(1,"tokens") || arg_is(1,"translated")) {
         lines(17) {
             let i = 0;
             let head = 0;
@@ -2065,15 +2077,16 @@ program {
         }
     }
     if arg_is(1,"tokens") && obligation == 0 {
-        if ok && prove == 0 {
+        if named && exhaustive { print("dispatch response namedProof"); }
+        else { if ok && prove == 0 {
             write("run translated 3 0 ");
             if named { write("named "); } else { write("pure "); }
-            if format || samples { write("$11 $1 "); } else { write("$2 $1 "); }
+            write("$11 $1 ");
             if format { write("fmt 0 "); }
             if exhaustive { write("exhaustive 0 "); }
             if samples { write("samples 0 "); }
             print(budgets[0]);
-        } else { if ok == 0 { error = 3; } }
+        } else { if ok == 0 { error = 3; } } }
     }
     if arg_is(1,"translated") {
         if ok {
@@ -2090,11 +2103,8 @@ program {
                 if named { write("run diagnosed 4 0 named $11 $1 diagnose 0 "); }
                 else { if format { write("run diagnosed 4 0 pure $11 $1 syntax-fmt 0 "); }
                 else {
-                    if test && exhaustive { write("run diagnosed 4 0 pure $2 $1 diagnose-file "); write(arg(10)); write(" "); }
-                    else {
-                        if samples { write("run diagnosed 4 0 pure $11 $1 diagnose 0 "); }
-                        else { write("run diagnosed 4 0 pure $2 $1 diagnose 0 "); }
-                    }
+                    if test && exhaustive { write("run diagnosed 4 0 pure $11 $1 diagnose-file "); write(arg(10)); write(" "); }
+                    else { write("run diagnosed 4 0 pure $11 $1 diagnose 0 "); }
                 } }
                 print(budgets[0]);
             }
