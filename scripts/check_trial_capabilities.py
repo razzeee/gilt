@@ -552,7 +552,6 @@ def check_constraints(data):
             "incomplete": "The modular solver timed out or answered unknown, or hashing failed during inline proof.",
             "contract-insufficient": "The caller needs a stronger callee guarantee.",
             "verification-limit": "The input count exceeds the exhaustive limit.",
-            "unsupported-domain": "The exhaustive checker cannot enumerate this type.",
             "legacy-source": "Rename the file to use the .gilt extension.",
         },
     }

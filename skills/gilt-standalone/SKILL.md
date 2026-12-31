@@ -183,7 +183,8 @@ The standalone formatter refuses files with comments.
   checks are skipped.
 - `gilt --cli-version 2 prove PATH` proves contracts without running examples.
   `gilt exhaustive PATH` enumerates inputs without running examples. Exit 3
-  means verification is incomplete.
+  means verification is incomplete. An unbounded string input produces
+  `verification-limit` with zero admitted inputs.
 - `gilt --cli-version 2 test PATH` runs source and independent examples.
   Use `--exact FILE::NAME` to select one example.
 - `gilt --cli-version 2 build PATH --out DIR` uses project contracts.

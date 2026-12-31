@@ -770,7 +770,7 @@ at the end succeeds. Overflow and out-of-range slices fail. Joins and slices
 share a 1 MiB result budget per evaluation, including preconditions,
 postconditions and nested calls. Use `\"`, `\\`, `\n`,
 `\r`, `\t` and `\0` inside quotes. String inputs make `gilt exhaustive`
-incomplete. `gilt prove` checks lengths and slice bounds. Guard a slice
+incomplete with `verification-limit`. `gilt prove` checks lengths and slice bounds. Guard a slice
 with `requires start + count <= s.scalar_count;`. Each scalar occupies
 one to four UTF-8 bytes. Check `s.utf8_bytes` for a byte limit. Proof
 does not guarantee memory availability or the interpreter's allocation

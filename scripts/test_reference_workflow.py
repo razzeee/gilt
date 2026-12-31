@@ -86,6 +86,8 @@ test formatting_uses_the_first_supported_position_encoding ... ok
     def test_qualification_exercises_project_proof_and_executable_controls(self):
         name = "unsupported exhaustive domain"
         refusal, = dict(check_reference.cases())[name]
+        self.assertIsNone(refusal.reference)
+        self.assertEqual(refusal.stdout["diagnostics"][0]["code"], "verification-limit")
         with tempfile.TemporaryDirectory() as work:
             tool = Path(work) / "false-success"
             success = check_reference.workflows.exhaustive_report([("text", "verified", 1, 1)], [])

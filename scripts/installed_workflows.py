@@ -246,9 +246,7 @@ def exhaustive_cases():
     unbounded = [("text", "inconclusive", 0, 2**64-1)]
     message = "`text` has an unbounded string input; use `gilt samples` to run concrete examples"
     yield "unsupported exhaustive domain", ("rejections", [check(
-        line, unbounded, [dict(start=start, end=start+1, code="unsupported-domain", message=message)],
-        reference=(1, exhaustive_report(unbounded, [
-            dict(start=start, end=start+1, code="verification-limit", message=message)]), ""))])
+        line, unbounded, [dict(start=start, end=start+1, code="verification-limit", message=message)])])
 
 
 def project_cases():

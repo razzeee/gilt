@@ -123,7 +123,7 @@ def current_check(group, entry, task):
                 "limits for 131072 inputs and u64, all 257 Option<u8> witnesses, all 3 Option<bool> witnesses "
                 "and all 4 Result<bool,bool> witnesses.")
     if entry == "unsupported exhaustive domain":
-        return "Check an unbounded string input. Require unsupported-domain and inconclusive status with zero admitted inputs."
+        return "Check an unbounded string input. Require verification-limit and inconclusive status with zero admitted inputs."
     return check_for(group, entry, task)
 
 
