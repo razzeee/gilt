@@ -8564,6 +8564,34 @@ fn empty(x:i8)->Option<u8> {None}
             yield self.reference()
         yield self.tool
 
+    def test_pinned_file_review(self):
+        source = ("fn helper(x:bool)->bool {x}\n"
+                  "fn accept(x:bool)->bool ensures result == helper(x); {x}\n")
+        self.source.write_text(source)
+        paths = []
+        for index, tool in enumerate(self.review_compilers()):
+            path = self.work / f"snapshot{index}.json"
+            run(tool, "baseline", self.source, "--pin-dependencies", "--out", path, check=True)
+            data = json.loads(path.read_bytes())
+            self.assertEqual(data["schema_version"], 2)
+            self.assertEqual(data["definitions"], {"helper": "x"})
+            self.assertEqual(data["bindings"]["accept"]["targets"], [["function:helper", "bool"]])
+            paths.append((path, path.read_bytes()))
+        edited = source.replace("; {x}", "; {!!x}")
+        for text, code in ((source, 0), (edited, 0), (edited.replace("{x}", "{!!x}"), 1)):
+            self.source.write_text(text)
+            for path, original in paths:
+                for tool in self.review_compilers():
+                    with self.subTest(tool=tool, text=text, path=path):
+                        result = run(tool, "prove", self.source, "--baseline", path, "--json")
+                        self.assertEqual(result.returncode, code, result)
+                        report = json.loads(result.stdout)
+                        self.assertEqual(report["status"], "failed" if code else "passed")
+                        if code:
+                            self.assertEqual(report["diagnostics"][0]["code"], "dependency-changed")
+                            self.assertIn("`helper`", report["diagnostics"][0]["message"])
+                        self.assertEqual(path.read_bytes(), original)
+
     def test_versioned_pinned_review(self):
         original = """fn key(x:u8)->u8 {x}
             fn valid(x:u8)->bool {convert<uint16>(x) == 7}
