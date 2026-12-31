@@ -1487,28 +1487,67 @@ program {
             }
             if arg_is(1,"symbolic") { print("assign symbolicTokens 22 11"); }
             if arg_is(1,"symbolicTokens") { print("assign match 2 11"); }
-            if arg_is(1,"match") && verify && version && ok {
-                print("append reviewed"); print("phase baseline passed");
-                let i = 0;
-                while i < n { emit(id[i]); i = i+1; }
-                emit(10);
+            if arg_is(1,"match") && verify && version && (ok || compatible) {
+                if ok { print("run oldPins 20 0 project pins $29 $17"); }
+                else { print("run oldCompare 20 0 project pins $29 $17"); }
             }
-            if arg_is(1,"match") && compatible && ok == 0 { problem = 55; }
+            if arg_is(1,"oldPins") && ok { print("run newPins 21 0 project pins $0 $1"); }
+            if arg_is(1,"oldCompare") && ok { print("run newCompare 21 0 project pins $0 $1"); }
+            if arg_is(1,"newPins") && ok { print("run protection 29 0 project protect $20 $21 exact"); }
+            if arg_is(1,"newCompare") && ok { print("run protection 29 0 project protect $20 $21 compare"); }
+            if (arg_is(1,"oldPins") || arg_is(1,"newPins") || arg_is(1,"oldCompare") ||
+                arg_is(1,"newCompare") || arg_is(1,"protection")) && ok == 0 { problem = 8; }
+            if arg_is(1,"protection") && ok {
+                let blocked = 0;
+                let compare = 0;
+                lines(35) {
+                    if byte(0) == 67 { compare = 1; }
+                    if byte(0) == 33 && blocked == 0 {
+                        blocked = 1;
+                        print("append more 1"); write("issue error review-required ");
+                        let j = 1;
+                        if byte(j) >= 48 && byte(j) <= 57 {
+                            let part = 0;
+                            while part < 4 {
+                                if byte(j) == 32 { part = part+1; }
+                                if part < 4 { emit(byte(j)); }
+                                j = j+1;
+                            }
+                            emit(10);
+                        } else { print("0 0 1 1"); }
+                        let p = 0;
+                        while p < n { emit(id[p]); p = p+1; }
+                        emit(10);
+                        while j < length { emit(byte(j)); j = j+1; }
+                        emit(10);
+                        j = 0;
+                        while j < 3 {
+                            if j == 0 { print("phase baseline failed"); }
+                            if j == 1 { print("phase symbolic-induction blocked"); }
+                            if j == 2 { print("phase proof blocked"); }
+                            let k = 0;
+                            while k < n { emit(id[k]); k = k+1; }
+                            emit(10); j = j+1;
+                        }
+                    }
+                }
+                if blocked == 0 {
+                    if compare { print("dispatch response compareOld"); }
+                    else {
+                        print("append reviewed"); print("phase baseline passed");
+                        let i = 0;
+                        while i < n { emit(id[i]); i = i+1; }
+                        emit(10);
+                    }
+                }
+            }
             if version && (arg_is(1,"reviewed") || (arg_is(1,"match") && symbolic)) {
                 write("run headers 33 0 ");
                 if named { write("named "); } else { write("pure "); }
                 write("$2 $1 headers 0 "); print(budgets[0]);
             }
-            if arg_is(1,"headers") && ok && verify {
-                lines(39) {
-                    let k = 0;
-                    let name = 0;
-                    while k < length && k < 8 && byte(k) != 32 { name = name*256+byte(k); k = k+1; }
-                    if byte(length-1) == 49 || (name == 7597139782324019566 && byte(8) == 116 && byte(9) == 32) { problem = 45; }
-                }
-            }
             if arg_is(1,"headers") && ok == 0 { problem = 8; }
-            if (arg_is(1,"match") && problem == 0 && (version == 0 || ok == 0)) || (arg_is(1,"headers") && problem == 0) {
+            if (arg_is(1,"match") && problem == 0 && (version == 0 || (ok == 0 && compatible == 0))) || (arg_is(1,"headers") && problem == 0) {
                 if ok { write("run locations 11 0 "); } else { write("run spans 13 0 "); }
                 if named { write("named "); } else { write("pure "); }
                 if ok { write("$2 $1 locations 0 "); } else { write("$2 $1 review 0 "); }
@@ -1875,22 +1914,18 @@ program {
                 if ok { print("extend describedWithText 23 22"); } else { problem = 8; }
             }
             if arg_is(1,"describedWithText") { print("extend issued 6 23"); }
+            if arg_is(1,"induct") { print("dispatch project induct"); }
             if arg_is(1,"verified") || arg_is(1,"unproved") || arg_is(1,"unknown") {
-                if arg_is(1,"verified") { print("append more"); print("phase proof passed"); }
-                if arg_is(1,"unproved") { print("append more 1"); print("phase proof failed"); }
+                if verify && version { write("append induct"); } else { write("append more"); }
+                if arg_is(1,"verified") { emit(10); print("phase proof passed"); }
+                if arg_is(1,"unproved") { print(" 1"); print("phase proof failed"); }
                 if arg_is(1,"unknown") {
-                    print("append more 3");
+                    print(" 3");
                     if version { print("phase proof incomplete"); } else { print("phase proof unknown"); }
                 }
                 let i = 0;
                 while i < n { emit(id[i]); i = i+1; }
                 emit(10);
-                if verify && version {
-                    print("phase symbolic-induction skipped");
-                    i = 0;
-                    while i < n { emit(id[i]); i = i+1; }
-                    emit(10);
-                }
             }
             if arg_is(1,"counted") {
                 if verify { print("assign totals 14 32"); } else { print("append totals"); }
@@ -2078,7 +2113,7 @@ program {
                         if stronger { write(" unsupported-proof"); } else { write(" unsupported-option"); }
                     }
                     if problem == 17 { write(" missing-dependency"); }
-                    if problem == 28 || problem == 45 || problem == 55 { write(" unsupported-proof"); }
+                    if problem == 28 { write(" unsupported-proof"); }
                     if problem == 10 || problem == 25 || problem == 26 || problem == 24 { write(" unsupported-limit"); }
                     emit(10);
                     if problem == 1 {
@@ -2127,7 +2162,6 @@ program {
                     if problem == 42 { print("source already has configured examples"); }
                     if problem == 43 { print("protected verification requires --trusted-ref REF"); }
                     if problem == 44 { print("trusted revision does not match the reviewed contracts"); }
-                    if problem == 45 { print("protected dependencies and induction require additional verification"); }
                     if problem == 46 { print("expected --out DIRECTORY"); }
                     if problem == 47 { print("expected --baseline FILE"); }
                     if problem == 48 { print("project builds use gilt.json contracts; --baseline requires a file selection"); }
@@ -2136,7 +2170,6 @@ program {
                     if problem == 51 { print("cannot build selected source with the supplied baseline"); }
                     if problem == 52 { print("protected builds require --out and --require-replay or --require-translation-validation"); }
                     if problem == 53 { print("protected builds require exact contract matching"); }
-                    if problem == 55 { print("cannot establish compatibility for changed contracts"); }
                     if problem == 56 { print("unsupported target: expected native, web or wasm"); }
                     if problem == 57 { print("unsupported executable validation: select --target native with --backend direct"); }
                     if problem == 58 { print("--replay-timeout-ms requires --require-replay"); }

@@ -286,14 +286,14 @@ program {
         let index = archive && member == 0;
         let version = shared && member == export_count+1;
         let base = 0;
-        let bytes = index_size;
+        let member_size = index_size;
         let name_length = 0;
-        if version { name_length = 8; bytes = object_size+name_length; }
+        if version { name_length = 8; member_size = object_size+name_length; }
         else { if index == 0 {
             base = exports[member-archive];
             if operation == 301 { parameter = words[base-2]; pairs = words[base-1]; }
             name_length = pairs-1;
-            bytes = object_size+name_length;
+            member_size = object_size+name_length;
         } }
         if archive {
             let used = 1;
@@ -306,9 +306,9 @@ program {
             }
             while used < 16 { emit(space); used = used+1; }
             write("0           0     0     644     ");
-            write(bytes);
+            write(member_size);
             used = 1;
-            let n = bytes;
+            let n = member_size;
             while n >= 10 { used = used+1; n = n/10; }
             while used < 10 { emit(space); used = used+1; }
             print("`");
@@ -512,7 +512,7 @@ program {
             }
             emit(0);
         }
-        if archive && bytes%2 { emit(10); }
+        if archive && member_size%2 { emit(10); }
         member = member+1;
     }
     while done == 0 {

@@ -1078,8 +1078,13 @@ Run `second/gilt-driver --cli-version 2 prove examples/broken.gilt`
 to see a failing proof. The type check passes, but `x + 1` overflows at
 255. The command exits 1 and reports that input. It skips examples and
 baseline checks. Omit the path inside a project to prove all selected
-sources. Standalone `--cli-version 2 verify --trusted-ref HEAD` requires
-exact contracts and rejects contract dependencies and induction.
+sources. In a reviewed project, run
+`second/gilt-driver --cli-version 2 verify --trusted-ref HEAD` to check
+exact contracts and their helpers. Add `--allow-compatible` to compare
+integer and Boolean contracts. A passing comparison preserves every reviewed
+input and excludes new results on those inputs. The driver then proves the
+candidate bodies. If the file defines `invariant`, read `initial` and `step`
+in the `symbolic-induction` result. Protected builds require exact contracts.
 
 Set your editor's language server command to `second/gilt-driver lsp` with
 an absolute path to the executable. Open a buffer with

@@ -31,14 +31,15 @@ program {
             space = 1;
         }
     }
-    let pack = arg_is(1,"tokens");
+    let pins = arg_is(1,"pins");
+    let pack = arg_is(1,"tokens") || pins;
     let signatures = arg_is(1,"signatures");
     let format = arg_is(1,"documented");
     let lint = arg_is(1,"lint");
     let trusted = arg_is(1,"trusted");
-    let functions = arg_is(1,"functions");
+    let functions_only = arg_is(1,"functions");
     let entries = arg_is(1,"entries");
-    if pack || lint || format || signatures || trusted || functions || entries {
+    if pack || lint || format || signatures || trusted || functions_only || entries {
         let start[];
         let end[];
         let text[];
@@ -79,6 +80,7 @@ program {
         let tests = 0;
         let examples = 0;
         let exports = 0;
+        let source_line = 1;
         lines(2) {
             let i = 0;
             if docs {
@@ -95,12 +97,17 @@ program {
                 let a = start[count]-base;
                 let b = end[count]-base;
                 assert(a < b && b <= length);
+                if pins {
+                    write(start[count]); emit(32); write(end[count]); emit(32);
+                    write(source_line); emit(32); write(a+1); emit(32);
+                }
                 i = a;
                 while i < b {
                     if b-a <= 8 { word[count] = word[count]*256+byte(i); }
                     if pack { emit(byte(i)); }
                     i = i+1;
                 }
+                if pins { emit(10); }
                 if word[count] == 1952805748 { tests = 1; }
                 if entries {
                     if word[count] == 1952805748 { examples = examples+1; }
@@ -117,7 +124,7 @@ program {
                     assert(trusted == 0 && (format == 0 || tests == 0));
                     tests = 0;
                 }
-                if functions && tests == 0 {
+                if functions_only && tests == 0 {
                     i = a;
                     while i < b { emit(byte(i)); i = i+1; }
                     emit(32);
@@ -159,8 +166,9 @@ program {
                 previous = base+i;
             }
             base = base+length+1;
+            source_line = source_line+1;
         }
-        if pack { emit(10); }
+        if pack && pins == 0 { emit(10); }
         if entries { emit(10); print(examples); }
         assert(signatures || count == tokens);
         if trusted { assert(tests); }
@@ -524,6 +532,416 @@ program {
             key = key == 0;
         }
     }
+    if arg_is(1,"protect") {
+        let data[];
+        let text[];
+        let word[];
+        let pos = 0;
+        let tokens = 0;
+        let fn[];
+        let pre[];
+        let body[];
+        let stop[];
+        let pinned[];
+        let functions = 0;
+        let first = 0;
+        let side = 0;
+        let layout = 0;
+        let roles[4];
+        let recursive = 0;
+        let span[];
+        while side < 2 {
+            let start = tokens;
+            if side == 0 { lines(2) {
+                let i = 0;
+                let part = 0;
+                while part < 4 { if byte(i) == 32 { part = part+1; } i = i+1; }
+                let width = length-i;
+                while i < length {
+                    if width <= 8 { word[tokens] = word[tokens]*256+byte(i); }
+                    data[pos] = byte(i); pos = pos+1; i = i+1;
+                }
+                tokens = tokens+1; text[tokens] = pos;
+            } } else { lines(3) {
+                let i = 0;
+                let part = 0;
+                while part < 4 {
+                    let k = tokens*4+part;
+                    while byte(i) != 32 { span[k] = span[k]*10+byte(i)-48; i = i+1; }
+                    part = part+1; i = i+1;
+                }
+                let width = length-i;
+                while i < length {
+                    if width <= 8 { word[tokens] = word[tokens]*256+byte(i); }
+                    data[pos] = byte(i); pos = pos+1; i = i+1;
+                }
+                tokens = tokens+1; text[tokens] = pos;
+            } }
+            let i = start;
+            while i < tokens && word[i] != 26222 && word[i] != 1952805748 { i = i+1; }
+            if side == 0 { layout = i; }
+            else {
+                if i-start != layout { print("!layout"); }
+                let j = 0;
+                while j < layout && j < i-start {
+                    if text[j+1] != text[start+j+1]-text[start] { print("!layout"); }
+                    j = j+1;
+                }
+                j = 0;
+                while j < text[layout] && j < text[i]-text[start] {
+                    if data[j] != data[text[start]+j] { print("!layout"); }
+                    j = j+1;
+                }
+            }
+            let invariant = 0;
+            while i < tokens {
+                let test = word[i] == 1952805748;
+                assert(test || word[i] == 26222);
+                let name = i+1;
+                i = i+2;
+                if test == 0 {
+                    fn[functions] = name;
+                    while i < tokens && word[i] != 11582 { i = i+1; }
+                    i = i+2;
+                    if word[i] == 60 { while i < tokens && word[i] != 62 { i = i+1; } i = i+1; }
+                    pre[functions] = i;
+                    while i < tokens && (word[i] == 8243119442065778035 || word[i] == 28550414818502003) {
+                        while i < tokens && word[i] != 59 { i = i+1; }
+                        i = i+1;
+                    }
+                    body[functions] = i;
+                    let p = text[name];
+                    let key = 0;
+                    while p < text[name+1] && p < text[name]+8 { key = key*256+data[p]; p = p+1; }
+                    if key == 7597139782324019566 && p+1 == text[name+1] && data[p] == 116 {
+                        invariant = 1; pinned[functions] = 1;
+                        roles[1] = functions+1;
+                    }
+                    if word[name] == 29676271758303596 { roles[0] = functions+1; }
+                    if word[name] == 7017854419042854244 { roles[2] = functions+1; }
+                    if word[name] == 1937007984 { roles[3] = functions+1; }
+                    if i < tokens && word[i] != 123 && word[i] != 26222 && word[i] != 1952805748 { recursive = 1; }
+                }
+                while i < tokens && word[i] != 26222 && word[i] != 1952805748 { i = i+1; }
+                if test == 0 { stop[functions] = i; functions = functions+1; }
+            }
+            let f = first;
+            while f < functions {
+                if invariant && (word[fn[f]] == 29676271758303596 || word[fn[f]] == 7017854419042854244) {
+                    pinned[f] = 1;
+                }
+                f = f+1;
+            }
+            let changed = 1;
+            while changed {
+                changed = 0;
+                f = first;
+                while f < functions {
+                    i = pre[f];
+                    let limit = body[f];
+                    if pinned[f] { limit = stop[f]; }
+                    while i < limit {
+                        if word[i+1] == 40 {
+                            let g = first;
+                            while g < functions {
+                                let a = text[i];
+                                let b = text[fn[g]];
+                                while a < text[i+1] && b < text[fn[g]+1] && data[a] == data[b] { a = a+1; b = b+1; }
+                                if a == text[i+1] && b == text[fn[g]+1] && pinned[g] == 0 {
+                                    pinned[g] = 1; changed = 1;
+                                }
+                                g = g+1;
+                            }
+                        }
+                        i = i+1;
+                    }
+                    f = f+1;
+                }
+            }
+            if side == 0 {
+                first = functions;
+                recursive = 0;
+                roles[0] = 0; roles[1] = 0; roles[2] = 0; roles[3] = 0;
+            } else {
+                if invariant {
+                    let valid = roles[0] && roles[2] && roles[3] && recursive == 0 && layout == 0;
+                    if valid {
+                        let step = fn[roles[3]-1];
+                        valid = pre[roles[3]-1] == step+12 && word[step+5] == 44 && word[step+9] == 41;
+                        let state = step+4;
+                        let event = step+8;
+                        let check = state;
+                        while valid && check <= event {
+                            let t = word[check];
+                            if t == 6697778 || t == 6698548 || t == 28829673256661810 ||
+                                t == 28829673256662580 || t == 126943972912743 { valid = 0; }
+                            check = check+4;
+                        }
+                        if valid {
+                            write("T");
+                            let k = text[state];
+                            while k < text[state+1] { emit(data[k]); k = k+1; }
+                            emit(32);
+                            k = text[event];
+                            while k < text[event+1] { emit(data[k]); k = k+1; }
+                            emit(10);
+                            let r = 0;
+                            while r < 4 {
+                                let id = roles[r]-1;
+                                let at = body[id];
+                                let last = stop[id]-1;
+                                if at == stop[id] { at = pre[id]; }
+                                if r == 0 { write("B"); } else { write("S"); }
+                                write(span[at*4]); emit(32); write(span[last*4+1]); emit(32);
+                                write(span[at*4+2]); emit(32); print(span[at*4+3]);
+                                r = r+3;
+                            }
+                            write("I"); write(functions-first); emit(32);
+                            let j = 0;
+                            while j < 5 {
+                                let t = state;
+                                if j == 3 { t = event; }
+                                if j == 0 { write("fn gilt_induction_initial(state:"); }
+                                if j == 2 { write("fn gilt_induction_step(state:"); }
+                                if j == 3 { write(",event:"); }
+                                if j == 1 || j == 4 { write(")->"); }
+                                k = text[t];
+                                while k < text[t+1] { emit(data[k]); k = k+1; }
+                                if j == 1 {
+                                    write(" requires initial(state); ensures invariant(result); {state} ");
+                                }
+                                j = j+1;
+                            }
+                            print(" requires invariant(state); requires admitted(state,event); ensures invariant(result); {step(state,event)}");
+                        }
+                    }
+                    if valid == 0 { print("I0"); }
+                }
+            }
+            side = side+1;
+        }
+        if functions != first*2 { print("!function set"); }
+        let comparisons = 0;
+        let f = 0;
+        while f < first {
+            let g = first;
+            let found = 0;
+            while g < functions && found == 0 {
+                let a = fn[f];
+                let b = fn[g];
+                let same = 1;
+                while same && a < stop[f] && b < stop[g] && text[a+1]-text[a] == text[b+1]-text[b] {
+                    let i = text[a];
+                    let j = text[b];
+                    while i < text[a+1] && data[i] == data[j] { i = i+1; j = j+1; }
+                    if i < text[a+1] { same = 0; }
+                    else { a = a+1; b = b+1; }
+                }
+                if a > fn[f] {
+                    found = 1;
+                    let pin = pinned[f] || pinned[g];
+                    let old = body[f];
+                    let new = body[g];
+                    let tail = old < stop[f] && word[old] != 123;
+                    let revised = new < stop[g] && word[new] != 123;
+                    let measure_changed = tail != revised;
+                    if tail && revised {
+                        let x = text[old+1];
+                        let y = text[new+1];
+                        while x < text[old+2] && y < text[new+2] && data[x] == data[y] { x = x+1; y = y+1; }
+                        measure_changed = x != text[old+2] || y != text[new+2];
+                    }
+                    if (pin && (a != stop[f] || b != stop[g] || pinned[f] != pinned[g] || tail)) ||
+                        a < pre[f] || b < pre[g] || measure_changed {
+                        let at = fn[g];
+                        let last = pre[g]-1;
+                        if pin && b >= new && new < stop[g] {
+                            at = new+1; last = stop[g]-2;
+                        }
+                        write("!"); write(span[at*4]); emit(32); write(span[last*4+1]); emit(32);
+                        write(span[at*4+2]); emit(32); write(span[at*4+3]); emit(32);
+                        if pin { write("protected dependency `"); } else { write("signature `"); }
+                        let k = text[fn[f]];
+                        while k < text[fn[f]+1] { emit(data[k]); k = k+1; }
+                        print("` changed");
+                    } else {
+                        if arg_is(4,"compare") && (a < old || b < new) {
+                            let t = word[pre[f]-1];
+                            let max = 0;
+                            if t == 1651470188 { max = 1; }
+                            if t == 30008 || t == 1652126821 || t == 504280020024 { max = 255; }
+                            if t == 7680310 || t == 129095685124406 { max = 65535; }
+                            if t == 7680818 || t == 129095685124914 { max = 4294967295; }
+                            if t == 7681588 || t == 129095685125684 { max = 18446744073709551615; }
+                            if t == 26936 || t == 1768846392 { max = 127; }
+                            if t == 6893878 || t == 452824674614 { max = 32767; }
+                            if t == 6894386 || t == 452824675122 { max = 2147483647; }
+                            if t == 6895156 || t == 452824675892 { max = 9223372036854775807; }
+                            let arity = 0;
+                            let j = fn[f]+1;
+                            while j < pre[f] {
+                                if word[j] == 58 { arity = arity+1; }
+                                if word[j] == 60 || word[j] == 126943972912743 { max = 0; }
+                                j = j+1;
+                            }
+                            if max == 0 || layout { print("!unsupported comparison type"); }
+                            else {
+                                write("C"); write(f); emit(32); write(g-first); emit(32);
+                                write(max); emit(32); write(arity); emit(32);
+                                let at = pre[g];
+                                if at == new { at = fn[g]; }
+                                write(span[at*4]); emit(32); write(span[(new-1)*4+1]); emit(32);
+                                write(span[at*4+2]); emit(32); write(span[at*4+3]); emit(32);
+                                j = text[fn[f]];
+                                while j < text[fn[f]+1] { emit(data[j]); j = j+1; }
+                                j = fn[f]+1;
+                                while j < pre[f] {
+                                    if word[j] == 58 {
+                                        emit(32);
+                                        if word[j+1] == 1651470188 { emit(63); }
+                                        let k = text[j-1];
+                                        while k < text[j] { emit(data[k]); k = k+1; }
+                                    }
+                                    j = j+1;
+                                }
+                                if max == 1 { write(" ?result"); } else { write(" result"); }
+                                emit(10);
+                                comparisons = comparisons+1;
+                            }
+                        }
+                    }
+                }
+                g = g+1;
+            }
+            if found == 0 { print("!function set"); }
+            f = f+1;
+        }
+        if arg_is(4,"compare") && comparisons == 0 { print("!unmatched contracts"); }
+    }
+    if arg_is(1,"induct") {
+        let skip = 1;
+        lines(35) {
+            if byte(0) == 73 {
+                skip = 0;
+                let i = 1;
+                while i < length && byte(i) != 32 { i = i+1; }
+                if i == length { print("dispatch project badInduction"); }
+                else {
+                    print("store inductionText 11"); emit(10);
+                    i = i+1;
+                    while i < length { emit(byte(i)); i = i+1; }
+                    emit(10);
+                }
+            }
+        }
+        if skip { print("dispatch project noInduction"); }
+    }
+    let ok = arg_is(2,"0");
+    let bad = arg_is(1,"badInduction");
+    let incomplete = 0;
+    if arg_is(1,"inductionText") { print("assign inductionFile 12 0"); }
+    if arg_is(1,"inductionFile") { print("extend inductionSource 12 11"); }
+    if arg_is(1,"inductionSource") { print("run inductionScan 13 0 scan $12 0 0"); }
+    if arg_is(1,"inductionScan") {
+        if ok { print("run inductionTokens 14 0 project tokens $12 $13"); } else { incomplete = 1; }
+    }
+    if arg_is(1,"inductionTokens") {
+        if ok {
+            write("run inductionProof 19 0 pure $14 $13 proof 0 ");
+            let first = 1;
+            lines(5) {
+                if first {
+                    let i = 0;
+                    let value = 0;
+                    while i < length { value = value*10+byte(i)-48; i = i+1; }
+                    print(value); first = 0;
+                }
+            }
+        } else { incomplete = 1; }
+    }
+    if arg_is(1,"inductionProof") {
+        if ok { print("resource inductionScalar 17 scalar.smt2"); } else { bad = 1; }
+    }
+    if arg_is(1,"inductionScalar") {
+        if ok { print("extend inductionQuery 17 19"); } else { incomplete = 1; }
+    }
+    if arg_is(1,"inductionQuery") { print("external inductionAnswers 17 18 30 GILT_Z3 z3 -in"); }
+    if arg_is(1,"inductionAnswers") || arg_is(1,"noInduction") || bad || incomplete {
+        let failure = 0;
+        if arg_is(1,"inductionAnswers") {
+            let count = 0;
+            lines(35) {
+                if byte(0) == 73 {
+                    let i = 1;
+                    while byte(i) != 32 { count = count*10+byte(i)-48; i = i+1; }
+                }
+            }
+            let row = 0;
+            lines(24) {
+                let key = 0;
+                let i = 0;
+                while i < length && i < 6 { key = key*256+byte(i); i = i+1; }
+                if key != 7561588 && key != 504364228980 { incomplete = 1; }
+                if row >= count*2 && failure == 0 && (key == 7561588) == row%2 { failure = row-count*2+1; }
+                row = row+1;
+            }
+            if ok == 0 || row != count*2+4 { incomplete = 1; }
+        }
+        if incomplete { print("append inductionDone 3"); write("phase symbolic-induction incomplete"); }
+        else {
+            if bad || failure { print("append inductionDone 1"); write("phase symbolic-induction failed"); }
+            else {
+                print("append inductionDone");
+                if arg_is(1,"noInduction") { write("phase symbolic-induction skipped"); }
+                else { write("phase symbolic-induction passed"); }
+            }
+        }
+        if arg_is(1,"inductionAnswers") {
+            lines(35) {
+                if byte(0) == 84 {
+                    if incomplete { write(" incomplete skipped "); }
+                    else {
+                        if failure == 1 || failure == 2 { write(" failed skipped "); }
+                        else { if failure { write(" passed failed "); } else { write(" passed passed "); } }
+                    }
+                    let i = 1;
+                    while i < length { emit(byte(i)); i = i+1; }
+                }
+            }
+        }
+        emit(10);
+        lines(12) {
+            let i = 0;
+            while i < length { emit(byte(i)); i = i+1; }
+            emit(10);
+        }
+        if incomplete == 0 && (bad || failure) {
+            write("issue error ");
+            if bad { print("induction-policy 0 0 1 1"); }
+            if failure == 1 { write("empty-initial "); }
+            if failure == 2 { write("initial-invariant "); }
+            if failure == 3 { write("empty-step "); }
+            if failure == 4 { write("step-invariant "); }
+            lines(35) {
+                if (byte(0) == 66 && failure && failure <= 2) || (byte(0) == 83 && failure > 2) {
+                    let i = 1;
+                    while i < length { emit(byte(i)); i = i+1; }
+                    emit(10);
+                }
+            }
+            lines(12) {
+                let i = 0;
+                while i < length { emit(byte(i)); i = i+1; }
+                emit(10);
+            }
+            if bad { print("check initial, invariant, admitted and step"); }
+            if failure == 1 { print("no state satisfies initial"); }
+            if failure == 2 { print("an initial state violates the invariant or its safety checks"); }
+            if failure == 3 { print("no invariant state admits an event"); }
+            if failure == 4 { print("step violates the invariant or its safety checks"); }
+        }
+    }
+    if arg_is(1,"inductionDone") { print("dispatch projects more"); }
     if arg_is(1,"missing") {
         let child[];
         let sibling[];

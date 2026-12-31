@@ -160,6 +160,20 @@
       "kind": "compatibility",
       "need": "Preserve file and project scope for CLI version 2 proofs, exhaustive checks, examples, builds and protected review. Check published module hashes independently and keep prior outputs intact when a later source fails.",
       "test": "scripts/test_self_host.py:test_versioned_build"
+    },
+    {
+      "before": "ff73e284264b0d16a04737d8b8c8308ff0b6aa28d9e4ed578dc5120be8dd1116",
+      "after": "5373d00122ff74d55cc1a8bb388b03fe4b1a782dffa566953c88646a750c601f",
+      "kind": "compatibility",
+      "need": "Check protected helpers against the reviewed Git source, prove induction for state transitions and compare changed scalar contracts independently of the candidate body. Keep exact matching as the default.",
+      "test": "scripts/test_self_host.py:test_versioned_compatible_review"
+    },
+    {
+      "before": "5373d00122ff74d55cc1a8bb388b03fe4b1a782dffa566953c88646a750c601f",
+      "after": "ddb26b85749accb37d18d9f3422f15c90daf66490a54a29552ea6c8bf2ba8165",
+      "kind": "correctness",
+      "need": "The reference runtime reserves bytes. Rename the archive member size variable so the reference compiler can parse the shared ELF emitter and validate direct executables.",
+      "test": "scripts/test_self_host.py:test_direct_compilers_emit_identical_executables"
     }
   ]
 }
