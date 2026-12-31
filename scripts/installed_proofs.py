@@ -95,7 +95,7 @@ def proof(Step, source, modular, baseline, stream, cached=False, shared=False):
     command += stream
     files = FILES | {"edit.gilt": source}
     passed = source in (SOURCE, REPAIR)
-    code = 0 if passed else 2 if modular else 1
+    code = int(not passed)
     if stream and not modular:
         stdout = lambda text: report(text, source, baseline, False)
         stderr = ""
@@ -142,7 +142,7 @@ def proof(Step, source, modular, baseline, stream, cached=False, shared=False):
             'counterexample: {"x":255}')
         return expected in text and "failed; 0 tests passed;" in text
 
-    reference = (int(not passed), production, "") if shared else None
+    reference = (code, production, "") if shared else None
     return Step(command, files, code, stdout, stderr, reference=reference)
 
 
