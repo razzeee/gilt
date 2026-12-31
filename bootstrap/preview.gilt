@@ -364,7 +364,8 @@ program {
     }
     if ((arg_is(1,"compared") && original) || arg_is(1,"again")) && ok {
         if found == 0 { problem = 4; }
-        else {
+        if found && start == 0 { problem = 7; }
+        if problem == 0 {
             write("splice edited 15 20 "); write(start); emit(32); write(end); emit(32); print(bodies[attempt]);
         }
     }
@@ -583,10 +584,12 @@ program {
             if problem == 3 { write("stale-source"); }
             if problem == 4 { write("unknown-function"); }
             if problem == 5 { write("contract-changed"); }
+            if problem == 7 { write("preview-scope"); }
             emit(34); emit(44); emit(34); write("message"); emit(34); emit(58); emit(34);
             if problem == 3 { write("source SHA-256 differs from --expect"); }
             if problem == 4 { write("no such function"); }
             if problem == 5 { write("contract changed"); }
+            if problem == 7 { write("add an explicit body before previewing edits"); }
             emit(34); emit(44); emit(34); write("start"); emit(34); write(":0,");
             emit(34); write("end"); emit(34); print(":0}]}");
         } }

@@ -545,15 +545,18 @@ Run `gilt exhaustive packet.gilt` and `gilt prove packet.gilt`. All 65,536
 lengths are valid inputs. The result changes from `Some(255)` at 255 to
 `None` at 256. Calling `convert<u8>` without the guard fails at 256.
 
+A pure function may omit its body when the first postcondition is
+`ensures result == expression;` and the expression never uses `result`.
+Execution arithmetic and all other clauses still apply. Supply a body
+for `decreases` or before previewing body edits. Keep independent examples
+for the intended policy.
+
 Save this as `adjust.gilt`:
 
 ```gilt
 fn adjust(reading: i8, delta: i8) -> i8
     requires reading + delta >= -128 && reading + delta <= 127;
     ensures result == reading + delta;
-{
-    reading + delta
-}
 ```
 
 Run `gilt exhaustive adjust.gilt` and `gilt prove adjust.gilt`. The

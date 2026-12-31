@@ -15,14 +15,17 @@ Use `ensures` to say what the caller gets back.
 fn advance(x: u8) -> u8
     requires x < 255;
     ensures result == x + 1;
-{
-    x + 1
-}
 
 test last_step {
     advance(254) == 255
 }
 ```
+
+The compiler uses `x + 1` as the body. You can omit the body when the
+first `ensures` equates `result` to an expression that does not use
+`result`. The compiler still checks for overflow and verifies any other
+postconditions. Add an explicit body if you want to compute the answer
+another way.
 
 `advance(255)` violates the precondition. A caller must establish that
 the input is below 255 before making the call. The proof of `advance`

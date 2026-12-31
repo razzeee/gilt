@@ -70,6 +70,9 @@ pub fn checked_benchmark(
                 .iter()
                 .find(|f| f.name == *name)
                 .ok_or_else(|| format!("unknown edit target `{name}`"))?;
+            if function.derived_body() {
+                return Err(format!("add an explicit body before editing `{name}`"));
+            }
             edits.push((function.body.start, function.body.end, body));
         }
         edits.sort_by_key(|(start, _, _)| std::cmp::Reverse(*start));
