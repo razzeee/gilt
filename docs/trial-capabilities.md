@@ -140,7 +140,7 @@ Exhaustive checks cover bool, u8, i8, u16, i16, Option<u8> with at most 65,536 c
 | `build PROJECT --target server --out DIR` | human, json | Node.js, Z3, sha256sum for live search | project verification before server publication | Local or live catalog with an http_status handler. Run server.mjs on loopback. |
 | `samples SOURCE` | human | none | examples only | Check contracts only on calls the examples make. |
 | `fmt SOURCE` | human | none | none | Refuse comments. Use --check to avoid rewriting the file. |
-| `baseline SOURCE --out FILE` | human | Z3 | inline | Write new JSON contracts after proof. Review independently before use. |
+| `baseline SOURCE --out FILE` | human | Z3 | inline | Write new JSON contracts after proof. Add --pin-dependencies to record helper definitions and bindings. Review independently before use. |
 | `prove SOURCE` | human, json | Z3, sha256sum for inline JSON and witness hashes | inline or --modular against callee contracts | Optional --baseline FILE pins signatures and contracts. A reviewed source also pins examples. --recheck SOURCE requires --modular. String proofs require inline mode and exclude calls in preconditions. Use string lengths or bounds. Only examples can compare content. |
 | `obligation SOURCE --function NAME --baseline TRUSTED.json --replay PROOF.json` | human, json | sha256sum on PATH, GILT_REPLAY_PRODUCER_SHA256 | certificate replay only | Replay boolean-split-v1 for call-free Boolean expressions. At most 12 parameters, 4194304 certificate bytes and 8388608 violation bytes times cases. No generation or executable check. |
 | `preview FILE --function NAME --baseline FILE --expect SHA256 --body EXPR` | json | sha256sum | static checks only | Use a JSON baseline. Repeat --body for more attempts. Add --workspace MODULES.json for imports. --no-replay is optional. No --prove. |
@@ -198,7 +198,7 @@ Timeouts accept 0 to 60,000 milliseconds. The default is 10,000 milliseconds.
 | `unsupported-target` | `both`, `linux-x86_64`, `linux-arm64`, `macos-arm64`, `macos-x86_64`, `windows-arm64`, `windows-x86_64` |
 | `unsupported-backend` | `runtime llvm`, `web with explicit backend`, `wasm with explicit backend`, `native object c`, `native staticlib c`, `native object llvm`, `native staticlib llvm` |
 | `unsupported-emit` | `native module`, `web exe`, `wasm exe`, `web object`, `wasm object`, `web sharedlib`, `wasm sharedlib`, `web staticlib`, `wasm staticlib`, `runtime module with --verify or --backend`, `prove --emit` |
-| `unsupported-proof` | `preview --prove`, `verify --modular`, `verify.proof other than required`, `unsupported runtime verification`, `runtime verification without obligations`, `baseline --modular`, `baseline --pin-dependencies`, `obligation --generate`, `obligation --check`, `build --modular`, `translation outside native exe direct`, `Boolean translation input`, `replay outside the Boolean fragment`, `string content reasoning` |
+| `unsupported-proof` | `preview --prove`, `verify --modular`, `verify.proof other than required`, `unsupported runtime verification`, `runtime verification without obligations`, `baseline --modular`, `obligation --generate`, `obligation --check`, `build --modular`, `translation outside native exe direct`, `Boolean translation input`, `replay outside the Boolean fragment`, `string content reasoning` |
 | `unsupported-limit` | `multi-file replay`, `arithmetic budget exhausted` |
 
 | Request or result | Status | Function status | Exit | Code | `certificate_replay` | `translation_validation` |

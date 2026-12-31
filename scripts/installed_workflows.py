@@ -417,6 +417,10 @@ def command_cases(producer):
         if not text.startswith(prefix):
             return False
         text = text.removeprefix(prefix)
+        baseline = "gilt baseline SOURCE [--pin-dependencies] --out FILE\n"
+        if text.count(baseline) != 1:
+            return False
+        text = text.replace(baseline, "gilt baseline SOURCE --out FILE\n")
         library = "[--verify [--baseline FILE] | --library FILE]"
         if text.count(library) != 1:
             return False

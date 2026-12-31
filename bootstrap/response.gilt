@@ -527,7 +527,7 @@ program {
         print("gilt test [PATH] [--edition 1] [--list] [--filter TEXT | --exact ID | --failed] [--show-output] [--json | --jsonl]");
         print("gilt verify [PATH] [--edition 1] [--trusted-ref REF] [--json | --jsonl]");
         print("gilt fmt SOURCE [--check]");
-        print("gilt baseline SOURCE --out FILE");
+        print("gilt baseline SOURCE [--pin-dependencies] --out FILE");
         print("gilt obligation SOURCE --function NAME --baseline TRUSTED.json --replay PROOF.json [--json]");
         print("gilt prove SOURCE [--baseline REVIEWED_SOURCE_OR_JSON] [--modular [--recheck SOURCE]] [--json]");
         print("gilt build --list-targets");
@@ -750,8 +750,9 @@ program {
             print("  For records and enums, keep the reviewed field order, case order and");
             print("  payload types. Use `--modular` to prove callers against their helpers'");
             print("  contracts. Both modes replay counterexamples and report the failing");
-            print("  expression and input. Use a separate reviewed");
-            print("  source as the baseline to pin tests too.");
+            print("  expression and input. For records and enums, `--modular --json` preserves");
+            print("  nested fields and payloads. A contract that admits no inputs fails with");
+            print("  `vacuous-contract`. Use a separate reviewed source to pin tests too.");
             print("  Put z3 on PATH or set GILT_Z3. Inline JSON and witness hashes need");
             print("  sha256sum. A timeout, unknown answer or inconclusive check leaves");
             print("  verification incomplete. Report the failing expression and input.");
