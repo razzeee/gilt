@@ -104,7 +104,7 @@ Where to find a JSON diagnostic code:
 
 ## Building
 
-Select Windows targets individually. For other targets, repeat `--target`
+Select Linux ARM64, macOS and Windows targets individually. For other targets, repeat `--target`
 to select several targets. Omit `--backend` for web,
 Wasm and mixed groups. The driver publishes the group only after every
 target passes its checks. Source proof does not verify generated code.
@@ -403,6 +403,15 @@ def check_limits(data):
             "One bool or u8 identity or literal. Optional requires x for bool or requires x > N for u8. "
             "Select this target alone. No execution."
         ),
+        "linux-arm64 exe direct": "One unary u8 arithmetic function without requires. Single target only. No execution.",
+        "linux-arm64 object direct": (
+            "One bool, u8 or u64 identity or literal of the same type. For u64 omit requires or use requires x > 0. "
+            "Single target only. No execution."
+        ),
+        "linux-arm64 sharedlib direct": (
+            "One or more functions with the linux-arm64 object limits. Check gilt_abi_version() == 1. "
+            "Single target only. No execution."
+        ),
         "windows-x86_64 exe direct": (
             "One u8 or u64 identity or literal of the same type without requires. Single target only. No execution."
         ),
@@ -523,7 +532,7 @@ def check_unsupported(data):
             "fmt --diff", "build --view", "test --examples", "samples --json", "baseline --json",
             "runtime --json", "obligation --out", "verify --changed-since", "verify --reviewed-comments",
         },
-        "unsupported-target": {"both", "linux-x86_64", "linux-arm64"},
+        "unsupported-target": {"both", "linux-x86_64"},
         "unsupported-backend": {"runtime llvm", "web with explicit backend", "wasm with explicit backend",
                                 "native object c", "native staticlib c", "native object llvm", "native staticlib llvm"},
         "unsupported-emit": check_support.UNSUPPORTED | {

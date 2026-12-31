@@ -472,6 +472,7 @@ def command_cases(producer):
             "Select one macOS target: --target macos-arm64 or --target macos-x86_64 for direct "
             "executables, macos-arm64 for LLVM shared libraries.\n"
             "Windows: --target windows-x86_64|windows-arm64 --backend direct --emit exe\n"
+            "Linux ARM64: --target linux-arm64 --backend direct --emit exe|object|sharedlib\n"
             "Windows DLL: --target windows-x86_64 --backend llvm --emit sharedlib\n"
         )
         if text.count(platforms) != 1:
@@ -524,6 +525,9 @@ windows-x86_64 sharedlib llvm missing clang, missing lld-link
 wasm exe unsupported
 windows-x86_64 exe direct available x86_64-windows
 windows-arm64 exe direct available aarch64-windows
+linux-arm64 exe direct available aarch64-linux
+linux-arm64 object direct available aarch64-linux-aapcs64-gilt-v1
+linux-arm64 sharedlib direct available aarch64-linux-aapcs64-gilt-v1
 """
     production = """verification missing missing-z3
 native exe c missing gcc

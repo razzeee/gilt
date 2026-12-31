@@ -75,7 +75,10 @@ class Production(unittest.TestCase):
     def test_upstream_cases_are_additive_and_require_the_default_target(self):
         report = scope.inventory()
         cases = report["additional_checks"]
-        self.assertEqual(sum(map(len, cases.values())), 56)
+        self.assertEqual(sum(map(len, cases.values())), 62)
+        for name in ("executable", "object", "sharedlib", "refusals", "project"):
+            self.assertEqual(cases["scripts/test_self_host.py"][f"test_linux_arm64_{name}"], "required")
+        self.assertEqual(cases["scripts/test_self_host.py"]["test_linux_arm64_instructions"], "requires Clang")
         for name in ("test_stage_compacts_long_variable_names", "test_macos_targets"):
             self.assertEqual(cases["scripts/test_self_host.py"][name], "required")
         for name in ("project", "direct_executables", "llvm_dylib"):

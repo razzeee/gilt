@@ -45,6 +45,119 @@ def check_stage(stage):
 
 
 class SelfHost(BrowserCases, PackageRelease, unittest.TestCase):
+    def linux_arm64_image(self, source, kind, path, elf_type):
+        self.trusted.write_text(source)
+        self.source.write_text(source)
+        result = run(self.tool, "build", self.source, "--baseline", self.trusted,
+                     "--target", "linux-arm64", "--emit", kind, "--out", self.out, "--json", check=True)
+        report = json.loads(result.stdout)
+        self.assertEqual(report, json.loads((self.out / "build.json").read_bytes()))
+        self.assertEqual(report["source_proof"]["status"], "passed")
+        artifacts = report["artifacts"]
+        self.assertEqual([a["path"] for a in artifacts], [path] if kind == "exe" else [path, "program.h"])
+        for artifact in artifacts:
+            self.assertEqual((artifact["target"], artifact["backend"]), ("linux-arm64", "direct"))
+            self.assertEqual(artifact["abi"], "aarch64-linux" if kind == "exe" else "aarch64-linux-aapcs64-gilt-v1")
+            self.assertEqual(artifact["execution"], "not-run")
+            self.assertEqual(artifact["translation_validation"], "not-run")
+            self.assertEqual(artifact["sha256"], hashlib.sha256((self.out / artifact["path"]).read_bytes()).hexdigest())
+        if kind == "exe":
+            self.assertEqual(artifacts[0]["startup"], "not-run")
+        image = (self.out / path).read_bytes()
+        self.assertEqual(image[:7], b"\x7fELF\x02\x01\x01")
+        self.assertEqual(image[16:20], bytes([elf_type, 0, 183, 0]))
+        return image
+
+    def test_linux_arm64_executable(self):
+        image = self.linux_arm64_image("fn flip(x:u8)->u8 {255-x}", "exe", "program", 2)
+        self.assertTrue(os.access(self.out / "program", os.X_OK))
+        self.assertEqual(int.from_bytes(image[24:32], "little"), 0x400078)
+        self.assertEqual(int.from_bytes(image[96:104], "little"), len(image))
+        for instruction in (0xd28007e8, 0xd2800808, 0xd2800ba8, 0xd4000001, 0xcb030163):
+            self.assertIn(instruction.to_bytes(4, "little"), image[120:])
+
+    def test_linux_arm64_object(self):
+        image = self.linux_arm64_image("fn even(x:u8)->u8 requires x%2==0; {x}", "object", "program.o", 1)
+        symbols = run("readelf", "-Ws", self.out / "program.o", check=True).stdout
+        self.assertRegex(symbols, r"40 FUNC\s+GLOBAL DEFAULT\s+1 gilt_v1_even")
+        self.assertIn("int32_t gilt_v1_even(uint8_t input, uint8_t *output);", (self.out / "program.h").read_text())
+        self.assertIn(bytes.fromhex("610000b520008052c0035fd6021c0012c300001060686238"
+                                    "600000351f2003d522000039c0035fd6") + bytes([0, 2])*128, image)
+
+    @unittest.skipUnless(shutil.which("clang"), "requires Clang")
+    def test_linux_arm64_instructions(self):
+        image = self.linux_arm64_image("fn adjust(x:u8)->u8 {(255-x)/2*2+x%2}", "exe", "program", 2)
+        obj = self.work / "expected.o"
+        run("clang", "--target=aarch64-linux", "-c", ROOT / "tests/linux_arm64.s", "-o", obj, check=True)
+        sections = run("readelf", "-WS", obj, check=True).stdout.splitlines()
+        text, = [line.split(".text ")[1].split() for line in sections if ".text " in line]
+        start, size = int(text[2], 16), int(text[3], 16)
+        self.assertEqual(image[120:], obj.read_bytes()[start:start+size])
+
+    def test_linux_arm64_project(self):
+        run(self.tool, "init", cwd=self.work, check=True)
+        name = "src/main.gilt"
+        (self.work / name).write_bytes((ROOT / "tests/invert-reviewed.gilt").read_bytes())
+        run(self.tool, "baseline", name, "--out", "review.json", cwd=self.work, check=True)
+        baseline = json.loads((self.work / "review.json").read_text())
+        (self.work / "contracts.json").write_text(json.dumps({name: baseline}))
+        result = run(self.tool, "--cli-version", "2", "build", ".", "--target", "linux-arm64",
+                     "--out", self.out, "--jsonl", cwd=self.work, check=True)
+        events = [json.loads(line) for line in result.stdout.splitlines()]
+        artifact, = [e["result"] for e in events if e.get("result", {}).get("phase") == "artifact"]
+        self.assertEqual(artifact["target"], "linux-arm64")
+        self.assertEqual((self.out / name / "program").read_bytes()[16:20], b"\x02\x00\xb7\x00")
+
+    def test_linux_arm64_sharedlib(self):
+        source = """fn echo(x:u64)->u64 requires x>0; ensures result==x; {x}
+fn flag(x:bool)->bool requires x; {true}
+fn high(x:u64)->u64 {18446744073709551615}
+fn byte(x:u8)->u8 {255}"""
+        image = self.linux_arm64_image(source, "sharedlib", "libprogram.so", 3)
+        library = self.out / "libprogram.so"
+        exports = run("readelf", "-WsD", library, check=True).stdout
+        self.assertEqual([line.split()[-1] for line in exports.splitlines() if "FUNC" in line],
+                         ["gilt_abi_version", "gilt_v1_echo", "gilt_v1_flag", "gilt_v1_high", "gilt_v1_byte"])
+        self.assertIn("uint32_t gilt_abi_version(void);", (self.out / "program.h").read_text())
+        self.assertIn("int32_t gilt_v1_echo(uint64_t input, uint64_t *output);", (self.out / "program.h").read_text())
+        self.assertIn(bytes.fromhex("20008052c0035fd6610000b520008052c0035fd6600000b540008052c0035fd6"
+                                    "200000f900008052c0035fd6"), image)
+        self.assertIn(bytes.fromhex("2200805222000039c0035fd60200") + bytes([1])*254, image)
+        self.assertIn(bytes.fromhex("e0ff9fd2e0ffbff2e0ffdff2e0fffff2200000f9"), image)
+        self.assertIn(bytes.fromhex("e21f805222000039c0035fd6") + bytes(256), image)
+
+    def test_linux_arm64_refusals(self):
+        byte = "fn echo(x:u8)->u8 {x}"
+        wide = "fn echo(x:u64)->u64 requires x>1; {x}"
+        self.trusted.write_bytes((ROOT / "tests/invert-reviewed.gilt").read_bytes())
+        self.source.write_text("fn invert(x:u8)->u8 ensures result+x==255; {x}")
+        result = run(self.tool, "build", self.source, "--baseline", self.trusted,
+                     "--target", "linux-arm64", "--out", self.out, "--json")
+        self.assertEqual(result.returncode, 1, result)
+        self.assertEqual(json.loads(result.stdout)["source_proof"]["status"], "failed")
+        self.assertFalse(self.out.exists())
+        for kind, source, extra in (
+                ("exe", "fn echo(x:u8)->u8 requires x>0; {x}", ()),
+                ("exe", "fn echo(x:u64)->u64 {x}", ()),
+                ("exe", "fn echo(x:u8)->u8 {if x==0 {1} else {x}}", ()),
+                ("exe", byte, ("--target", "native")),
+                ("exe", byte, ("--backend", "c")),
+                ("exe", byte, ("--backend", "direct", "--require-translation-validation")),
+                ("staticlib", byte, ()),
+                ("sharedlib", byte, ("--backend", "llvm")),
+                ("sharedlib", "fn flip(x:u8)->u8 {255-x}", ()),
+                ("object", byte + "\nfn yes(x:bool)->bool {true}", ()),
+                ("object", "fn flag(x:u8)->bool {true}", ()),
+                ("object", wide, ()), ("sharedlib", wide, ())):
+            with self.subTest(kind=kind, source=source, extra=extra):
+                self.trusted.write_text(source)
+                self.source.write_text(source)
+                result = run(self.tool, "build", self.source, "--baseline", self.trusted, "--target",
+                             "linux-arm64", "--emit", kind, *extra, "--out", self.out, "--json")
+                self.assertEqual(result.returncode, 2, result)
+                self.assertIn("unsupported-", result.stdout)
+                self.assertFalse(self.out.exists())
+
     @unittest.skipUnless(platform.machine() == "x86_64" and sys.platform == "linux" and shutil.which("clang"),
                          "requires Linux x86-64 and Clang")
     def test_linux_llvm_tagged_matches(self):

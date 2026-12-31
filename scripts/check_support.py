@@ -18,6 +18,7 @@ INSTALLED = {"native exe c", "native exe direct", "native object direct", "nativ
              "macos-arm64 exe direct", "macos-x86_64 exe direct", "macos-arm64 sharedlib llvm",
              "web module javascript", "wasm module c", "native sharedlib direct",
              "native exe llvm", "native sharedlib llvm", "native sharedlib c",
+             "linux-arm64 exe direct", "linux-arm64 object direct", "linux-arm64 sharedlib direct",
              "windows-x86_64 exe direct", "windows-arm64 exe direct", "windows-x86_64 sharedlib llvm"}
 LINKED_CLIENTS = {"native sharedlib llvm", "native object direct", "native staticlib direct",
                   "native sharedlib direct"}
@@ -132,7 +133,8 @@ def evidence(compiler, route, report, runtime=False, combined=False, scalar="u8"
             raise ValueError("unexpected certificate_replay")
         expected["certificate_replay"] = "not-run"
     paths = [item["path"] for item in report["artifacts"]]
-    if route in LINKED_CLIENTS or route in ("native sharedlib c", "macos-arm64 sharedlib llvm"):
+    if route in LINKED_CLIENTS or route in ("native sharedlib c", "macos-arm64 sharedlib llvm",
+                                            "linux-arm64 object direct", "linux-arm64 sharedlib direct"):
         header = str(Path(path).with_name("program.h"))
         if sorted(paths) != sorted([path, header]):
             raise ValueError(f"expected {path} and {header}, got {paths}")

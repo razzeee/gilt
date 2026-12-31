@@ -222,6 +222,11 @@ The standalone formatter refuses files with comments.
   requires for `--target macos-arm64` or `--target macos-x86_64`. For an
   Apple silicon dylib use `--target macos-arm64 --emit sharedlib --backend llvm`
   with one bool or u8 identity or literal. Run each artifact on its target Mac.
+- Use `--target linux-arm64` alone for one unary `u8` arithmetic function
+  without `requires`. For `--emit object`, return the `bool`, `u8` or `u64`
+  argument or a literal of the same type. For `u64`, omit `requires` or use
+  `requires x > 0;`. Use `--emit sharedlib` for multiple such functions.
+  Check `gilt_abi_version() == 1` before calling `gilt_v1_*` on Linux ARM64.
 - Cross-build one `u8` or `u64` identity or literal without `requires`
   with `--target windows-arm64` or `--target windows-x86_64`. Run
   `program.exe` on the matching Windows host with `0 VALUE` on stdin.

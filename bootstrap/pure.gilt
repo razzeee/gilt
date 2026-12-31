@@ -6,7 +6,8 @@ program {
     let js = arg_is(3,"js") || module;
     let wasm = arg_is(3,"wasm");
     let mac_entry = arg_is(3,"macArm") || arg_is(3,"macIntel");
-    let direct = mac_entry || arg_is(3,"direct");
+    let byte_entry = mac_entry || arg_is(3,"linuxArm");
+    let direct = byte_entry || arg_is(3,"direct");
     let library = arg_is(3,"library");
     let pe = arg_is(3,"pe");
     let dll = arg_is(3,"dll");
@@ -1724,6 +1725,10 @@ program {
                     n = n+1;
                 }
                 if samples || (abi && arg(4) && body && test == 0) {
+                    if exhaustive && arg_is(4,"a64") && test == 0 {
+                        assert(count == 1 && tail == 0 && params[begin] == ret_ty && (ret_ty == boolean || ret_ty == small || ret_ty == wide));
+                        if body { assert(nodes == 1 && (operator[0] == 1 || operator[0] == number || operator[0] == true_kw || operator[0] == false_kw)); }
+                    }
                     write("7 "); write(nodes); write(" "); write(first[lo]); write(" "); write(last[hi-1]); print(" 0");
                     n = 0;
                     while n < nodes {
@@ -1794,7 +1799,7 @@ program {
                     if library == 0 || ordinal[id]+1 == total { print("."); }
                 }
                 if direct && clause == 0 && test == 0 {
-                    if mac_entry { assert(total == 1 && count == 1 && params[begin] == small && ret_ty == small && tail == 0); }
+                    if byte_entry { assert(total == 1 && count == 1 && params[begin] == small && ret_ty == small && tail == 0); }
                     if tail || count != 1 || before || ret_ty < 16 || params[begin] < 16 { framed = 1; }
                     if framed {
                         if ordinal[id] >= 256 { write(first[label]); write(" "); write(last[label]); print(" direct: at most 256 entries"); assert(0); }
@@ -1837,7 +1842,7 @@ program {
                     if framed { ir[pc] = 53; ir[pc+1] = ordinal[id]; pc = pc+2; }
                 }
                 if direct && (condition || body) && test == 0 {
-                    if mac_entry { assert(condition == 0); }
+                    if byte_entry { assert(condition == 0); }
                     let math = 0;
                     n = 0;
                     while condition && n < nodes {
@@ -1922,7 +1927,7 @@ program {
                                 print(" direct: unsupported expression");
                                 assert(0);
                             }
-                            if mac_entry { assert(code >= 11 && code <= 17); }
+                            if byte_entry { assert(code >= 11 && code <= 17); }
                             if op != 3 || degree[n] == 0 { ir[pc] = code; ir[pc+1] = value; pc = pc+2; }
                             if math && ty[n] == 0 {
                                 if op == number || op == 1 || op == 2 || op == 5 {
@@ -2633,12 +2638,12 @@ program {
             }
         }
         if direct {
-            if bits == 8 && pc == 2 && mac_entry == 0 {
+            if bits == 8 && pc == 2 && byte_entry == 0 {
                 print(ir[0]-10); print(ir[1]);
             } else {
-                if mac_entry {
+                if byte_entry {
                     assert(bits == 8 && integers == 0 && framed == 0);
-                    if arg_is(3,"macArm") { print(21); } else { print(20); }
+                    if mac_entry { print(20+arg_is(3,"macArm")); } else { print(22); }
                     print(8);
                 } else { if integers { print(110); print(total); }
                 else { if framed { print(100); print(total); } else { print(10); print(bits); } }

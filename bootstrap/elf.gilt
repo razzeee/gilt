@@ -48,7 +48,7 @@ program {
         assert(complete_stream);
         assert(operation > 0);
         if integer_start { field = field+integer_start-4; operation = 100; }
-        if operation == 301 {
+        if operation == 301 || operation == 307 {
             assert(parameter && pairs == 0);
             let at = 0;
             while export_count < parameter {
@@ -57,7 +57,9 @@ program {
                 assert(width > 1 && width <= (field-6-at)/2);
                 exports[export_count] = at+2;
                 index_size = index_size+12+width;
+                let table = operation == 307 && words[at] != 64;
                 at = at+2+width*2;
+                if table { at = at+256; }
                 export_count = export_count+1;
             }
             assert(at == field-4);
@@ -207,7 +209,7 @@ program {
     if integer_start { start = start+56; }
     let size = 0;
     let writing = 0;
-    let done = operation >= 300 && operation <= 306;
+    let done = operation >= 300 && operation <= 307;
     let llvm_shared = operation == 306;
     let tags[];
     let values[];
@@ -359,6 +361,87 @@ program {
     let archive = operation == 301 && (shared || arg_is(3,"staticlib"));
     let declaration = operation == 305 || (done && (arg_is(3,"header") || arg_is(3,"sharedHeader")));
     if operation == 300 { export_count = 1; exports[0] = 0; }
+    if from_file && operation == 22 {
+        done = 1;
+        assert(parameter == 8);
+        let runner[];
+        let svc = 3556769793;
+        let read_syscall = 3531605992;
+        let exit_syscall = 3531606952;
+        let write_syscall = 3531606024;
+        let cmp_byte = 4043570303;
+        runner[0] = 3506455551; runner[1] = 3531604294;
+        runner[2] = 3531603973; runner[3] = 3531603971; runner[4] = 3531603972;
+        runner[5] = 2432697313; runner[6] = 3531604002; runner[7] = 3531603968;
+        runner[8] = read_syscall; runner[9] = svc;
+        runner[10] = 4043310111; runner[11] = 1409287112; runner[12] = 1409286819;
+        runner[13] = 960496615; runner[14] = 4043342079; runner[15] = 1409286720;
+        runner[16] = 4043318527; runner[17] = 1409286915; runner[18] = 4043322623;
+        runner[19] = 1409286601; runner[20] = 4043353343; runner[21] = 1409286273;
+        runner[22] = 3036676708; runner[23] = 3531604004; runner[24] = 402653165;
+        runner[25] = 3506487527; runner[26] = 4043318527; runner[27] = 1409286600;
+        runner[28] = 2600868963; runner[29] = cmp_byte; runner[30] = 1409286504;
+        runner[31] = 3531604036; runner[32] = 402653157; runner[33] = 4043310239;
+        runner[34] = 1409286368; runner[35] = 1409286440; runner[36] = 3053452320;
+        runner[37] = 3036676229; runner[38] = 3531603968; runner[39] = exit_syscall; runner[40] = svc;
+        let error = 41;
+        runner[41] = 3531604096; runner[42] = exit_syscall; runner[43] = svc;
+        runner[44] = 3036676229; runner[45] = 3053453187; runner[46] = 3531604005;
+        runner[47] = 402653140; runner[48] = 2852324330;
+        let pc = 49;
+        let depth = 0;
+        let i = 0;
+        while i < pairs*2 {
+            let op = words[i];
+            let operand = words[i+1];
+            assert(op >= argument && op <= remainder && pc < 262144);
+            if op <= constant {
+                if depth { runner[pc] = 4162785251; pc = pc+1; }
+                if op == argument { runner[pc] = 2852783075; }
+                else { assert(operand <= 255); runner[pc] = 3531603971+operand*32; }
+                depth = depth+1; pc = pc+1;
+            } else {
+                assert(depth >= 2 && operand == 8);
+                depth = depth-1;
+                runner[pc] = 4165011435; pc = pc+1;
+                if op <= multiply {
+                    if op == add { runner[pc] = 2332229987; }
+                    if op == subtract { runner[pc] = 3405971811; }
+                    if op == multiply { runner[pc] = 2600697187; }
+                    runner[pc+1] = cmp_byte; pc = pc+2;
+                    runner[pc] = 1409286152+(524288+error-pc)*32; pc = pc+1;
+                } else {
+                    runner[pc] = 4043309183; pc = pc+1;
+                    runner[pc] = 1409286144+(524288+error-pc)*32; pc = pc+1;
+                    if op == divide { runner[pc] = 2596473187; }
+                    else { runner[pc] = 2596473193; pc = pc+1; runner[pc] = 2600709411; }
+                    pc = pc+1;
+                }
+            }
+            i = i+2;
+        }
+        assert(depth == 1);
+        runner[pc] = 2432712673; runner[pc+1] = 956301350; runner[pc+2] = 3531604002;
+        runner[pc+3] = 2596669545; runner[pc+4] = 2600897831; runner[pc+5] = 2432745703;
+        runner[pc+6] = 941620263; runner[pc+7] = 2432697410; runner[pc+8] = 2852717539;
+        runner[pc+9] = 3053453123; runner[pc+10] = 3531604000;
+        runner[pc+11] = write_syscall; runner[pc+12] = svc; runner[pc+13] = 3942776863;
+        runner[pc+14] = 1409286145+(524288+error-pc-14)*32;
+        runner[pc+15] = 335544320+67108864+2-pc-15;
+        pc = pc+16;
+        let elf[15];
+        elf[0] = 282584257676671; elf[2] = 4294967296+183*65536+2;
+        elf[3] = 4194304+start; elf[4] = header;
+        elf[6] = 64*4294967296+56*281474976710656; elf[7] = 1;
+        elf[8] = 1+5*4294967296; elf[10] = 4194304; elf[11] = 4194304;
+        elf[12] = start+pc*4; elf[13] = elf[12]; elf[14] = 65536;
+        i = 0;
+        while i < start+pc*4 {
+            if i < start { emit(elf[i/8]%256); elf[i/8] = elf[i/8]/256; }
+            else { let j = (i-start)/4; emit(runner[j]%256); runner[j] = runner[j]/256; }
+            i = i+1;
+        }
+    }
     let arm = operation == 300 && arg_is(3,"windows-arm64");
     if arm || (operation == 300 && arg_is(3,"windows-x86_64")) {
         export_count = 0;
@@ -455,6 +538,154 @@ program {
             i = i+1;
         }
     }
+    if operation == 307 && declaration == 0 {
+        let so = arg_is(3,"so");
+        assert(so || (export_count == 1 && arg_is(3,"object")));
+        let text = 64+168*so;
+        let insn[];
+        let pc = 0;
+        let offsets[];
+        let lengths[];
+        let names[];
+        let str_size = 39;
+        let i = 0;
+        let return = 3596551104;
+        if so {
+            insn[0] = 1384120352; insn[1] = return; pc = 2;
+            str_size = str_size+15+17;
+        }
+        while i < export_count {
+            let base = exports[i];
+            let wide = words[base-2] == 64;
+            let literal = words[base]%2;
+            let value = words[base+1];
+            names[i] = str_size;
+            str_size = str_size+8+words[base-1];
+            offsets[i] = pc*4;
+            insn[pc] = 3036676193; insn[pc+1] = 1384120352; insn[pc+2] = return;
+            pc = pc+3;
+            if wide {
+                if words[base]/2 {
+                    insn[pc] = 3036676192; insn[pc+1] = 1384120384; insn[pc+2] = return;
+                    pc = pc+3;
+                }
+                if literal {
+                    let j = 0;
+                    while j < 4 {
+                        let mov = 4068474880;
+                        if j == 0 { mov = 3531603968; }
+                        insn[pc] = mov+j*2097152+value%65536*32;
+                        value = value/65536; j = j+1; pc = pc+1;
+                    }
+                }
+                insn[pc] = 4177526816; insn[pc+1] = 1384120320; insn[pc+2] = return;
+                pc = pc+3;
+                lengths[i] = pc*4-offsets[i];
+            } else {
+                insn[pc] = 301997058; insn[pc+1] = 268435651; insn[pc+2] = 945973344;
+                insn[pc+3] = 889192544; insn[pc+4] = 3573751839;
+                if literal { insn[pc+4] = 1384120322+value*32; }
+                insn[pc+5] = 956301346; insn[pc+6] = return; pc = pc+7;
+                lengths[i] = pc*4-offsets[i];
+                let j = base+words[base-1]*2;
+                let end = j+256;
+                while j < end {
+                    insn[pc] = words[j]+words[j+1]*256+words[j+2]*65536+words[j+3]*16777216;
+                    pc = pc+1; j = j+4;
+                }
+            }
+            i = i+1;
+        }
+        let symtab = (text+pc*4+7)/8*8;
+        let count = export_count+so+1;
+        let strtab = symtab+24*count;
+        let sections = (strtab+str_size+7)/8*8;
+        let hash = sections;
+        let dynamic = (hash+4*(count+3)+7)/8*8;
+        if so { sections = dynamic+96; }
+        let fields[];
+        let high = 4294967296;
+        fields[0] = 282584257676671; fields[2] = high+183*65536+1+2*so;
+        fields[5] = sections; fields[6] = 64*high;
+        fields[7] = 64*65536+5*high+3*281474976710656;
+        if so {
+            fields[4] = header; fields[6] = fields[6]+56*281474976710656;
+            fields[7] = fields[7]+3+high;
+            fields[8] = 1+5*high; fields[12] = sections; fields[13] = sections; fields[14] = 65536;
+            fields[15] = 2+4*high; fields[16] = dynamic; fields[17] = dynamic; fields[18] = dynamic;
+            fields[19] = 96; fields[20] = 96; fields[21] = 8;
+            fields[22] = 1685382481+6*high; fields[28] = 16;
+            let h = hash/8;
+            fields[h] = 1+count*high; fields[h+1] = 1;
+            i = 2;
+            while i < count {
+                let slot = h+1+i/2;
+                if i%2 { fields[slot] = fields[slot]+i*high; } else { fields[slot] = i; }
+                i = i+1;
+            }
+            let d = dynamic/8;
+            fields[d] = 4; fields[d+1] = hash;
+            fields[d+2] = 5; fields[d+3] = strtab;
+            fields[d+4] = 6; fields[d+5] = symtab;
+            fields[d+6] = 10; fields[d+7] = str_size;
+            fields[d+8] = 11; fields[d+9] = 24;
+            let version = symtab/8+3;
+            fields[version] = 54+65554*high; fields[version+1] = text; fields[version+2] = 8;
+        }
+        let sh = sections/8+8;
+        fields[sh] = 1+high; fields[sh+1] = 6; fields[sh+3] = text;
+        fields[sh+4] = pc*4; fields[sh+6] = 4;
+        sh = sh+8;
+        fields[sh] = 7+(2+9*so)*high; fields[sh+3] = symtab; fields[sh+4] = strtab-symtab;
+        fields[sh+5] = 3+high; fields[sh+6] = 8; fields[sh+7] = 24;
+        sh = sh+8;
+        fields[sh] = 15+3*high; fields[sh+3] = strtab; fields[sh+4] = str_size; fields[sh+6] = 1;
+        sh = sh+8;
+        if so {
+            fields[sh] = 39+5*high; fields[sh+3] = hash; fields[sh+4] = 4*(count+3);
+            fields[sh+5] = 2; fields[sh+6] = 4; fields[sh+7] = 4;
+            sh = sh+8;
+            fields[sh] = 45+6*high; fields[sh+3] = dynamic; fields[sh+4] = 96;
+            fields[sh+5] = 3; fields[sh+6] = 8; fields[sh+7] = 16;
+            sh = sections/8+8;
+            while sh < sections/8+48 {
+                fields[sh+1] = 2; fields[sh+2] = fields[sh+3]; sh = sh+8;
+            }
+            fields[sections/8+9] = 6;
+        } else { fields[sh] = 23+high; fields[sh+3] = sections; fields[sh+6] = 1; }
+        i = 0;
+        while i < export_count {
+            let symbol = symtab/8+3*(i+1+so);
+            fields[symbol] = names[i]+65554*high; fields[symbol+2] = lengths[i];
+            if so { fields[symbol+1] = text+offsets[i]; }
+            i = i+1;
+        }
+        i = 0;
+        while i < sections+320+64*so {
+            if i == strtab {
+                emit(0); write(".text"); emit(0);
+                if so { write(".dynsym"); emit(0); write(".dynstr"); }
+                else { write(".symtab"); emit(0); write(".strtab"); }
+                emit(0); write(".note.GNU-stack"); emit(0);
+                if so { write(".hash"); emit(0); write(".dynamic"); emit(0); write("gilt_abi_version"); emit(0); }
+                let j = 0;
+                while j < export_count {
+                    write("gilt_v1_");
+                    let base = exports[j];
+                    let k = 1;
+                    while k < words[base-1] { emit(words[base+k*2]); k = k+1; }
+                    emit(0); j = j+1;
+                }
+                i = i+str_size;
+            } else {
+                if i >= text && i < text+pc*4 {
+                    let j = (i-text)/4; emit(insn[j]%256); insn[j] = insn[j]/256;
+                } else { emit(fields[i/8]%256); fields[i/8] = fields[i/8]/256; }
+                i = i+1;
+            }
+        }
+        export_count = 0;
+    }
     let symbols = header*6;
     let code = symbols+48;
     let strings = code+80;
@@ -545,7 +776,8 @@ program {
             let i = 0;
             while i < name_length { emit(words[base+2+i*2]); i = i+1; }
             if tagged_input { print("(gilt_tagged_v1 input, gilt_tagged_v1 *output);"); }
-            else { print("(uint8_t input, uint8_t *output);"); }
+            else { if parameter == 64 { print("(uint64_t input, uint64_t *output);"); }
+            else { print("(uint8_t input, uint8_t *output);"); } }
         }
         if dll || dylib {
             assert(parameter == 16 || parameter == 17);
