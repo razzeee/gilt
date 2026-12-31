@@ -286,6 +286,22 @@
       "kind": "compatibility",
       "need": "Serialize exhaustive counterexample integers as decimal strings in CLI v2 JSON and JSONL, including nested fields and payloads. Keep the original file check numeric.",
       "test": "scripts/test_self_host.py:test_exhaustive_decimal_witnesses"
+    },
+    {
+      "before": "2e0ee053ad3fe834332d1bc143096ceb0a616581cf18fc9cdfc60d20c41a879a",
+      "after": "cca89bfd6cc0d96e0f48b930245e612223978f311449eeb5612cfc9d2583f220",
+      "kind": "feature",
+      "tool": "windows-arm64",
+      "need": "Cross-build direct ARM64 and x86-64 Windows console images from verified sources. Check the PE machine, subsystem and runtime imports and leave execution unverified.",
+      "test": "scripts/test_self_host.py:test_windows_console"
+    },
+    {
+      "before": "cca89bfd6cc0d96e0f48b930245e612223978f311449eeb5612cfc9d2583f220",
+      "after": "39977b280eaee10b7e012b9050c71d5381f0864a10351752fb09eb9ecfa1298a",
+      "kind": "feature",
+      "tool": "windows-x86_64",
+      "need": "Export a checked scalar function from a Windows x86-64 DLL. Link the C consumer with the import library and check the imported symbols. Reject unsupported Windows outputs in test_windows_refusals.",
+      "test": "scripts/test_self_host.py:test_windows_dll"
     }
   ]
 }

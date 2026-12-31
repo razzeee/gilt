@@ -7,7 +7,9 @@ program {
     let wasm = arg_is(3,"wasm");
     let direct = arg_is(3,"direct");
     let library = arg_is(3,"library");
-    let object = library || arg_is(3,"object");
+    let pe = arg_is(3,"pe");
+    let dll = arg_is(3,"dll");
+    let object = library || pe || dll || arg_is(3,"object");
     let application = arg_is(3,"application-c");
     let c_target = arg_is(3,"c") || application;
     let native = 0;
@@ -1738,25 +1740,31 @@ program {
                 }
                 let slot = 0;
                 if object && condition {
-                    assert(params[begin] == small && nodes == 3 && operator[0] == 62);
-                    assert(operator[1] == 1 && operator[2] == number && suffix[2] == 0 && literal[2] < 255);
-                    if literal[2] >= minimum { minimum = literal[2]+1; }
+                    if dll && params[begin] == boolean {
+                        assert(nodes == 1 && operator[0] == 1);
+                        minimum = 1;
+                    } else {
+                        assert(pe == 0 && params[begin] == small && nodes == 3 && operator[0] == 62);
+                        assert(operator[1] == 1 && operator[2] == number && suffix[2] == 0 && literal[2] < 255);
+                        if literal[2] >= minimum { minimum = literal[2]+1; }
+                    }
                 }
                 if object && body && test == 0 {
                     let input = params[begin];
                     assert((library || total == 1) && count == 1 && input == result_type && tail == 0 && nodes == 1);
-                    assert(input == small || input == boolean || input < 16);
+                    assert(input == small || (pe && input == wide) || (pe == 0 && (input == boolean || input < 16)));
                     let value = 256;
                     if operator[0] != 1 {
                         assert(input >= 16);
-                        if input == small { assert(operator[0] == number); value = literal[0]; }
+                        if input != boolean { assert(operator[0] == number); value = literal[0]; }
                         else { assert(operator[0] == true_kw || operator[0] == false_kw); value = operator[0] == true_kw; }
                     }
                     if library {
                         if ordinal[id] == 0 { print(301); print(total); print(0); }
                     } else { print(300); }
+                    if pe { minimum = operator[0] != 1; }
                     if input < 16 { print(input); minimum = limits[begin]; value = second[begin]; }
-                    else { print(16+(input == boolean)); }
+                    else { print(16+(input == boolean)+48*(input == wide)); }
                     print(text[label+1]-text[label]+1);
                     print(minimum); print(value);
                     j = text[label];

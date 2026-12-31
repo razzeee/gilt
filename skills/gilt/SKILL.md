@@ -1863,8 +1863,8 @@ Runtime checks remain.
   is missing. Omit `--emit` to mix executables and modules. The build
   publishes the directory only after every selected target succeeds.
   Standalone builds require a new directory. Check `build --list-targets`
-  for missing host utilities. The standalone `--backend direct` accepts
-  only the native executable, including `--target all --emit exe`.
+  for missing host utilities. Select Windows targets individually on the
+  standalone compiler. `--target all --emit exe` selects the native executable.
 - The production compiler writes executables directly with `--target linux-arm64`,
   `--target macos-arm64` or `--target macos-x86_64`. The macOS executable
   has an ad hoc signature. Check it with `codesign --verify --strict program`
@@ -1872,8 +1872,7 @@ Runtime checks remain.
   byte literals, the argument and arithmetic only. Omit `requires`.
   The build records `execution: not-run`. Record whether you ran `program`
   natively, under emulation or under Rosetta. Record Rosetta as `translated`.
-- Use `--target windows-x86_64` or `--target windows-arm64` with the
-  production compiler for one
+- Use `--target windows-x86_64` or `--target windows-arm64` for one
   `u8 -> u8` or `u64 -> u64` function without `requires`. Return the
   argument or a literal. Run `program.exe` on Windows with `0 VALUE`
   on standard input. A cross-build leaves execution marked `not-run`.
@@ -1883,11 +1882,13 @@ Runtime checks remain.
   Include `program.h`, load `libprogram.dylib` and check that
   `gilt_abi_version()` returns 1 before calling `gilt_v1_NAME`.
 - For a Windows x64 DLL, use `--target windows-x86_64 --emit sharedlib`
-  with the production compiler, Clang 15 or newer and `lld-link`. The LLVM
+  with Clang 15 or newer and `lld-link`. The LLVM
   backend accepts one `bool -> bool` or `u8 -> u8` function that returns
   its argument or a literal. Include `program.h`, link `program.lib` and
   put `program.dll` beside the client. Check `gilt_abi_version() == 1`
-  and read the output only when the call returns `GILT_V1_OK`.
+  and read the output only when the call returns `GILT_V1_OK`. The standalone
+  compiler supports `requires x;` on Boolean inputs and `requires x > N;`
+  on bytes for a literal `N` below 255. You can also omit `requires`.
 - The production compiler defaults to `--backend c` for native builds.
   Use `--backend llvm` with Clang 15 or newer for scalar `bool` and
   signed or unsigned 8, 16, 32 and 64-bit integer functions without

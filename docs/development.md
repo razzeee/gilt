@@ -108,6 +108,15 @@ discovery must pass `test_native_backend_refusals`, `test_native_c_sharedlib`,
 `scripts/test_self_host.py`. The LLVM cases require Clang. These results
 cover only the tested revision and architecture.
 
+The Windows cross-build checks in `scripts/test_self_host.py` cover target
+selection and unsupported combinations in `test_windows_refusals`, console
+images in `test_windows_console` and the x86-64 import library and client in
+`test_windows_dll`. `test_windows_console_instructions` compares each code
+section with the assembly in `tests/windows_console`. Install `llvm-readobj`,
+Clang, `llvm-objcopy` and `lld-link` to run all four checks.
+Native Windows coverage still requires the matching Windows host
+and architecture.
+
 Full discovery must also pass the seventeen CLI version 2 cases listed under
 `additional_checks` in `scripts/retirement_inventory.py`. They cover builds,
 replay, protected review and publication, contract dependencies,

@@ -2452,8 +2452,8 @@ the Intel executable goes in `macos-x86_64/program`.
 
 ## Build a Windows console program
 
-The production compiler needs Z3 to verify the source. It writes a PE
-executable without a Windows SDK or linker. Use one `u64 -> u64` or
+Both compilers use Z3 to verify the source and write a PE executable
+without a Windows SDK or linker. Use one `u64 -> u64` or
 `u8 -> u8` function without `requires` that returns its argument or a
 literal.
 
@@ -2475,7 +2475,8 @@ $LASTEXITCODE
 
 The first call prints `18446744073709551615`. The second exceeds the
 `u64` range and exits with status 4. The build report records the source
-proof and marks execution as `not-run`. For multiple targets, find the
+proof and marks execution as `not-run`. With `gilt-driver`, build one
+Windows target per command. For multiple targets with `gilt`, find the
 executable under `windows-x86_64/program.exe` or `windows-arm64/program.exe`.
 On Windows ARM64, check for machine type `AA64` with `dumpbin /headers
 program.exe` before reporting a native run. Windows can also run x64
@@ -2483,10 +2484,12 @@ images under emulation.
 
 ## Link a Windows x86-64 DLL
 
-The production compiler uses LLVM for Windows DLLs. Install Clang 15 or
+Both compilers use LLVM for Windows DLLs. Install Clang 15 or
 newer and `lld-link` on the build host. You can export one `bool -> bool`
 or `u8 -> u8` function that returns its argument or a literal. The DLL
-checks `requires` on each call.
+checks `requires` on each call. With `gilt-driver`, omit `requires` or use
+`requires x;` for a Boolean input or `requires x > N;` for a byte input
+and a literal `N` below 255.
 
 ```sh
 echo 'fn flag(x: bool) -> bool requires x; ensures result; { x }' > flag.gilt

@@ -131,6 +131,7 @@ program {
     let object = 0;
     let archive = 0;
     let native = 0;
+    let win = 0;
     let all = 0;
     let web = 0;
     let wasm = 0;
@@ -218,6 +219,7 @@ program {
                         if arg_is(option,"--backend") && backend_arg == 0 { backend_arg = index+1; seen = 1; }
                         if arg_is(option,"--emit") && emit_arg == 0 { emit_arg = index+1; seen = 1; }
                         if index == target_arg {
+                            if arg_is(option,"windows-x86_64") || arg_is(option,"windows-arm64") { seen = 1; win = 1; }
                             if arg_is(option,"native") { seen = 1; native = 1; }
                             if arg_is(option,"all") { seen = 1; all = 1; }
                             if arg_is(option,"web") { seen = 1; web = 1; }
@@ -907,7 +909,8 @@ program {
         wasm = 1;
         if arg_is(42,"--out") { destination = 4; } else { destination = 6; }
     }
-    if ((build && arg(14) == 1) || runtime_modules) && dispatch && problem == 0 && (inspect_text || decode || fields || parse) == 0 {
+    if win && arg(14) == 1 && problem == 0 { print("dispatch response windows"); }
+    if ((build && arg(14) == 1 && win == 0) || runtime_modules) && dispatch && problem == 0 && (inspect_text || decode || fields || parse) == 0 {
         let refusal = arg_is(1,"refusal") || arg_is(1,"decodedTV") || arg_is(1,"fieldsTV") || arg_is(1,"textTV");
         let outside = arg_is(1,"refusal") && ok;
         if refusal { ok = 0; }

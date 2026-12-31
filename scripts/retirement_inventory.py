@@ -277,12 +277,24 @@ ADDITIONAL_CHECKS = {
         "test_versioned_proof_incomplete": "required",
         "test_versioned_exhaustive_scope": "required",
         "test_versioned_examples": "required",
+        "test_windows_console": "requires llvm-readobj",
+        "test_windows_console_instructions": "requires Clang and llvm-objcopy",
+        "test_windows_dll": "requires Clang, lld-link and llvm-readobj",
+        "test_windows_refusals": "required",
     },
 }
 
 
 LINUX_X86 = "platform.machine() == 'x86_64' and sys.platform == 'linux'"
 CHECK_DECORATORS = {
+    "requires Clang and llvm-objcopy": [
+        "unittest.skipUnless(shutil.which('clang') and shutil.which('llvm-objcopy'), 'requires Clang and llvm-objcopy')"
+    ],
+    "requires llvm-readobj": ["unittest.skipUnless(shutil.which('llvm-readobj'), 'requires llvm-readobj')"],
+    "requires Clang, lld-link and llvm-readobj": [
+        "unittest.skipUnless(all((shutil.which(tool) for tool in ('clang', 'lld-link', 'llvm-readobj'))), "
+        "'requires Clang, lld-link and llvm-readobj')"
+    ],
     "required": [],
     "requires Wasm tools": ["unittest.skipIf(MISSING, 'requires Wasm tools')"],
     "requires Linux x86-64": [f"unittest.skipUnless({LINUX_X86}, 'requires Linux x86-64')"],

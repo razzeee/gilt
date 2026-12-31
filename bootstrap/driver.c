@@ -597,6 +597,22 @@ static int external(char **args, int input, int output, unsigned timeout_ms, int
     return rc;
 }
 
+static int link_dll(const char *dest, int object, int dll, int library, int log) {
+    char products[PATH_MAX], dir[PATH_MAX];
+    if (*staging || prepare_products(dest, products) || !realpath(staging, dir)) return 1;
+    char path[PATH_MAX + 32], image[PATH_MAX + 32], imports[PATH_MAX + 32];
+    snprintf(path, sizeof path, "%s/program.obj", dir);
+    snprintf(image, sizeof image, "/out:%s/program.dll", dir);
+    snprintf(imports, sizeof imports, "/implib:%s/program.lib", dir);
+    if (write_file(path, -1, object)) return 1;
+    char *args[] = {"lld-link", "/dll", "/noentry", "/nodefaultlib", "/machine:x64",
+                    "/timestamp:0", image, imports, path, NULL};
+    int rc = external(args, object, log, 30000, -1, 0);
+    if (rc) return rc;
+    return load(image + strlen("/out:"), dll) || load(imports + strlen("/implib:"), library) ||
+           lseek(dll, 0, SEEK_END) <= 0 || lseek(library, 0, SEEK_END) <= 0;
+}
+
 static long long milliseconds(void) {
     struct timespec now;
     if (clock_gettime(CLOCK_MONOTONIC, &now)) fail("cannot read clock");
@@ -1141,6 +1157,9 @@ int main(int argc, char **argv) {
             if (pending) pending = pending->next;
             unlink(input);
             unlink(baseline);
+        } else if (sscanf(line, "linkDLL %31s %d", state, &index) == 2) {
+            if (index < 2 || index >= argc) fail("invalid DLL destination");
+            code = link_dll(argv[index], files[19], files[18], files[20], files[9]);
         } else if (sscanf(line, "publish %31s %d %n", state, &index, &offset) == 2) {
             if (index < 2 || index >= argc) fail("invalid destination");
             int inputs[buffers], n = 0;

@@ -218,6 +218,14 @@ The standalone formatter refuses files with comments.
 - `gilt build --list-targets` checks local tools. Verified builds need
   Z3 and sha256sum. Check generated code separately against independent
   expected results. A source proof covers the source contract only.
+- Cross-build one `u8` or `u64` identity or literal without `requires`
+  with `--target windows-arm64` or `--target windows-x86_64`. Run
+  `program.exe` on the matching Windows host with `0 VALUE` on stdin.
+- For a Windows x64 DLL, use `--target windows-x86_64 --emit sharedlib`
+  with Clang and `lld-link`. Export one `bool` or `u8` identity or literal.
+  Omit `requires` or use `requires x;` for a Boolean or `requires x > N;`
+  for a byte and a literal below 255. Link `program.lib` and place
+  `program.dll` beside the client. Check `gilt_abi_version() == 1`.
 - On Linux x86-64, use `--emit staticlib` for one or more functions
   that meet the direct object restrictions. Include `program.h` and
   link `libprogram.a` after the caller objects.
