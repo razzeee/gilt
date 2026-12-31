@@ -88,7 +88,8 @@ test formatting_uses_the_first_supported_position_encoding ... ok
         refusal, = dict(check_reference.cases())[name]
         with tempfile.TemporaryDirectory() as work:
             tool = Path(work) / "false-success"
-            tool.write_text("#!/bin/sh\necho '" + json.dumps(refusal.reference[1]) + "'\n")
+            success = check_reference.workflows.exhaustive_report([("text", "verified", 1, 1)], [])
+            tool.write_text("#!/bin/sh\necho '" + json.dumps(success) + "'\n")
             tool.chmod(0o700)
             with self.assertRaisesRegex(ValueError, "installed: .*expected exit 1, actual exit 0"):
                 check_reference.compare_cases(tool, tool, [(name, [refusal])])

@@ -182,6 +182,26 @@ def optional_bool_cases():
              "counterexample": {"x": {"case": case, "payload": payload}}}])
 
 
+def result_bool_cases():
+    line = "fn opt(x:Result<bool,bool>)->Result<bool,bool> {x}\n"
+    yield check(line, [("opt", "verified", 4, 4)], [])
+    prefix = "fn opt(x:Result<bool,bool>)->Result<bool,bool> ensures "
+    identity = ("match x {Ok(n)=>match result {Ok(v)=>n==v,Err(v)=>false},"
+                "Err(n)=>match result {Ok(v)=>false,Err(v)=>n==v}}")
+    contract = prefix + identity + "; "
+    yield check(contract + "{x}\n", [("opt", "verified", 4, 4)], [])
+    for body, admitted, case, payload in (
+        ("Err(false)", 1, "Ok", False),
+        ("Ok(false)", 2, "Ok", True),
+        ("match x {Ok(n)=>x,Err(n)=>Ok(n)}", 3, "Err", False),
+        ("match x {Ok(n)=>x,Err(n)=>Err(false)}", 4, "Err", True),
+    ):
+        yield check(contract + "{" + body + "}\n", [("opt", "failed", admitted, 4)], [
+            {"start": len(prefix), "end": len(prefix)+len(identity), "code": "postcondition",
+             "message": "postcondition of `opt` does not hold",
+             "counterexample": {"x": {"case": case, "payload": payload}}}])
+
+
 def exhaustive_cases():
 
     witnesses = []
@@ -220,14 +240,15 @@ def exhaustive_cases():
     source += "fn opt(x:Option<u8>)->Option<u8> {x}\n"
     functions.append(("opt", "verified", 257, 257))
     yield "check FILE --json (domains)", ("production", [
-        check(source, functions, diagnostics), *optional_byte_cases(), *optional_bool_cases()])
-    line = "fn opt(x:Result<bool,bool>)->Result<bool,bool> {x}\n"
+        check(source, functions, diagnostics), *optional_byte_cases(), *optional_bool_cases(), *result_bool_cases()])
+    line = "fn text(x:string)->string {x}\n"
     start = line.index("{")+1
+    unbounded = [("text", "inconclusive", 0, 2**64-1)]
+    message = "`text` has an unbounded string input; use `gilt samples` to run concrete examples"
     yield "unsupported exhaustive domain", ("rejections", [check(
-        line, [("opt", "inconclusive", 0, 4)], [
-            {"start": start, "end": start+1, "code": "unsupported-domain",
-             "message": "`opt` has an unsupported input; exhaustive check supports bool, u8, i8, u16, i16, Option<bool> and Option<u8> inputs"}],
-        reference=(0, exhaustive_report([("opt", "verified", 4, 4)], []), ""))])
+        line, unbounded, [dict(start=start, end=start+1, code="unsupported-domain", message=message)],
+        reference=(1, exhaustive_report(unbounded, [
+            dict(start=start, end=start+1, code="verification-limit", message=message)]), ""))])
 
 
 def project_cases():

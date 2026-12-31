@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 import unittest
 
-from scripts import suite_retirement
+from scripts import retirement_inventory, suite_retirement
 
 
 class Retirement(unittest.TestCase):
@@ -27,22 +27,28 @@ class Retirement(unittest.TestCase):
                 "proof_incomplete", "exhaustive_scope", "examples", "protected_dependencies",
                 "protected_induction", "compatible_review", "pinned_review", "pinned_bindings",
                 "pinned_constructor", "pinned_integer_types", "pinned_cycle", "pinned_induction")]
-        report = dict(profile="full", revision="selected", selection=[first, second, *linux, *cli], skips=[])
+        required = retirement_inventory.ADDITIONAL_CHECKS["scripts/test_self_host.py"]
+        selection = [f"test_self_host.SelfHost.{case}" for case in required]
+        for case in [first, second, *linux, *cli]:
+            self.assertIn(case, selection)
 
-        def discovery():
+        def discovery(cases, skips):
+            report = dict(profile="full", revision="selected", selection=cases, skips=skips)
             return suite_retirement.discovery(Path(__file__), "selected", None, lambda *_: (report, []))
 
-        self.assertEqual(discovery()["status"], "passed")
-        report["skips"] = [{"id": second, "reason": "requires Wasm tools"}]
-        self.assertEqual(discovery()["status"], "incomplete")
-        self.assertIn(second, discovery()["reason"])
-        report["skips"] = [{"id": linux[-1], "reason": "requires Linux x86-64 and Clang"}]
-        self.assertIn(linux[-1], discovery()["reason"])
-        report["skips"] = []
-        report["selection"].remove(cli[0])
-        self.assertIn(cli[0], discovery()["reason"])
-        report["selection"] = [second, *linux, *cli]
-        self.assertIn(first, discovery()["reason"])
+        self.assertEqual(discovery(selection, [])["status"], "passed")
+        reasons = {second: "requires Wasm tools", linux[-1]: "requires Linux x86-64 and Clang"}
+        for case in selection:
+            skip = {"id": case, "reason": reasons.get(case, "reviewed skip")}
+            for mode, cases, skips in (
+                ("missing", [name for name in selection if name != case], []),
+                ("duplicate", [*selection, case], []),
+                ("skipped", selection, [skip]),
+            ):
+                with self.subTest(case=case, mode=mode):
+                    result = discovery(cases, skips)
+                    self.assertEqual(result["status"], "incomplete")
+                    self.assertIn(case, result["reason"])
 
     def test_inventory_alone_cannot_qualify(self):
         with tempfile.TemporaryDirectory() as home:

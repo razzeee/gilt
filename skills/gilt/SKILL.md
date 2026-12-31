@@ -821,6 +821,9 @@ fixed when repairing an implementation. Try `gilt prove examples/tail.gilt`.
 `Option<u8>` has 257 inputs. Two optional bytes exceed the exhaustive
 limit. Use `gilt prove` for that domain. Counterexamples report `case` and
 `payload`, with `null` for `None`.
+Add the two payload counts for `Result`. Check every `Ok` before `Err`,
+with each payload in ascending order. `Result<bool,bool>` has four inputs:
+`Ok(false)`, `Ok(true)`, `Err(false)` and `Err(true)`.
 
 Native arguments and results use two decimal fields, tag then payload.
 JavaScript uses `[tag, payload]` with a numeric tag and the selected case's

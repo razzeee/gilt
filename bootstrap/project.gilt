@@ -32,7 +32,8 @@ program {
         }
     }
     let pins = arg_is(1,"pins");
-    let pack = arg_is(1,"tokens") || pins;
+    let domains = arg_is(1,"domain-tokens");
+    let pack = domains || arg_is(1,"tokens") || pins;
     let signatures = arg_is(1,"signatures");
     let format = arg_is(1,"documented");
     let lint = arg_is(1,"lint");
@@ -80,6 +81,8 @@ program {
         let tests = 0;
         let examples = 0;
         let exports = 0;
+        let layout = 0;
+        let payload = 0;
         let source_line = 1;
         lines(2) {
             let i = 0;
@@ -108,6 +111,18 @@ program {
                     i = i+1;
                 }
                 if pins { emit(10); }
+                if domains {
+                    let w = word[count];
+                    if payload {
+                        if w != 1651470188 && w != 30008 && w != 1652126821 && w != 504280020024 &&
+                           w != 7681588 && w != 129095685125684 && w != 44 && w != 62 { layout = 1; }
+                        if w == 62 { payload = 0; }
+                    }
+                    if count >= 2 && w == 60 && (word[count-2] == 58 || word[count-2] == 11582) &&
+                       (word[count-1] == 87344407998318 || word[count-1] == 90595682249844) {
+                        payload = 1;
+                    }
+                }
                 if word[count] == 1952805748 { tests = 1; }
                 if entries {
                     if word[count] == 1952805748 { examples = examples+1; }
@@ -169,6 +184,7 @@ program {
             source_line = source_line+1;
         }
         if pack && pins == 0 { emit(10); }
+        if layout { print("layout"); }
         if entries { emit(10); print(examples); }
         assert(signatures || count == tokens);
         if trusted { assert(tests); }
