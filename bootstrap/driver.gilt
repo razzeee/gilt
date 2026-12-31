@@ -129,6 +129,7 @@ program {
     let direct = 0;
     let llvm = 0;
     let mac = 0;
+    let arm = 0;
     let object = 0;
     let archive = 0;
     let native = 0;
@@ -220,6 +221,10 @@ program {
                         if arg_is(option,"--backend") && backend_arg == 0 { backend_arg = index+1; seen = 1; }
                         if arg_is(option,"--emit") && emit_arg == 0 { emit_arg = index+1; seen = 1; }
                         if index == target_arg {
+                            if arg_is(option,"linux-arm64") {
+                                if arm { problem = 1; reject = 3; }
+                                arm = 1; seen = 1;
+                            }
                             if arg_is(option,"macos-arm64") || arg_is(option,"macos-x86_64") {
                                 if mac { problem = 1; reject = 3; }
                                 mac = 1+arg_is(option,"macos-x86_64"); seen = 1;
@@ -274,6 +279,13 @@ program {
             if target_arg == 0 { native = 1; }
             if all && module == 0 { native = 1; }
             if all && (emit_arg == 0 || module) { web = 1; wasm = 1; }
+            if arm {
+                if backend_arg == 0 { direct = 1; }
+                if mac || win || native || all || web || wasm || module || validate || archive == 1 || direct == 0 {
+                    problem = 1; reject = 3;
+                }
+                native = 1;
+            }
             if mac {
                 if backend_arg == 0 { direct = object == 0; llvm = object; }
                 if win || native || all || web || wasm || module || validate ||
@@ -939,7 +951,13 @@ program {
         let decl = arg_is(1,"declaration");
         let built = arg_is(1,"compiled");
         if (object || llvm) && ok && mac == 0 {
-            if start_native && object {
+            if arm && start_native { write("run armTree 4 0 pure $2 $1 exhaustive a64 "); print(budgets[0]); }
+            if arg_is(1,"armTree") {
+                write("run interface 3 0 samples $0 $4 a64 "); write(budgets[0]);
+                if archive { write(" shared"); } else { write(" object"); }
+                emit(10);
+            }
+            if start_native && object && arm == 0 {
                 if direct {
                     write("run interface 3 0 pure $2 $1 ");
                     if archive { write("library"); } else { write("object"); }
@@ -955,7 +973,10 @@ program {
             if arg_is(1,"wrappers") { print("run cSource 4 0 elf 303 0 0 $17"); }
             if arg_is(1,"cSource") { print("extend compile 3 4"); }
             if decl && direct {
-                if archive == 2 { print("run objects 4 0 elf 0 $3 sharedlib"); }
+                if archive == 2 {
+                    if arm { print("run compiled 18 0 elf 0 $3 so"); }
+                    else { print("run objects 4 0 elf 0 $3 sharedlib"); }
+                }
                 else { if archive { print("run compiled 18 0 elf 0 $3 staticlib"); }
                 else { print("run compiled 18 0 elf 0 $3 object"); } }
             }
@@ -1001,7 +1022,12 @@ program {
             }
         }
         if direct && object == 0 && ok && mac == 0 {
-            if start_native { write("run lowered 3 0 pure $2 $1 direct 0 "); print(budgets[0]); }
+            if start_native {
+                if arm { write("run armEntry 3 0 pure $2 $1 linuxArm 0 "); }
+                else { write("run lowered 3 0 pure $2 $1 direct 0 "); }
+                print(budgets[0]);
+            }
+            if arg_is(1,"armEntry") { print("run compiled 18 0 elf 0 $3"); }
             let image = arg_is(1,"link");
             if arg_is(1,"lowered") {
                 let first = 1;
@@ -1064,12 +1090,12 @@ program {
                 print("-x c - -o @artifact");
             }
         }
-        if built && ok && object == 0 { print("execute startup 6 9 10 18 - @artifact"); }
+        if built && ok && object == 0 && arm == 0 { print("execute startup 6 9 10 18 - @artifact"); }
         if startup && ok && validate {
             write("inspect inspected 0 9 "); write(validation_ms);
             print(" 18 10 GILT_TRANSLATION_CHECKER gilt validate-translation @input @artifact");
         }
-        if ok && (arg_is(1,"macLinked") || (object && built) || (web_done && wasm == 0 && validate == 0) ||
+        if ok && (arg_is(1,"macLinked") || ((object || arm) && built) || (web_done && wasm == 0 && validate == 0) ||
                   wasm_ok || arg_is(1,"inspected")) {
             write("run components 12 10 @sha256sum gilt-driver driver compiler scan pure elf lower scalar.h scalar.mjs scalar.smt2 baseline native_io.c runtime.c project samples response report projects");
             if runtime_modules { write(" imperative"); }
@@ -1187,7 +1213,7 @@ program {
         if report && ok {
             if archive {
                 emit(34); write("targets"); emit(34); write(":["); emit(34);
-                if mac { write("macos-arm64"); } else { write("native"); }
+                if mac { write("macos-arm64"); } else { if arm { write("linux-arm64"); } else { write("native"); } }
                 emit(34); write("],");
             }
             emit(34); write("compiler_sha256"); emit(34); write(":"); emit(34);
@@ -1234,7 +1260,8 @@ program {
                         emit(34); emit(44);
                         emit(34); write("target"); emit(34); emit(58); emit(34);
                         if mac { if mac == 1 { write("macos-arm64"); } else { write("macos-x86_64"); } }
-                        else { if js { write("web"); } else { if is_wasm { write("wasm"); } else { write("native"); } } }
+                        else { if arm { write("linux-arm64"); }
+                        else { if js { write("web"); } else { if is_wasm { write("wasm"); } else { write("native"); } } } }
                         emit(34); emit(44);
                         emit(34); write("backend"); emit(34); emit(58); emit(34);
                         if js || is_wasm {
@@ -1259,8 +1286,14 @@ program {
                             if object { write("x86_64-linux-sysv-gilt-v1"); } else { write("x86_64-unknown-linux-gnu"); }
                         } else { if direct {
                             write("direct"); emit(34); emit(44);
-                            emit(34); write("abi"); emit(34); emit(58); emit(34); write("x86_64-linux");
-                            if object { write("-sysv-gilt-v1"); }
+                            emit(34); write("abi"); emit(34); emit(58); emit(34);
+                            if arm {
+                                write("aarch64-linux");
+                                if object { write("-aapcs64-gilt-v1"); }
+                            } else {
+                                write("x86_64-linux");
+                                if object { write("-sysv-gilt-v1"); }
+                            }
                         } else {
                             write("c");
                             if object {
@@ -1276,7 +1309,7 @@ program {
                         }
                         else {
                             emit(34); write("startup"); emit(34); emit(58); emit(34);
-                            if is_wasm || mac { write("not-run"); } else { write("passed"); }
+                            if is_wasm || mac || arm { write("not-run"); } else { write("passed"); }
                         }
                         emit(34); emit(44);
                         if validated {
@@ -1362,7 +1395,7 @@ program {
                 write("source proof: passed; certificate replay: ");
                 if required { write("passed"); } else { write("not-run"); }
                 if group == 0 && object == 0 {
-                    if wasm || mac { write("; startup: not-run"); } else { write("; startup: passed"); }
+                    if wasm || mac || arm { write("; startup: not-run"); } else { write("; startup: passed"); }
                 }
                 if validated { print("; execution: not-run; translation validation: passed (256 u8 inputs)"); }
                 else { print("; execution and translation validation: not-run"); }
@@ -1402,7 +1435,8 @@ program {
             let located = hi > lo && detail < saved && failure[detail] == 32;
             let hashing = arg_is(1,"components") || arg_is(1,"artifacts");
             let timed = (rejected && expired) || (hashing && (expired || arg_is(2,"142")));
-            let bad_body = located || arg_is(1,"macEntry") || arg_is(1,"macAssembly") || header || wasm_src || exports || decl || arg_is(1,"cSource") ||
+            let bad_body = located || arg_is(1,"armEntry") || arg_is(1,"armTree") ||
+                arg_is(1,"macEntry") || arg_is(1,"macAssembly") || header || wasm_src || exports || decl || arg_is(1,"cSource") ||
                 ((object || llvm) && arg_is(1,"emitted")) || (object && arg_is(1,"ir"));
             let excerpt[];
             let used = 0;
@@ -1438,12 +1472,12 @@ program {
                         emit(123); emit(34); write("target"); emit(34); emit(58); emit(34);
                         if target == 0 {
                             if mac { if mac == 1 { write("macos-arm64"); } else { write("macos-x86_64"); } }
-                            else { write("native"); }
+                            else { if arm { write("linux-arm64"); } else { write("native"); } }
                         }
                         if target == 1 { write("web"); }
                         if target == 2 { write("wasm"); }
                         emit(34); emit(44); emit(34); write("startup"); emit(34); emit(58); emit(34);
-                        if mac == 0 && target < 2 && object == 0 && (finished || in_wasm || (target == 0 && in_web)) { write("passed"); }
+                        if mac == 0 && arm == 0 && target < 2 && object == 0 && (finished || in_wasm || (target == 0 && in_web)) { write("passed"); }
                         else { if (target == 0 && startup) ||
                             (target == 1 && web_run && absent == 0) { write("failed"); }
                             else { write("not-run"); } }
@@ -1582,7 +1616,7 @@ program {
                     else { write(": unsupported web interface or body. Use bool or integers for general expressions. Option and Result payloads must be bool, u8 or u64"); }
                 }
             } else { if startup { write("native startup failed"); }
-            else { if direct && mac == 0 {
+            else { if direct && mac == 0 && arm == 0 {
                 write("direct build failed");
                 if archive == 2 && built { write(": check ld on PATH"); }
                 if header {
@@ -1597,14 +1631,16 @@ program {
                 }
             } else {
                 if bad_body {
-                    if mac {
+                    if arm && object {
+                        write("linux-arm64 requires a unary bool, u8 or u64 identity or literal. For u64 use only requires x > 0");
+                    } else { if mac || arm {
                         if direct { write("expected one unary u8 arithmetic function without requires"); }
                         else { write("expected one bool or u8 identity or literal with an optional boolean or lower bound precondition"); }
                     }
                     else {
                     if object && llvm { write("expected Option or Result identities or constructor matches without requires or decreases"); }
                     else { write("expected integer or bool functions"); }
-                    }
+                    } }
                 }
                 else { write("native build failed"); }
             } } } } } } } } }

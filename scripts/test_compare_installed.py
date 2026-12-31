@@ -378,6 +378,7 @@ gilt runtime SOURCE --emit sharedlib --out DIR
 Build options: [--target native|web|wasm|all]... [--emit exe|object|staticlib|sharedlib|module] [--backend c|direct|llvm] [--json]
 Select one macOS target: --target macos-arm64 or --target macos-x86_64 for direct executables, macos-arm64 for LLVM shared libraries.
 Windows: --target windows-x86_64|windows-arm64 --backend direct --emit exe
+Linux ARM64: --target linux-arm64 --backend direct --emit exe|object|sharedlib
 Windows DLL: --target windows-x86_64 --backend llvm --emit sharedlib
 Use --require-replay FILE [--replay-timeout-ms N] for a file or single-source project.
 Use --require-translation-validation [--translation-timeout-ms N] for native direct executables.

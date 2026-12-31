@@ -141,10 +141,14 @@ class Support(unittest.TestCase):
 
     def test_native_library_and_object_require_the_matching_header(self):
         for compiler, route, path in (("production", "native sharedlib llvm", "libprogram.so"),
+                                      ("installed", "linux-arm64 object direct", "program.o"),
+                                      ("installed", "linux-arm64 sharedlib direct", "libprogram.so"),
                                       ("installed", "native sharedlib direct", "libprogram.so"),
                                       ("installed", "native staticlib direct", "libprogram.a"),
                                       ("installed", "native object direct", "program.o")):
-            artifact = dict(target="native", backend=route.split()[-1], abi="x86_64-linux-sysv-gilt-v1",
+            target, _, backend = route.split()
+            abi = "aarch64-linux-aapcs64-gilt-v1" if target == "linux-arm64" else "x86_64-linux-sysv-gilt-v1"
+            artifact = dict(target=target, backend=backend, abi=abi,
                             path=path, execution="not-run", translation_validation="not-run",
                             certificate_replay="not-run")
             report = dict(source_proof={"status": "passed"}, executables_validated=False,
@@ -343,6 +347,9 @@ macos-x86_64 exe direct available clang, available ld64.lld
 macos-arm64 sharedlib llvm available clang, missing ld64.lld
 windows-x86_64 exe direct available x86_64-windows
 windows-arm64 exe direct available aarch64-windows
+linux-arm64 exe direct available aarch64-linux
+linux-arm64 object direct available aarch64-linux-aapcs64-gilt-v1
+linux-arm64 sharedlib direct available aarch64-linux-aapcs64-gilt-v1
 windows-x86_64 sharedlib llvm available clang, missing lld-link
 native module unsupported
 web module javascript available node

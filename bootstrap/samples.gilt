@@ -27,7 +27,8 @@ program {
     let certificate = arg_is(3,"certificate") || admission;
     let domains = arg_is(3,"domains");
     let decimal_witness = domains && arg(6);
-    let exhaustive = arg_is(3,"exhaustive") || file_tests || certificate || domains;
+    let a64 = arg_is(3,"a64");
+    let exhaustive = arg_is(3,"exhaustive") || file_tests || certificate || domains || a64;
     let mixed[];
     let tests[];
     let start[];
@@ -392,6 +393,11 @@ program {
     let input_case[];
     let saved_inputs = 0;
     let widest = 0;
+    let statuses[256];
+    if a64 {
+        assert(count && (count == 1 || arg_is(5,"shared")));
+        print(307); print(count); print(0);
+    }
     while passed < count {
         strings = literals;
         point_count = literal_points;
@@ -526,6 +532,9 @@ program {
                     minus[slot] = arg_minus[p];
                 }
                 p = p+1;
+            }
+            if a64 && bound[operand[test]] == maximum {
+                selected = 0; total = 1;
             }
             if admission { total = 1; }
             totals[test] = total;
@@ -1142,13 +1151,38 @@ program {
             write(" failed at bytes "); write(lo[test]); write(".."); print(hi[test]);
             assert(0);
         }
+        if a64 { statuses[iteration] = excluded*2; }
         iteration = iteration+1;
         if named && ok && selected && (project == 0 || arg_is(7,"list") == 0) {
             if value[test] { tests_passed = tests_passed+1; }
             else { issues[test] = 6; location[test] = test; }
         }
         if enumerate == 0 || issues[test] || iteration == totals[test] {
-            if exhaustive {
+            if a64 {
+                let wide = bound[operand[test]] == maximum;
+                assert(issues[test] == 0 && (wide || admitted[test]));
+                let r = test+1;
+                let j = 0;
+                while j < body[test] {
+                    if wide {
+                        assert(op[r] == 62 && next[r] == r+3 && op[r+1] == 1 && op[r+2] == 256 && operand[r+2] == 0);
+                    }
+                    r = next[r]; j = j+1;
+                }
+                print(16+boolean[test]+48*wide);
+                print(stop[test]-start[test]+1);
+                print((op[r] == 256)+2*(body[test] != 0)); print(operand[r]);
+                j = start[test];
+                while j < stop[test] { print(data[j]); print(0); j = j+1; }
+                if wide == 0 {
+                    j = 0;
+                    while j < 256 {
+                        if j < totals[test] { print(statuses[j]); } else { print(1); }
+                        j = j+1;
+                    }
+                }
+            }
+            if exhaustive && a64 == 0 {
                 if enumerate && issues[test] == 0 && admitted[test] == 0 { issues[test] = 2; }
                 if issues[test] {
                     failures = failures+1;
@@ -1321,7 +1355,8 @@ program {
         print("steps [");
         print("witness [");
     }
-    if (exhaustive && certificate == 0) || project {
+    if a64 { print("."); }
+    if (exhaustive && certificate == 0 && a64 == 0) || project {
         let json = 0;
         if domains {
             lines(5) { while prefix < length { name[prefix] = byte(prefix); prefix = prefix+1; } }

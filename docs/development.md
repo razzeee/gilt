@@ -113,6 +113,12 @@ limits and tagged matches. Run `test_linux_llvm_scalar_calls`,
 `test_linux_c_scalar_calls` and `test_linux_llvm_tagged_matches` in
 `scripts/test_self_host.py`. The LLVM cases require Clang.
 
+Run the six `test_linux_arm64_` cases in `scripts/test_self_host.py` with
+Clang and `readelf`. They check the executable, project build, object,
+shared library and rejected inputs. `test_linux_arm64_instructions`
+compares the executable code with `tests/linux_arm64.s`. These cross-build
+checks leave native execution and library calls on Linux ARM64 open.
+
 The Windows cross-build checks in `scripts/test_self_host.py` cover target
 selection and unsupported combinations in `test_windows_refusals`, console
 images in `test_windows_console` and the x86-64 import library and client in

@@ -678,6 +678,9 @@ program {
             print("wasm exe unsupported");
             print("windows-x86_64 exe direct available x86_64-windows");
             print("windows-arm64 exe direct available aarch64-windows");
+            print("linux-arm64 exe direct available aarch64-linux");
+            print("linux-arm64 object direct available aarch64-linux-aapcs64-gilt-v1");
+            print("linux-arm64 sharedlib direct available aarch64-linux-aapcs64-gilt-v1");
         }
     }
     if arg_is(1,"help") {
@@ -729,6 +732,7 @@ program {
         print("Build options: [--target native|web|wasm|all]... [--emit exe|object|staticlib|sharedlib|module] [--backend c|direct|llvm] [--json]");
         print("Select one macOS target: --target macos-arm64 or --target macos-x86_64 for direct executables, macos-arm64 for LLVM shared libraries.");
         print("Windows: --target windows-x86_64|windows-arm64 --backend direct --emit exe");
+        print("Linux ARM64: --target linux-arm64 --backend direct --emit exe|object|sharedlib");
         print("Windows DLL: --target windows-x86_64 --backend llvm --emit sharedlib");
         print("Use --require-replay FILE [--replay-timeout-ms N] for a file or single-source project.");
         print("Use --require-translation-validation [--translation-timeout-ms N] for native direct executables.");
@@ -961,6 +965,11 @@ program {
             print("  requires for `--target macos-arm64` or `--target macos-x86_64`. For an");
             print("  Apple silicon dylib use `--target macos-arm64 --emit sharedlib --backend llvm`");
             print("  with one bool or u8 identity or literal. Run each artifact on its target Mac.");
+            print("- Use `--target linux-arm64` alone for one unary `u8` arithmetic function");
+            print("  without `requires`. For `--emit object`, return the `bool`, `u8` or `u64`");
+            print("  argument or a literal of the same type. For `u64`, omit `requires` or use");
+            print("  `requires x > 0;`. Use `--emit sharedlib` for multiple such functions.");
+            print("  Check `gilt_abi_version() == 1` before calling `gilt_v1_*` on Linux ARM64.");
             print("- Cross-build one `u8` or `u64` identity or literal without `requires`");
             print("  with `--target windows-arm64` or `--target windows-x86_64`. Run");
             print("  `program.exe` on the matching Windows host with `0 VALUE` on stdin.");

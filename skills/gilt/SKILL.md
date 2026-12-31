@@ -1867,7 +1867,13 @@ Runtime checks remain.
   the native executable, including `--target all --emit exe`. For a macOS
   cross-build, select one explicit macOS target and install Clang and
   `ld64.lld`. The standalone driver skips startup on the build host.
-  Select Windows targets individually on the standalone compiler.
+  Select Linux ARM64 and Windows targets individually on the standalone compiler.
+- The standalone compiler also cross-builds `--target linux-arm64`. Use
+  one unary `u8` arithmetic function without `requires` for an executable.
+  For `--emit object`, return the `bool`, `u8` or `u64` argument or a literal
+  of the same type. For `u64`, omit `requires` or use `requires x > 0;`.
+  Use `--emit sharedlib` for multiple such functions. Check the executable
+  and library consumers on a Linux ARM64 host.
 - The production compiler writes executables directly with `--target linux-arm64`,
   `--target macos-arm64` or `--target macos-x86_64`. The macOS executable
   has an ad hoc signature. Check it with `codesign --verify --strict program`

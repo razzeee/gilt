@@ -2401,6 +2401,18 @@ before Wasm can interpret its bits as the maximum `u64`.
 
 ## Run a Linux ARM64 executable
 
+The standalone compiler can cross-build a single Linux ARM64 target.
+With Z3 and `sha256sum` on the build host, run:
+
+```sh
+echo 'fn invert(x:u8)->u8 ensures result+x==255; {255-x}' > invert.gilt
+gilt-driver build invert.gilt --baseline tests/invert-reviewed.gilt \
+  --target linux-arm64 --out arm-cross
+```
+
+The compiler skips startup on the build host. On Linux ARM64,
+`printf '0 42\n' | arm-cross/program` should print `213`.
+
 The production compiler can write an ARM64 ELF executable without a cross
 toolchain. It needs Z3 to prove the source. Use one function that takes and
 returns a `u8`. Its body can use the argument, byte literals and arithmetic
@@ -5213,6 +5225,12 @@ output unchanged. Use booleans, `u8`, `u64`, records and variants
 of 1 to 1024 words. Omit contracts, generics, recursion and `--verify`.
 
 ## Call a Linux ARM64 library
+
+With the standalone compiler, select `--target linux-arm64` alone and
+use `--emit object` or `--emit sharedlib`. Each function takes a single
+`bool`, `u8` or `u64` and returns the argument or a literal of the same
+type. Use a separate reviewed source as the baseline. The compiler emits
+the library and header without running the client.
 
 The production compiler writes `program.h` and either `program.o` for one
 function or `libprogram.so` for one or more functions. Both use AAPCS64

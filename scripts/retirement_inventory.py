@@ -289,12 +289,19 @@ ADDITIONAL_CHECKS = {
         "test_macos_project": "requires macOS cross tools",
         "test_macos_direct_executables": "requires macOS cross tools",
         "test_macos_llvm_dylib": "requires macOS cross tools",
+        "test_linux_arm64_executable": "required",
+        "test_linux_arm64_instructions": "requires Clang",
+        "test_linux_arm64_object": "required",
+        "test_linux_arm64_sharedlib": "required",
+        "test_linux_arm64_refusals": "required",
+        "test_linux_arm64_project": "required",
     },
 }
 
 
 LINUX_X86 = "platform.machine() == 'x86_64' and sys.platform == 'linux'"
 CHECK_DECORATORS = {
+    "requires Clang": ["unittest.skipUnless(shutil.which('clang'), 'requires Clang')"],
     "requires Clang and llvm-objcopy": [
         "unittest.skipUnless(shutil.which('clang') and shutil.which('llvm-objcopy'), 'requires Clang and llvm-objcopy')"
     ],
