@@ -275,7 +275,14 @@
     },
     {
       "before": "9edc93052f5c9c2d0b4533791bd273565e4f6fa6861ac08d57530ba2febe60be",
-      "after": "73ee10b9a472e427a8f4169bc4cb59007b2f63a459a5737e355dbb68fdbfb855",
+      "after": "f3760cc5cf997353734c3fd16c9c73e90a51ae533e8b067152ada2663ea26735",
+      "kind": "compatibility",
+      "need": "Report verification-limit for unbounded string inputs. Keep exhaustive checks inconclusive with zero admitted inputs.",
+      "test": "scripts/test_self_host.py:test_exhaustive_unbounded_string"
+    },
+    {
+      "before": "f3760cc5cf997353734c3fd16c9c73e90a51ae533e8b067152ada2663ea26735",
+      "after": "2e0ee053ad3fe834332d1bc143096ceb0a616581cf18fc9cdfc60d20c41a879a",
       "kind": "compatibility",
       "need": "Serialize exhaustive counterexample integers as decimal strings in CLI v2 JSON and JSONL, including nested fields and payloads. Keep the original file check numeric.",
       "test": "scripts/test_self_host.py:test_exhaustive_decimal_witnesses"

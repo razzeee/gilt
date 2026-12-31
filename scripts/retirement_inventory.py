@@ -257,6 +257,7 @@ ADDITIONAL_CHECKS = {
         "test_exhaustive_result_order": "required",
         "test_exhaustive_decimal_witnesses": "required",
         "test_exhaustive_result_limit": "required",
+        "test_exhaustive_unbounded_string": "required",
         "test_named_exhaustive_callee_precondition": "required",
         "test_named_modular_contracts": "required",
         "test_modular_blocked_callers": "required",

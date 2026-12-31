@@ -360,7 +360,7 @@ program {
     }
     let passed = 0;
     let totals[];
-    let unsupported[];
+    let unbounded[];
     let admitted[];
     let issues[];
     let location[];
@@ -422,7 +422,7 @@ program {
                     if second[p] { radix = radix+second[p]+1; }
                 }
                 if param_type[p] { radix = domain[param_type[p]]; }
-                if second[p] == 4 { unsupported[test] = 1; }
+                if second[p] == 4 { unbounded[test] = 1; }
                 if radix == 0 || total > maximum/radix {
                     total = maximum;
                 } else {
@@ -531,7 +531,7 @@ program {
             totals[test] = total;
             stepped[test] = 0;
             replay[test] = 0;
-            if unsupported[test] || total > 65536 { selected = 0; issues[test] = 1; }
+            if unbounded[test] || total > 65536 { selected = 0; issues[test] = 1; }
         }
         let length_id = prefix;
         if project {
@@ -1448,9 +1448,7 @@ program {
                     if domains { write("domain error "); } else { if exhaustive { write("error["); } }
                 }
                 emitted = 1;
-                if issue == 1 {
-                    if unsupported[id] { write("unsupported-domain"); } else { write("verification-limit"); }
-                }
+                if issue == 1 { write("verification-limit"); }
                 if issue == 2 { write("vacuous-contract"); }
                 if issue == 3 { write("postcondition"); }
                 if issue == 4 { write("precondition"); }
@@ -1527,7 +1525,7 @@ program {
                     while i < stop[name_id] { emit(data[i]); i = i+1; }
                     emit(96);
                     if issue == 1 {
-                        if unsupported[id] { write(" has an unbounded string input; use `gilt samples` to run concrete examples"); }
+                        if unbounded[id] { write(" has an unbounded string input; use `gilt samples` to run concrete examples"); }
                         else { write(" exceeds the 65536-input exhaustive verification limit; use `gilt prove` for symbolic verification"); }
                     }
                     if issue == 2 { write(" admits no inputs; refusing vacuous verification"); }

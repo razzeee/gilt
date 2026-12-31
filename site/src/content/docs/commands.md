@@ -515,7 +515,7 @@ one Unicode scalar and four UTF-8 bytes. The zero adds one to both counts.
 The joined label starts with `x`. The slice skips it and keeps the next
 two scalars. A slice at the end can take zero scalars.
 `gilt exhaustive label.gilt` exits with status 3 because the set of possible
-strings is unbounded.
+strings is unbounded. It reports `verification-limit` and admits no inputs.
 
 To copy a label through Wasm, save `fn copy(s: string) -> string { s }`
 as `copy.gilt`. Review the baseline before building.
