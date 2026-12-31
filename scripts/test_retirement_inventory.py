@@ -75,7 +75,11 @@ class Production(unittest.TestCase):
     def test_upstream_cases_are_additive_and_require_the_default_target(self):
         report = scope.inventory()
         cases = report["additional_checks"]
-        self.assertEqual(sum(map(len, cases.values())), 44)
+        self.assertEqual(sum(map(len, cases.values())), 49)
+        for name in ("test_stage_compacts_long_variable_names", "test_macos_targets"):
+            self.assertEqual(cases["scripts/test_self_host.py"][name], "required")
+        for name in ("project", "direct_executables", "llvm_dylib"):
+            self.assertEqual(cases["scripts/test_self_host.py"][f"test_macos_{name}"], "requires macOS cross tools")
         self.assertEqual(cases["scripts/test_self_host.py"]["test_exhaustive_optional_bool_identity"], "required")
         for name in ("result_bool_identity", "composite_domains", "result_order", "result_limit",
                      "unbounded_string", "decimal_witnesses"):

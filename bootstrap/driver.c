@@ -597,6 +597,39 @@ static int external(char **args, int input, int output, unsigned timeout_ms, int
     return rc;
 }
 
+static int link_macho(char **args, int input, int output, int request, int cpu, int kind) {
+    const char *base = getenv("TMPDIR");
+    char tmp[PATH_MAX], stub[PATH_MAX], image[PATH_MAX];
+    if (snprintf(tmp, sizeof tmp, "%s/gilt.XXXXXX", base && *base ? base : "/tmp") >= (int)sizeof tmp ||
+        !mkdtemp(tmp)) return 1;
+    int rc = 1;
+    if (snprintf(stub, sizeof stub, "%s/libSystem.tbd", tmp) >= (int)sizeof stub ||
+        snprintf(image, sizeof image, "%s/program", tmp) >= (int)sizeof image) goto cleanup;
+    int fd = open(stub, O_CREAT | O_EXCL | O_WRONLY, 0600);
+    if (fd < 0) goto cleanup;
+    int failed = copy(request, fd);
+    if (close(fd) || failed) goto cleanup;
+    for (int i = 0; args[i]; i++) {
+        if (!strcmp(args[i], "@stub")) args[i] = stub;
+        if (!strcmp(args[i], "@image")) args[i] = image;
+    }
+    rc = external(args, input, output, 30000, -1, 0);
+    if (rc) goto cleanup;
+    fd = open(image, O_RDONLY | O_NOFOLLOW);
+    unsigned char header[32];
+    unsigned char expected[] = {0xcf, 0xfa, 0xed, 0xfe, cpu, 0, 0, 1, cpu == 7 ? 3 : 0, 0, 0, 0, kind, 0, 0, 0};
+    rc = fd < 0 || pread(fd, header, sizeof header, 0) != sizeof header;
+    if (!rc) {
+        header[11] &= 0x7f;
+        rc = memcmp(header, expected, sizeof expected) || ftruncate(output, 0) ||
+             lseek(output, 0, SEEK_SET) < 0 || copy(fd, output);
+    }
+    if (fd >= 0) close(fd);
+cleanup:
+    nftw(tmp, remove_entry, 8, FTW_DEPTH | FTW_PHYS);
+    return rc;
+}
+
 static long long milliseconds(void) {
     struct timespec now;
     if (clock_gettime(CLOCK_MONOTONIC, &now)) fail("cannot read clock");
@@ -1003,7 +1036,7 @@ int main(int argc, char **argv) {
             if (copy(request, code && !report ? STDERR_FILENO : STDOUT_FILENO)) fail("write failed");
             return code;
         }
-        int index, other, offset, artifact = -1, inspection_path = -1;
+        int index, other, offset, artifact = -1, inspection_path = -1, cpu, kind;
         size_t limit, end;
         char variable[64];
         int regular = sscanf(line, "regular %31s", state) == 1;
@@ -1154,7 +1187,9 @@ int main(int argc, char **argv) {
                 n++;
             }
             code = publish(argv[index], inputs, names, n);
-        } else if (sscanf(line, "produce %31s %d %d %u %63s %n", state,
+        } else if (sscanf(line, "macho %31s %d %d %d %d %63s %n", state, &index, &other,
+                          &cpu, &kind, name, &offset) == 6 ||
+                   sscanf(line, "produce %31s %d %d %u %63s %n", state,
                           &index, &other, &timeout, name, &offset) == 5 ||
                    sscanf(line, "inspect %31s %d %d %u %d %d %63s %n", state, &index, &other,
                           &timeout, &artifact, &inspection_path, name, &offset) == 7 ||
@@ -1165,11 +1200,11 @@ int main(int argc, char **argv) {
             if (index < 0 || index >= buffers || other < 0 || other >= buffers || index == other ||
                 artifact < -1 || artifact >= buffers || ftruncate(files[other], 0) ||
                 lseek(files[other], 0, SEEK_SET) < 0) fail("invalid external command");
-            char *args[16] = {0};
-            char values[16][PATH_MAX + 80];
+            char *args[20] = {0};
+            char values[20][PATH_MAX + 80];
             int i = 0;
             for (char *s = strtok(line + offset, " "); s; s = strtok(NULL, " ")) {
-                if (i == 15) fail("too many arguments");
+                if (i == 19) fail("too many arguments");
                 if (!strcmp(s, "@input")) s = input_path;
                 else if (!strcmp(s, "@artifact") && artifact >= 0) s = artifact_path;
                 else if (*s == '$') {
@@ -1188,7 +1223,9 @@ int main(int argc, char **argv) {
             if (!i) fail("missing command");
             char *tool = strcmp(name, "-") ? getenv(name) : NULL;
             if (tool && *tool) args[0] = tool;
-            if (line[0] == 'i') {
+            if (line[0] == 'm') {
+                code = link_macho(args, files[index], files[other], request, cpu, kind);
+            } else if (line[0] == 'i') {
                 if (artifact < 0 || inspection_path < 0 || inspection_path >= buffers ||
                     inspection_path == index || inspection_path == other || inspection_path == artifact)
                     fail("invalid inspection buffers");

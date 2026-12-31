@@ -218,6 +218,10 @@ The standalone formatter refuses files with comments.
 - `gilt build --list-targets` checks local tools. Verified builds need
   Z3 and sha256sum. Check generated code separately against independent
   expected results. A source proof covers the source contract only.
+- With Clang and ld64.lld, build one unary u8 arithmetic function without
+  requires for `--target macos-arm64` or `--target macos-x86_64`. For an
+  Apple silicon dylib use `--target macos-arm64 --emit sharedlib --backend llvm`
+  with one bool or u8 identity or literal. Run each artifact on its target Mac.
 - On Linux x86-64, use `--emit staticlib` for one or more functions
   that meet the direct object restrictions. Include `program.h` and
   link `libprogram.a` after the caller objects.

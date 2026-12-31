@@ -1864,7 +1864,9 @@ Runtime checks remain.
   publishes the directory only after every selected target succeeds.
   Standalone builds require a new directory. Check `build --list-targets`
   for missing host utilities. The standalone `--backend direct` accepts
-  only the native executable, including `--target all --emit exe`.
+  the native executable, including `--target all --emit exe`. For a macOS
+  cross-build, select one explicit macOS target and install Clang and
+  `ld64.lld`. The standalone driver skips startup on the build host.
 - The production compiler writes executables directly with `--target linux-arm64`,
   `--target macos-arm64` or `--target macos-x86_64`. The macOS executable
   has an ad hoc signature. Check it with `codesign --verify --strict program`
@@ -1878,8 +1880,9 @@ Runtime checks remain.
   argument or a literal. Run `program.exe` on Windows with `0 VALUE`
   on standard input. A cross-build leaves execution marked `not-run`.
 - For an Apple silicon dylib, use `--target macos-arm64 --emit sharedlib`
-  with the production compiler, Clang 15 or newer and `ld64.lld`. LLVM
-  supports one `bool -> bool` or `u8 -> u8` identity or constant function.
+  with Clang 15 or newer and `ld64.lld`. The standalone driver accepts
+  `requires x` on a Boolean input or `requires x > N` on a byte input.
+  LLVM supports one `bool -> bool` or `u8 -> u8` identity or constant function.
   Include `program.h`, load `libprogram.dylib` and check that
   `gilt_abi_version()` returns 1 before calling `gilt_v1_NAME`.
 - For a Windows x64 DLL, use `--target windows-x86_64 --emit sharedlib`

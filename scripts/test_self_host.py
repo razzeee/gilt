@@ -23,6 +23,7 @@ MAX = 2**64 - 1
 MISSING = [tool for tool in ("clang", "wasm-ld") if not shutil.which(tool)]
 NATIVE_WEB = ("--target", "native", "--target", "web")
 TARGETS = NATIVE_WEB if MISSING else ("--target", "all")
+MAC_TOOLS = ("clang", "ld64.lld", "llvm-nm", "llvm-objdump")
 
 
 def run(*args, **kwargs):
@@ -44,6 +45,174 @@ def check_stage(stage):
 
 
 class SelfHost(BrowserCases, PackageRelease, unittest.TestCase):
+    def test_stage_compacts_long_variable_names(self):
+        long_name = "input_" + "a" * 64
+        self.source.write_text(
+            f"program {{ let {long_name} = 7; let {long_name}b = 3; let v0 = 0;\n"
+            + f"v0 = v0 + {long_name} - {long_name}b;\n" * 500
+            + 'print("v0"); print(v0); }')
+        self.assertGreater(self.source.stat().st_size, 65536)
+        compact = run(self.tool.parent / "project", "compact-stage", self.source, check=True).stdout
+        self.assertLess(len(compact), 65536)
+        self.source.write_text(compact)
+        output = run(self.tool.parent / "compiler", self.source, "c", check=True).stdout
+        run("gcc", "-include", self.tool.parent / "runtime.c", "-x", "c", "-", "-o", self.out,
+            input=output, check=True)
+        self.assertEqual(run(self.out, check=True).stdout, "v0\n2000\n")
+
+    @unittest.skipUnless(all(map(shutil.which, MAC_TOOLS)), "requires macOS cross tools")
+    def test_macos_project(self):
+        run(self.tool, "init", cwd=self.work, check=True)
+        name = "src/main.gilt"
+        (self.work / name).write_bytes((ROOT / "tests/invert-reviewed.gilt").read_bytes())
+        run(self.tool, "baseline", name, "--out", "review.json", cwd=self.work, check=True)
+        baseline = json.loads((self.work / "review.json").read_text())
+        (self.work / "contracts.json").write_text(json.dumps({name: baseline}))
+        args = (self.tool, "--cli-version", "2", "build", ".", "--target", "macos-arm64",
+                "--out", self.out, "--jsonl")
+        result = run(*args, cwd=self.work, check=True)
+        events = [json.loads(line) for line in result.stdout.splitlines()]
+        artifact, = [e["result"] for e in events if e.get("result", {}).get("phase") == "artifact"]
+        self.assertEqual(artifact["target"], "macos-arm64")
+        self.out /= name
+        self.check_macho("program", 12, 2)
+
+    @unittest.skipUnless(all(map(shutil.which, MAC_TOOLS)), "requires macOS cross tools")
+    def test_macos_direct_executables(self):
+        self.trusted.write_bytes((ROOT / "tests/invert-reviewed.gilt").read_bytes())
+        self.source.write_text("fn invert(x:u8)->u8 ensures result+x==255; {255-x}")
+        for target, cpu, abi, instruction in (
+                ("macos-x86_64", 7, "x86_64-apple-darwin", "syscall"),
+                ("macos-arm64", 12, "aarch64-apple-darwin", "svc")):
+            with self.subTest(target=target):
+                self.out = self.work / target
+                args = (self.tool, "build", self.source, "--baseline", self.trusted, "--target",
+                        target, "--backend", "direct", "--emit", "exe", "--out", self.out, "--json")
+                report = json.loads(run(*args, check=True).stdout)
+                self.assertEqual(report["source_proof"]["status"], "passed")
+                artifact, = report["artifacts"]
+                self.check_macos_artifact(artifact, target, "direct", abi)
+                self.assertEqual(artifact["startup"], "not-run")
+                self.check_macho("program", cpu, 2)
+                dump = run("llvm-objdump", "-d", self.out / "program", check=True).stdout
+                self.assertIn(instruction, dump)
+                self.assertIn("<_main>", dump)
+                if cpu == 7:
+                    self.assertRegex(dump, r"movabsq\s+\$(0xff|255), %rax")
+                    self.assertRegex(dump, r"subq\s+%rcx, %rax")
+                else:
+                    self.assertRegex(dump, r"mov\s+x3, #(0xff|255)")
+                    self.assertRegex(dump, r"sub\s+x3, x9, x3")
+        self.source.write_text("fn invert(x:u8)->u8 ensures result+x==255; {x}")
+        failed = run(*args[:-2], self.work / "failed", "--json")
+        self.assertEqual(failed.returncode, 1, failed)
+        self.assertFalse((self.work / "failed").exists())
+
+    @unittest.skipUnless(all(map(shutil.which, MAC_TOOLS)), "requires macOS cross tools")
+    def test_macos_llvm_dylib(self):
+        source = "fn flag(x:bool)->bool requires x; ensures result; {x}"
+        self.trusted.write_text(source)
+        self.source.write_text(source)
+        args = (self.tool, "build", self.source, "--baseline", self.trusted, "--target",
+                "macos-arm64", "--backend", "llvm", "--emit", "sharedlib", "--out", self.out, "--json")
+        report = json.loads(run(*args, check=True).stdout)
+        self.assertEqual(report["source_proof"]["status"], "passed")
+        self.assertEqual([a["path"] for a in report["artifacts"]], ["libprogram.dylib", "program.h"])
+        for artifact in report["artifacts"]:
+            self.check_macos_artifact(artifact, "macos-arm64", "llvm", "aarch64-apple-darwin-gilt-v1")
+        run("clang", "--target=arm64-apple-macos11", "-Werror=override-module", "-c",
+            "program.ll", "-o", "rebuilt.o", cwd=self.out, check=True)
+        for path, kind in (("rebuilt.o", 1), ("libprogram.dylib", 6)):
+            self.check_macho(path, 12, kind)
+            symbols = run("llvm-nm", "-gUj", self.out / path, check=True).stdout.split()
+            self.assertEqual(sorted(symbols), ["_gilt_abi_version", "_gilt_v1_flag"])
+        client = """#include "program.h"
+int call(uint8_t x, uint8_t *out) {
+    return gilt_abi_version() == 1 ? gilt_v1_flag(x, out) : -1;
+}
+"""
+        run("clang", "--target=arm64-apple-macos11", "-ffreestanding", "-Werror", "-c",
+            "-x", "c", "-", "-o", "client.o", cwd=self.out, input=client, check=True)
+        run("ld64.lld", "-arch", "arm64", "-platform_version", "macos", "11.0", "11.0",
+            "-fixup_chains", "-dylib", "client.o", "libprogram.dylib", "-o", "client.dylib",
+            cwd=self.out, check=True)
+        self.check_macho("client.dylib", 12, 6)
+        default = self.work / "default"
+        selected = run(*args[:7], "--emit", "sharedlib", "--out", default, "--json", check=True)
+        self.assertEqual(json.loads(selected.stdout)["artifacts"][0]["backend"], "llvm")
+        self.assertEqual((default / "program.ll").read_bytes(), (self.out / "program.ll").read_bytes())
+        bin_dir = self.work / "bin"
+        bin_dir.mkdir()
+        (bin_dir / "clang").symlink_to(shutil.which("clang"))
+        env = dict(os.environ, PATH=str(bin_dir), GILT_Z3=shutil.which(os.environ.get("GILT_Z3", "z3")))
+        rejected = self.work / "rejected"
+        result = run(*args[:-2], rejected, "--json", env=env)
+        self.assertEqual(result.returncode, 2, result)
+        self.assertIn("missing ld64.lld", json.loads(result.stdout)["error"])
+        self.assertFalse(rejected.exists())
+        linker = bin_dir / "ld64.lld"
+        linker.write_text('#!/bin/sh\nfor output do :; done\n/bin/cp "$OBJECT" "$output"\n')
+        linker.chmod(0o700)
+        result = run(*args[:-2], rejected, "--json", env=env | {"OBJECT": str(self.out / "rebuilt.o")})
+        self.assertEqual(result.returncode, 2, result)
+        self.assertIn("invalid Mach-O image", json.loads(result.stdout)["error"])
+        self.assertFalse(rejected.exists())
+
+    def check_macos_artifact(self, artifact, target, backend, abi):
+        self.assertEqual((artifact["target"], artifact["backend"], artifact["abi"]), (target, backend, abi))
+        self.assertEqual((artifact["execution"], artifact["translation_validation"]), ("not-run", "not-run"))
+        data = (self.out / artifact["path"]).read_bytes()
+        self.assertEqual(artifact["sha256"], hashlib.sha256(data).hexdigest())
+
+    def check_macho(self, name, cpu, kind):
+        path = self.out / name
+        image = path.read_bytes()
+        self.assertEqual(image[:8], b"\xcf\xfa\xed\xfe" + bytes([cpu, 0, 0, 1]))
+        self.assertEqual(int.from_bytes(image[12:16], "little"), kind)
+        dump = run("llvm-objdump", "--macho", "--private-headers", path, check=True).stdout
+        self.assertIn("sectname __text", dump)
+        self.assertIn("platform macos", dump.lower())
+        if kind != 1 and name != "client.dylib":
+            self.assertIn("/usr/lib/libSystem.B.dylib", dump)
+
+    def test_macos_targets(self):
+        listing = run(self.tool, "build", "--list-targets", check=True).stdout
+        for combination in ("macos-arm64 exe direct", "macos-x86_64 exe direct",
+                            "macos-arm64 sharedlib llvm"):
+            self.assertIn(combination, listing)
+        for target, backend, emit in (
+                ("macos-arm64", "direct", "staticlib"), ("macos-x86_64", "llvm", "sharedlib"),
+                ("macos-arm64", "direct", "sharedlib"), ("macos-arm64", "llvm", "exe"),
+                ("macos-x86_64", "c", "exe"), ("macos-arm64", "direct", "object")):
+            result = run(self.tool, "build", self.source, "--baseline", self.trusted,
+                         "--target", target, "--backend", backend, "--emit", emit,
+                         "--out", self.out, "--json")
+            self.assertEqual(result.returncode, 2, result)
+            self.assertEqual(json.loads(result.stdout)["diagnostics"][0]["code"], "unsupported-target")
+            self.assertFalse(self.out.exists())
+        env = dict(os.environ, PATH=str(self.work), GILT_Z3=shutil.which(os.environ.get("GILT_Z3", "z3")))
+        listing = run(self.tool, "build", "--list-targets", env=env, check=True).stdout
+        self.assertIn("macos-arm64 sharedlib llvm missing clang, missing ld64.lld", listing)
+        self.trusted.write_bytes((ROOT / "tests/invert-reviewed.gilt").read_bytes())
+        self.source.write_bytes(self.trusted.read_bytes())
+        args = (self.tool, "build", self.source, "--baseline", self.trusted, "--target",
+                "macos-x86_64", "--out", self.out, "--json")
+        failed = run(*args, env=env)
+        self.assertEqual(failed.returncode, 2, failed)
+        self.assertIn("missing clang", json.loads(failed.stdout)["error"])
+        self.assertFalse(self.out.exists())
+        for emit, source in (
+                ("exe", "fn echo(x:u8)->u8 requires x>0; ensures result==x; {x}"),
+                ("exe", "fn flag(x:bool)->bool ensures result==x; {x}"),
+                ("sharedlib", "fn maybe(x:Option<u8>)->Option<u8> {x}"),
+                ("sharedlib", "fn invert(x:u8)->u8 ensures result+x==255; {255-x}")):
+            self.source.write_text(source)
+            self.trusted.write_text(source)
+            result = run(*args[:6], "macos-arm64", "--emit", emit, "--out", self.out, "--json")
+            self.assertEqual(result.returncode, 2, result)
+            self.assertEqual(json.loads(result.stdout)["code"], "unsupported-backend")
+            self.assertFalse(self.out.exists())
+
     @unittest.skipUnless(platform.machine() == "x86_64" and sys.platform == "linux", "requires Linux x86-64")
     def test_native_backend_refusals(self):
         for backend, emit, source in (

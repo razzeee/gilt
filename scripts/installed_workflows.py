@@ -468,6 +468,11 @@ def command_cases(producer):
         if text.count(emits) != 1:
             return False
         text = text.replace(emits, "[--emit exe|object|module] [--backend c|direct]")
+        mac = ("Select one macOS target: --target macos-arm64 or --target macos-x86_64 for direct "
+               "executables, macos-arm64 for LLVM shared libraries.\n")
+        if text.count(mac) != 1:
+            return False
+        text = text.replace(mac, "")
         modules = "gilt runtime SOURCE --emit module --out DIR\ngilt runtime SOURCE --emit sharedlib --out DIR\n"
         if text.count(modules) != 1:
             return False
@@ -508,6 +513,9 @@ native sharedlib direct missing ld
 native exe llvm missing clang, missing ld.bfd
 native sharedlib llvm missing clang, missing ld.bfd
 native sharedlib c missing missing-cc
+macos-arm64 exe direct missing clang, missing ld64.lld
+macos-x86_64 exe direct missing clang, missing ld64.lld
+macos-arm64 sharedlib llvm missing clang, missing ld64.lld
 wasm exe unsupported
 """
     production = """verification missing missing-z3

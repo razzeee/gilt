@@ -2422,6 +2422,19 @@ with the artifact digest when reporting the run.
 
 ## Run a macOS executable
 
+The standalone driver cross-compiles one macOS target at a time with
+Clang and `ld64.lld`. Use a separate reviewed source for the baseline:
+
+```sh
+gilt build invert.gilt --baseline tests/invert-reviewed.gilt \
+  --target macos-arm64 --backend direct --out mac-cross
+llvm-objdump --macho --private-headers mac-cross/program
+```
+
+Use `macos-x86_64` for Intel. Check the CPU and `EXECUTE` file type.
+The driver records startup and execution as `not-run`. Run the program
+on the matching Mac to check its output.
+
 Use the same `invert.gilt` and baseline as above. The production compiler
 writes an ad hoc signed Mach-O executable without an Apple SDK or linker.
 With several targets, look for `macos-arm64/program` in the output directory.
@@ -2523,6 +2536,12 @@ output unchanged and the next valid call returned 1. The cross-build
 report records `execution: not-run`.
 
 ## Load an Apple silicon dylib
+
+The standalone driver also supports the command below with a standalone
+baseline. Use one Boolean or byte identity or constant. You can require
+the Boolean input to be true with `requires x;` or set a byte lower bound
+with `requires x > 0;`. The driver publishes the LLVM IR in `program.ll`
+alongside the dylib and header. Neither macOS target offers static libraries.
 
 Use the same `flag.gilt`, baseline and C client as above. The production
 compiler accepts the same functions as the Windows DLL build. Install

@@ -376,6 +376,7 @@ gilt runtime SOURCE --verify [--baseline FILE]
 gilt runtime SOURCE --emit module --out DIR
 gilt runtime SOURCE --emit sharedlib --out DIR
 Build options: [--target native|web|wasm|all]... [--emit exe|object|staticlib|sharedlib|module] [--backend c|direct|llvm] [--json]
+Select one macOS target: --target macos-arm64 or --target macos-x86_64 for direct executables, macos-arm64 for LLVM shared libraries.
 Use --require-replay FILE [--replay-timeout-ms N] for a file or single-source project.
 Use --require-translation-validation [--translation-timeout-ms N] for native direct executables.
 JSONL ends with a summary. For project file checks, use --edition 1 or --jsonl.
@@ -390,6 +391,7 @@ JSONL ends with a summary. For project file checks, use --edition 1 or --jsonl.
                 self.assertFalse(workflows.matches([row | {"stdout": usage.replace(clause, replacement)}], steps))
         self.assertFalse(workflows.matches([row | {"stdout": usage.replace("--jsonl", "--json")}], steps))
         self.assertFalse(workflows.matches([row | {"stdout": usage.replace("|staticlib", "")}], steps))
+        self.assertFalse(workflows.matches([row | {"stdout": usage.replace("macos-x86_64", "macos-arm64")}], steps))
 
     def test_shared_builds_require_baseline_and_backend_controls(self):
         workflows = comparison.installed_workflows.reviewed()

@@ -243,6 +243,11 @@ ADDITIONAL_CHECKS = {
         "test_native_c_sharedlib": "requires Linux x86-64",
         "test_native_llvm_sharedlib": "requires Linux x86-64 and Clang",
         "test_native_llvm_executable": "requires Linux x86-64 and Clang",
+        "test_macos_targets": "required",
+        "test_stage_compacts_long_variable_names": "required",
+        "test_macos_project": "requires macOS cross tools",
+        "test_macos_direct_executables": "requires macOS cross tools",
+        "test_macos_llvm_dylib": "requires macOS cross tools",
         "test_versioned_build": "required",
         "test_versioned_build_replay": "required",
         "test_versioned_protected_build": "required",
@@ -283,6 +288,9 @@ ADDITIONAL_CHECKS = {
 
 LINUX_X86 = "platform.machine() == 'x86_64' and sys.platform == 'linux'"
 CHECK_DECORATORS = {
+    "requires macOS cross tools": [
+        "unittest.skipUnless(all(map(shutil.which, MAC_TOOLS)), 'requires macOS cross tools')"
+    ],
     "required": [],
     "requires Wasm tools": ["unittest.skipIf(MISSING, 'requires Wasm tools')"],
     "requires Linux x86-64": [f"unittest.skipUnless({LINUX_X86}, 'requires Linux x86-64')"],

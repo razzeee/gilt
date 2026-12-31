@@ -113,7 +113,8 @@ program {
                             if arg_is(option-1,"--backend") { direct = arg_is(option,"direct"); }
                             if arg_is(option-1,"--target") {
                                 module = arg_is(option,"web") || arg_is(option,"wasm");
-                                if module == 0 && arg_is(option,"native") == 0 { problem = 56; }
+                                if module == 0 && arg_is(option,"native") == 0 &&
+                                   arg_is(option,"macos-arm64") == 0 && arg_is(option,"macos-x86_64") == 0 { problem = 56; }
                             }
                             if arg_is(option-1,"--emit") && arg_is(option,"exe") == 0 && arg_is(option,"module") == 0 {
                                 problem = 50;
@@ -2181,7 +2182,7 @@ program {
                     if problem == 51 { print("cannot build selected source with the supplied baseline"); }
                     if problem == 52 { print("protected builds require --out and --require-replay or --require-translation-validation"); }
                     if problem == 53 { print("protected builds require exact contract matching"); }
-                    if problem == 56 { print("unsupported target: expected native, web or wasm"); }
+                    if problem == 56 { print("unsupported target: expected native, web or wasm, macos-arm64 or macos-x86_64"); }
                     if problem == 57 { print("unsupported executable validation: select --target native with --backend direct"); }
                     if problem == 58 { print("--replay-timeout-ms requires --require-replay"); }
                     if problem == 59 { print("--translation-timeout-ms requires --require-translation-validation"); }

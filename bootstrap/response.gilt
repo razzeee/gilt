@@ -460,6 +460,12 @@ program {
             print("- clang");
             print("- ld.bfd");
             print("CC gcc");
+            print("- clang");
+            print("- ld64.lld");
+            print("- clang");
+            print("- ld64.lld");
+            print("- clang");
+            print("- ld64.lld");
         } else {
             print("exit 0");
             let tool = 0;
@@ -482,10 +488,13 @@ program {
                 if tool == 7 { write("native exe llvm "); }
                 if tool == 9 { write("native sharedlib llvm "); }
                 if tool == 11 { write("native sharedlib c "); }
+                if tool == 12 { write("macos-arm64 exe direct "); }
+                if tool == 14 { write("macos-x86_64 exe direct "); }
+                if tool == 16 { write("macos-arm64 sharedlib llvm "); }
                 if byte(0) == 49 { write("available "); } else { write("missing "); }
                 let i = 1;
                 while i < length { emit(byte(i)); i = i+1; }
-                if tool == 3 || tool == 4 || tool == 7 || tool == 9 { write(", "); } else { emit(10); }
+                if tool == 3 || tool == 4 || tool == 7 || tool == 9 || (tool >= 12 && tool%2 == 0) { write(", "); } else { emit(10); }
                 tool = tool+1;
             }
             print("wasm exe unsupported");
@@ -538,6 +547,7 @@ program {
         print("gilt runtime SOURCE --emit module --out DIR");
         print("gilt runtime SOURCE --emit sharedlib --out DIR");
         print("Build options: [--target native|web|wasm|all]... [--emit exe|object|staticlib|sharedlib|module] [--backend c|direct|llvm] [--json]");
+        print("Select one macOS target: --target macos-arm64 or --target macos-x86_64 for direct executables, macos-arm64 for LLVM shared libraries.");
         print("Use --require-replay FILE [--replay-timeout-ms N] for a file or single-source project.");
         print("Use --require-translation-validation [--translation-timeout-ms N] for native direct executables.");
         print("JSONL ends with a summary. For project file checks, use --edition 1 or --jsonl.");
@@ -765,6 +775,10 @@ program {
             print("- `gilt build --list-targets` checks local tools. Verified builds need");
             print("  Z3 and sha256sum. Check generated code separately against independent");
             print("  expected results. A source proof covers the source contract only.");
+            print("- With Clang and ld64.lld, build one unary u8 arithmetic function without");
+            print("  requires for `--target macos-arm64` or `--target macos-x86_64`. For an");
+            print("  Apple silicon dylib use `--target macos-arm64 --emit sharedlib --backend llvm`");
+            print("  with one bool or u8 identity or literal. Run each artifact on its target Mac.");
             print("- On Linux x86-64, use `--emit staticlib` for one or more functions");
             print("  that meet the direct object restrictions. Include `program.h` and");
             print("  link `libprogram.a` after the caller objects.");
@@ -785,11 +799,12 @@ program {
         }
     }
     let usage = arg_is(1,"usage");
+    let bad_mac = arg_is(1,"badMacTarget");
     let exhausted = arg_is(1,"exhausted");
     let module = arg_is(1,"moduleBackend") || arg_is(1,"moduleEmit");
     let backend = arg_is(1,"badBackend") || arg_is(1,"moduleBackend") || arg_is(1,"objectBackend") || arg_is(1,"staticBackend");
     let proof = arg_is(1,"badProof") || arg_is(1,"validationScope");
-    if usage || exhausted || module || backend || proof || arg_is(1,"badCommand") ||
+    if usage || exhausted || module || backend || proof || bad_mac || arg_is(1,"badCommand") ||
        arg_is(1,"badOption") || arg_is(1,"badTarget") || arg_is(1,"badEmit") || arg_is(1,"badLimit") {
         let structured = 0;
         if usage { print("exit 2"); write("gilt: "); } else {
@@ -810,7 +825,7 @@ program {
             write("unsupported-");
             if arg_is(1,"badCommand") { write("command"); }
             if arg_is(1,"badOption") { write("option"); }
-            if arg_is(1,"badTarget") { write("target"); }
+            if arg_is(1,"badTarget") || bad_mac { write("target"); }
             if backend { write("backend"); }
             if arg_is(1,"badEmit") || arg_is(1,"moduleEmit") { write("emit"); }
             if proof { write("proof"); }
@@ -825,7 +840,8 @@ program {
         if module { write("use --target web or --target wasm with --emit module and no native backend"); }
         if arg_is(1,"objectBackend") { write("--emit object requires --backend direct"); }
         if arg_is(1,"staticBackend") { write("--emit staticlib requires --backend direct"); }
-        if (exhausted || module || arg_is(1,"badCommand") || arg_is(1,"badLimit") ||
+        if bad_mac { write("select one macos-arm64 or macos-x86_64 direct executable, or one macos-arm64 LLVM sharedlib, without translation validation"); }
+        if (exhausted || module || bad_mac || arg_is(1,"badCommand") || arg_is(1,"badLimit") ||
             arg_is(1,"validationScope") || arg_is(1,"objectBackend") || arg_is(1,"staticBackend")) == 0 {
             if arg_is(4,"build") { write("expected build (SOURCE --baseline FILE | --source ID [--trusted-ref REF]) --out DIR [--target native|web|wasm|all]... [--backend c|direct|llvm] [--emit exe|object|staticlib|sharedlib|module] [--require-replay FILE [--replay-timeout-ms N]] [--require-translation-validation [--translation-timeout-ms N]] [--json]"); }
             if arg_is(4,"baseline") { write("expected SOURCE --out FILE"); }

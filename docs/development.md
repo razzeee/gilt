@@ -108,6 +108,16 @@ discovery must pass `test_native_backend_refusals`, `test_native_c_sharedlib`,
 `scripts/test_self_host.py`. The LLVM cases require Clang. These results
 cover only the tested revision and architecture.
 
+The macOS cases in `additional_checks` cover target selection, project
+builds, both Mach-O executables and the Apple silicon dylib. Run
+`test_macos_targets`, `test_macos_project`, `test_macos_direct_executables`
+and `test_macos_llvm_dylib` with Clang, `ld64.lld`, `llvm-nm` and
+`llvm-objdump`. A cross-link checks the C consumer's symbols. Native
+execution still requires both Mac architectures and the Apple silicon
+loader test. Neither target offers a static library.
+`test_stage_compacts_long_variable_names` checks that the bootstrap
+compiler can still compile a stage whose original source exceeds 64 KiB.
+
 Full discovery must also pass the seventeen CLI version 2 cases listed under
 `additional_checks` in `scripts/retirement_inventory.py`. They cover builds,
 replay, protected review and publication, contract dependencies,

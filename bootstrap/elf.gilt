@@ -108,6 +108,15 @@ program {
     let stream = 10;
     let darwin_stream = 20;
     let darwin = operation == darwin_stream;
+    let mac_intel = from_file && darwin;
+    let mac_arm = from_file && operation == 21;
+    if mac_intel || mac_arm {
+        assert(parameter == 8);
+        print(".text");
+        print(".globl _main");
+        print("_main:");
+        darwin = 1;
+    }
     if darwin != 0 { operation = stream; }
     let argument = 11;
     let constant = 12;
@@ -210,6 +219,10 @@ program {
     let member = 0;
     let llvm_exe = operation == 301 && arg_is(3,"llvmExe");
     let llvm_shared = operation == 301 && arg_is(3,"llvmShared");
+    let dylib = operation == 301 && arg_is(3,"dylib");
+    if dylib {
+        write("target triple = "); emit(34); write("arm64-apple-macosx11.0.0"); emit(34); emit(10);
+    }
     if llvm_exe || llvm_shared {
         write("target triple = "); emit(34); write("x86_64-unknown-linux-gnu"); emit(34); emit(10);
     }
@@ -217,7 +230,7 @@ program {
     let c_shared = c_header || (operation == 301 && arg_is(3,"cShared"));
     if c_header { print("#pragma once"); }
     if c_shared { print("#include <stdint.h>"); }
-    if llvm_shared { print("define i32 @gilt_abi_version() { ret i32 1 }"); }
+    if llvm_shared || dylib { print("define i32 @gilt_abi_version() { ret i32 1 }"); }
     if llvm_exe {
         print("declare i32 @getchar()");
         print("declare i32 @ferror(ptr)");
@@ -389,6 +402,29 @@ program {
                 print("}");
             }
         }
+        if dylib {
+            assert(export_count == 1 && tagged_input == 0);
+            write("define i32 @gilt_v1_");
+            let i = 0;
+            while i < name_length { emit(words[base+2+i*2]); i = i+1; }
+            print("(i8 zeroext %input, ptr %out) {");
+            print("  %null = icmp eq ptr %out, null");
+            write("  %large = icmp ugt i8 %input, ");
+            if parameter == 17 { print(1); } else { print(255); }
+            print("  %invalid = or i1 %null, %large");
+            print("  br i1 %invalid, label %fail, label %check");
+            print("fail: ret i32 1");
+            print("check:");
+            write("  %small = icmp ult i8 %input, "); print(words[base]);
+            print("  br i1 %small, label %precondition, label %store");
+            print("precondition: ret i32 2");
+            print("store:");
+            write("  store i8 ");
+            if words[base+1] == 256 { write("%input"); } else { write(words[base+1]); }
+            print(", ptr %out");
+            print("  ret i32 0");
+            print("}");
+        }
         if llvm_shared {
             assert(tagged_input);
             write("define i32 @gilt_v1_");
@@ -430,7 +466,7 @@ program {
                 print("}");
             }
         }
-        if index == 0 && declaration == 0 && llvm_exe == 0 && llvm_shared == 0 && c_shared == 0 {
+        if index == 0 && declaration == 0 && llvm_exe == 0 && llvm_shared == 0 && c_shared == 0 && dylib == 0 {
             let clear = 0;
             while clear < strings { image[clear] = 0; clear = clear+1; }
             let pc = code;
@@ -514,6 +550,103 @@ program {
         }
         if archive && member_size%2 { emit(10); }
         member = member+1;
+    }
+    if mac_arm {
+        done = 1;
+        print("sub sp, sp, #16");
+        print("mov x6, #10");
+        print("Lentry: mov x5, #0");
+        print("Lnumber: mov x3, #0");
+        print("mov x4, #0");
+        print("Lread: mov x1, sp");
+        print("mov x2, #1");
+        print("mov x0, #0");
+        print("mov x16, #3");
+        print("svc #0x80");
+        print("b.cs Lerror");
+        print("cbz x0, Ldelimiter");
+        print("ldrb w7, [sp]");
+        print("cmp x7, #32");
+        print("b.eq Ldelimiter");
+        print("cmp x7, #9");
+        print("b.lo Lerror");
+        print("cmp x7, #13");
+        print("b.ls Ldelimiter");
+        print("cmp x7, #43");
+        print("b.ne Ldigit");
+        print("cbnz x4, Lerror");
+        print("mov x4, #1");
+        print("b Lread");
+        print("Ldigit: sub x7, x7, #48");
+        print("cmp x7, #9");
+        print("b.hi Lerror");
+        print("madd x3, x3, x6, x7");
+        print("cmp x3, #255");
+        print("b.hi Lerror");
+        print("mov x4, #2");
+        print("b Lread");
+        print("Ldelimiter: cmp x4, #1");
+        print("b.eq Lerror");
+        print("b.hi Ldispatch");
+        print("cbnz x0, Lread");
+        print("cbnz x5, Lerror");
+        print("mov x16, #1");
+        print("svc #0x80");
+        print("Lerror: mov x0, #4");
+        print("mov x16, #1");
+        print("svc #0x80");
+        print("Ldispatch: cbnz x5, Lanswer");
+        print("cbnz x3, Lerror");
+        print("mov x5, #1");
+        print("b Lnumber");
+        print("Lanswer: mov x8, x3");
+        let i = 0;
+        let depth = 0;
+        while i < pairs {
+            let op = words[i*2];
+            assert(op >= argument && op <= remainder);
+            if op <= constant {
+                if depth { print("str x3, [sp, #-16]!"); }
+                if op == argument { print("mov x3, x8"); }
+                else { write("mov x3, #"); print(words[i*2+1]); }
+                depth = depth+1;
+            } else {
+                assert(depth >= 2);
+                depth = depth-1;
+                print("ldr x9, [sp], #16");
+                if op < divide {
+                    if op == add { print("add x3, x9, x3"); }
+                    if op == subtract { print("sub x3, x9, x3"); }
+                    if op == multiply { print("mul x3, x9, x3"); }
+                    print("cmp x3, #255");
+                    print("b.hi Lerror");
+                } else {
+                    print("cbz x3, Lerror");
+                    print("udiv x10, x9, x3");
+                    if op == divide { print("mov x3, x10"); }
+                    else { print("msub x3, x10, x3, x9"); }
+                }
+            }
+            i = i+1;
+        }
+        assert(depth == 1);
+        print("add x1, sp, #15");
+        print("strb w6, [x1]");
+        print("mov x2, #1");
+        print("Ldecimal: udiv x10, x3, x6");
+        print("msub x7, x10, x6, x3");
+        print("add x7, x7, #48");
+        print("strb w7, [x1, #-1]!");
+        print("add x2, x2, #1");
+        print("mov x3, x10");
+        print("cbnz x3, Ldecimal");
+        print("mov x0, #1");
+        print("mov x16, #4");
+        print("svc #0x80");
+        print("b.cs Lerror");
+        print("cmp x0, x2");
+        print("b.ne Lerror");
+        print("b Lentry");
     }
     while done == 0 {
         let saved = 0;
@@ -1554,12 +1687,14 @@ program {
                         assert(displacement < 6442450944);
                         let end = i+4;
                         while i < end {
-                            emit(displacement%256);
+                            if mac_intel { write(".byte "); print(displacement%256); }
+                            else { emit(displacement%256); }
                             displacement = displacement/256;
                             i = i+1;
                         }
                     } else {
-                        emit(image[i]);
+                        if mac_intel { write(".byte "); print(image[i]); }
+                        else { emit(image[i]); }
                         i = i+1;
                     }
                 }
