@@ -1095,8 +1095,15 @@ int main(int argc, char **argv) {
         } else if (sscanf(line, "commitProducts %31s %d", state, &index) == 2) {
             if (index < 2 || index >= argc || !*products) fail("invalid output directory");
             code = pending != NULL;
-            for (struct reviewed_source *item = reviewed; item && !code; item = item->next)
-                code = !unchanged(item->path, item->snapshot);
+            for (struct reviewed_source *item = reviewed; item && !code; item = item->next) {
+                if (!unchanged(item->path, item->snapshot)) {
+                    size_t prefix = strlen(dir);
+                    if (ftruncate(files[9], 0) || lseek(files[9], 0, SEEK_SET) < 0 ||
+                        dprintf(files[9], "%s\n", item->path + prefix + (prefix > 1)) < 0)
+                        fail("cannot report changed source");
+                    code = 1;
+                }
+            }
             if (!code && renameat2(AT_FDCWD, products, AT_FDCWD, argv[index], RENAME_NOREPLACE)) code = 2;
         } else if (sscanf(line, "product %31s %d %d %n", state, &index, &other, &offset) == 3) {
             if (!*products || index < 0 || index >= argc || other < 0 || other >= buffers)

@@ -8328,6 +8328,46 @@ fn agreed(x:i8,y:int8)->i8 requires x==y; ensures result==x; ensures y==result; 
             self.assertEqual(self.out.exists(), status == 0)
         self.assertEqual(replay["evidence"]["function"], "flip")
 
+    def test_versioned_protected_build(self):
+        source, baseline, producer, obligation, proof = self.boolean_certificate()
+        run(self.tool, "init", cwd=self.work, check=True)
+        name = "src/main.gilt"
+        candidate = self.work / name
+        candidate.write_text(source + "test yes { !flip(true) }\n")
+        run(self.tool, "fmt", candidate, check=True)
+        (self.work / "expected.gilt").write_text("test checked { flip(true) == false }\n")
+        snapshot = json.loads(baseline.read_text())
+        (self.work / "contracts.json").write_text(json.dumps({name: snapshot}))
+        obligation["source_sha256"] = hashlib.sha256(candidate.read_bytes()).hexdigest()
+        canonical = json.dumps(snapshot, sort_keys=True, separators=(",", ":")).encode()
+        obligation["baseline_sha256"] = hashlib.sha256(canonical).hexdigest()
+        (self.work / "proof.json").write_text(json.dumps(proof))
+        run("git", "init", "-q", cwd=self.work, check=True)
+        run("git", "add", ".", cwd=self.work, check=True)
+        run("git", "-c", "user.name=Test", "-c", "user.email=test@example.org",
+            "-c", "commit.gpgsign=false", "commit", "-qm", "Reviewed flip", cwd=self.work, check=True)
+        args = (self.tool, "--cli-version", "2", "verify", "--trusted-ref", "HEAD", "--target", "web",
+                "--require-replay", "proof.json", "--out", "products", "--json")
+        env = dict(os.environ, GILT_REPLAY_PRODUCER_SHA256=producer)
+        node = self.work / "node"
+        node.write_text('#!/bin/sh\nprintf "\\n" >> "$SOURCE"\nexec "$REAL_NODE" "$@"\n')
+        node.chmod(0o700)
+        changed = run(*args, env=dict(env, PATH=f"{self.work}:{env['PATH']}", SOURCE=str(candidate),
+                                     REAL_NODE=shutil.which("node")), cwd=self.work)
+        self.assertEqual(changed.returncode, 1, changed)
+        phases = [row["phase"] for row in json.loads(changed.stdout)["results"]]
+        self.assertIn("source-changed", phases)
+        self.assertNotIn("artifact", phases)
+        self.assertFalse((self.work / "products").exists())
+        run("git", "restore", name, cwd=self.work, check=True)
+        result = run(*args, env=env, cwd=self.work)
+        self.assertEqual(result.returncode, 0, result)
+        rows = {r["phase"]: r for r in json.loads(result.stdout)["results"]}
+        self.assertEqual(rows["certificate-replay"]["status"], "passed")
+        self.assertEqual(rows["artifact"]["trusted_tree"], rows["trusted-tree"]["id"])
+        self.assertEqual(rows["artifact"]["source_sha256"], obligation["source_sha256"])
+        self.assertTrue((self.work / "products" / name / "program.mjs").is_file())
+
     def test_versioned_protected_review(self):
         run(self.tool, "init", cwd=self.work, check=True)
         run("git", "init", "-q", cwd=self.work, check=True)

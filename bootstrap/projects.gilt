@@ -743,7 +743,7 @@ program {
             }
             if arg_is(1,"prepared") {
                 if ok {
-                    if protected_build { print("append nextProduct"); } else { print("append firstFile"); }
+                    if protected_build { print("append building"); } else { print("append firstFile"); }
                     print("phase target selected");
                     if target_arg == 0 { print("native"); } else {
                         let i = 2;
@@ -879,6 +879,7 @@ program {
                 }
                 if first { problem = 51; }
             }
+            if arg_is(1,"building") { print("store nextProduct 34"); print(1); }
             if arg_is(1,"nextProduct") { print("next productFile"); }
             if arg_is(1,"committed") {
                 if ok { print("append passed"); } else { if arg_is(2,"1") { problem = 54; } else { problem = 49; } }
@@ -2005,6 +2006,19 @@ program {
         if arg_is(1,"failed") || arg_is(1,"rerun1") { result = 1; }
         if arg_is(1,"invalid") || arg_is(1,"rerun2") { result = 2; }
         if arg_is(1,"incomplete") || arg_is(1,"rerun3") { result = 3; }
+        if finished && result && protected_build && problem == 0 {
+            let started = 0;
+            lines(40) { started = 1; }
+            if started == 0 {
+                write("append rerun"); print(result);
+                if replay { print("phase certificate-replay blocked"); } else { print("phase certificate-replay skipped"); }
+                print("protected");
+                if validation { print("phase executable-validation blocked"); } else { print("phase executable-validation skipped"); }
+                print("protected");
+                finished = 0;
+                result = 0;
+            }
+        }
         if build && finished {
             write("store rerun"); write(result); print(" 24");
             if revision {
@@ -2016,7 +2030,7 @@ program {
             if mode { print("--json"); }
         }
         if arg_is(1,"rerun0") { print("run verification 25 0 report json 0 verify $24 $6 0"); }
-        if (finished && build == 0) || (build && result && finished == 0) {
+        if (finished && build == 0) || ((build || protected_build) && result && finished == 0) {
             write("run output"); write(result); write(" 4 0 report ");
             if mode == 0 { write("human "); }
             if mode == 1 { write("json "); }
@@ -2047,6 +2061,15 @@ program {
                     }
                 } else { print("exit 3"); print("gilt: cannot report results"); }
             } else {
+                if problem == 54 {
+                    print("append failed"); print("phase source-changed failed");
+                    lines(12) {
+                        let i = 0;
+                        while i < length { emit(byte(i)); i = i+1; }
+                        emit(10);
+                    }
+                    problem = 0;
+                }
                 if problem {
                     if problem == 8 || problem == 10 || problem == 12 || problem == 16 || problem == 17 || problem == 25 || problem == 26 || ((problem == 2 || problem == 3 || problem == 6) && arg_is(2,"3")) { print("append incomplete"); }
                     else { print("append invalid"); }
@@ -2113,7 +2136,6 @@ program {
                     if problem == 51 { print("cannot build selected source with the supplied baseline"); }
                     if problem == 52 { print("protected builds require --out and --require-replay or --require-translation-validation"); }
                     if problem == 53 { print("protected builds require exact contract matching"); }
-                    if problem == 54 { print("reviewed source changed before publication"); }
                     if problem == 55 { print("cannot establish compatibility for changed contracts"); }
                     if problem == 56 { print("unsupported target: expected native, web or wasm"); }
                     if problem == 57 { print("unsupported executable validation: select --target native with --backend direct"); }
