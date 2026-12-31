@@ -110,6 +110,18 @@ echo '{"schema_version":1,"evidence_kind":"exhaustive-verification","status":"pa
             with self.assertRaisesRegex(ValueError, r"stdout.functions\[0\].admitted_inputs: expected 257, actual 256"):
                 check_reference.compare(reference, standalone)
 
+    def test_optional_bool_witnesses_preserve_boolean_payloads(self):
+        steps = dict(check_reference.cases())["check Option<bool> identity"]
+        rows = [step.stdout["diagnostics"][0]["counterexample"]["x"] for step in steps[2:]]
+        self.assertEqual(rows, [{"case": "None", "payload": None},
+                                {"case": "Some", "payload": False}, {"case": "Some", "payload": True}])
+        step = steps[-1]
+        report = {"argv": ["gilt", *step.command.split()], "exit": 1, "stderr": "",
+                  "stdout": json.dumps(step.stdout)}
+        self.assertTrue(check_reference.workflows.matches([report], [step]))
+        report["stdout"] = report["stdout"].replace("true", "1")
+        self.assertFalse(check_reference.workflows.matches([report], [step]))
+
     def test_optional_byte_witnesses_cover_each_input_once(self):
         steps = dict(check_reference.cases())["check Option<u8> identity"]
         rows = [issue["counterexample"]["x"] for step in steps[2:] for issue in step.stdout["diagnostics"]]

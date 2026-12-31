@@ -2377,6 +2377,8 @@ fn check(x:u64)->u64
         self.assertEqual(skills.stdout, (ROOT / "skills/gilt-standalone/SKILL.md").read_text())
         self.assertIn("`Option<u8>`. One optional byte has 257 inputs: `None` and `Some(0)` through `Some(255)`.",
                       " ".join(skills.stdout.split()))
+        self.assertIn("`Option<bool>` has three inputs: `None`, `Some(false)` and `Some(true)`.",
+                      " ".join(skills.stdout.split()))
         self.assertIn("definitions and bindings produced by `baseline --pin-dependencies`",
                       " ".join(skills.stdout.split()))
         self.assertEqual(list(self.work.iterdir()), [])
@@ -8437,6 +8439,36 @@ fn empty(x:i8)->Option<u8> {None}
             self.assertEqual([row["counterexample"] for row in report["diagnostics"]],
                              [{"x": i} for i in values])
 
+    def test_exhaustive_optional_bool_identity(self):
+        with patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
+            import installed_workflows
+        for step in installed_workflows.optional_bool_cases():
+            self.source.write_text(step.files["input.gilt"])
+            for tool in self.review_compilers():
+                with self.subTest(tool=tool, source=self.source.read_text()):
+                    result = run(tool, "check", self.source, "--json", cwd=self.work)
+                    self.assertEqual((result.returncode, result.stderr), (step.code, ""), result.stdout)
+                    self.assertEqual(json.dumps(json.loads(result.stdout), sort_keys=True),
+                                     json.dumps(step.stdout, sort_keys=True))
+                    if step.code:
+                        issue, = step.stdout["diagnostics"]
+                        stream = run(tool, "exhaustive", "input.gilt", "--jsonl", cwd=self.work)
+                        self.assertEqual(stream.returncode, 1, stream)
+                        *events, summary = map(json.loads, stream.stdout.splitlines())
+                        self.assertEqual(summary["exit"], 1)
+                        self.assertEqual(json.dumps(events[-1]["result"]["diagnostic"], sort_keys=True),
+                                         json.dumps(issue, sort_keys=True))
+        self.source.write_text("fn large(x:Option<bool>,y:u16)->u16 requires y==0; {y}\n")
+        for tool in self.review_compilers():
+            result = run(tool, "check", self.source, "--json", cwd=self.work)
+            self.assertEqual(result.returncode, 1, result)
+            report = json.loads(result.stdout)
+            row, = report["functions"]
+            self.assertEqual((row["status"], row["total_inputs"], row["admitted_inputs"]),
+                             ("inconclusive", 196608, 0))
+            issue, = report["diagnostics"]
+            self.assertEqual(issue["code"], "verification-limit")
+
     def test_exhaustive_optional_byte_identity(self):
         with patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
             import installed_workflows
@@ -8475,7 +8507,8 @@ fn empty(x:i8)->Option<u8> {None}
                           "fn wide(x:u64)->u64 {x}\n"
                           "fn tagged(x:Option<u8>)->u8 {0}\n"
                           "fn pair_opt(x:Option<u8>,y:Option<u8>)->u8 {0}\n"
-                          "fn other(x:Option<bool>)->u8 {0}\n")
+                          "fn other(x:Option<bool>)->u8 {0}\n"
+                          "fn reply(x:Result<bool,bool>)->u8 {0}\n")
         failed = run(self.tool, "check", source, "--json",
                      cwd=self.work, env={"PATH": ""})
         self.assertEqual((failed.returncode, failed.stderr), (1, ""))
@@ -8484,7 +8517,7 @@ fn empty(x:i8)->Option<u8> {None}
                           for f in report["functions"]], [
             ("verified", 65536, 32896), ("verified", 2, 2), ("failed", 2, 0),
             ("inconclusive", 131072, 0), ("inconclusive", MAX, 0), ("verified", 257, 257),
-            ("inconclusive", 66049, 0), ("inconclusive", 3, 0)])
+            ("inconclusive", 66049, 0), ("verified", 3, 3), ("inconclusive", 4, 0)])
         self.assertEqual([d["code"] for d in report["diagnostics"]],
                          ["vacuous-contract", "verification-limit", "verification-limit", "verification-limit",
                           "unsupported-domain"])
@@ -9074,6 +9107,11 @@ fn empty(x:i8)->Option<u8> {None}
         row = json.loads(result.stdout)["results"][-1]
         self.assertEqual((row["total_inputs"], row["admitted_inputs"]), (2, 2))
         self.source.write_text("fn keep(x:Option<bool>)->Option<bool> {x}")
+        for tool in self.review_compilers():
+            result = run(tool, "--cli-version", "2", "exhaustive", self.source, "--json", cwd=self.work, check=True)
+            row = json.loads(result.stdout)["results"][-1]
+            self.assertEqual((row["total_inputs"], row["admitted_inputs"]), (3, 3))
+        self.source.write_text("fn keep(x:Result<bool,bool>)->Result<bool,bool> {x}")
         result = run(self.tool, "--cli-version", "2", "exhaustive", self.source, "--json", cwd=self.work)
         self.assertEqual(result.returncode, 3, result)
         self.assertEqual(json.loads(result.stdout)["results"][-1]["diagnostic"]["code"], "unsupported-domain")

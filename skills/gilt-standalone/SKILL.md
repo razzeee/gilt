@@ -168,8 +168,9 @@ Use `.gilt` for sources. Preserve comments when editing by hand.
 The standalone formatter refuses files with comments.
 
 - `gilt check FILE` enumerates up to 65,536 inputs before preconditions
-  for bool, u8, i8, u16, i16 and `Option<u8>`. One optional byte has
+  for bool, u8, i8, u16, i16, `Option<bool>` and `Option<u8>`. One optional byte has
   257 inputs: `None` and `Some(0)` through `Some(255)`.
+  `Option<bool>` has three inputs: `None`, `Some(false)` and `Some(true)`.
   For records, multiply the field counts. For enums, add the payload
   counts and count each case without a payload once.
   `gilt test FILE` also runs examples.

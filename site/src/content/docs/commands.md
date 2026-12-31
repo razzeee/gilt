@@ -3005,7 +3005,7 @@ second/gilt-driver check demo/src/main.gilt --json
 
 Expect `matches_byte` to report `verified` and `tests_passed` to be zero.
 The installed `gilt check FILE` and `gilt-driver check FILE` enumerate
-`bool`, `u8`, `i8`, `u16`, `i16` and `Option<u8>` inputs. The limit is
+`bool`, `u8`, `i8`, `u16`, `i16`, `Option<bool>` and `Option<u8>` inputs. The limit is
 65,536 combinations per function before preconditions. A larger domain
 or an unsupported input type gives an
 `inconclusive` result and a nonzero exit status.
@@ -3023,7 +3023,9 @@ fn identity(x: Option<u8>) -> Option<u8>
 
 Run `second/gilt-driver check optional.gilt --json`. The function admits
 all 257 inputs. The contract checks that `None` stays `None` and every
-`Some` keeps its byte.
+`Some` keeps its byte. Replace both occurrences of `Option<u8>` with
+`Option<bool>` and run the command again. The same contract now checks
+`None`, `Some(false)` and `Some(true)`.
 
 Run the same exhaustive check and the file's named examples together:
 

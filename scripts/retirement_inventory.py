@@ -251,6 +251,7 @@ ADDITIONAL_CHECKS = {
         "test_versioned_pinned_review": "required",
         "test_pinned_file_review": "required",
         "test_named_exhaustive_inputs": "required",
+        "test_exhaustive_optional_bool_identity": "required",
         "test_named_modular_contracts": "required",
         "test_named_modular_witnesses": "required",
         "test_named_modular_admission": "required",

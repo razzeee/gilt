@@ -715,8 +715,9 @@ program {
             print("The standalone formatter refuses files with comments.");
             print("");
             print("- `gilt check FILE` enumerates up to 65,536 inputs before preconditions");
-            print("  for bool, u8, i8, u16, i16 and `Option<u8>`. One optional byte has");
+            print("  for bool, u8, i8, u16, i16, `Option<bool>` and `Option<u8>`. One optional byte has");
             print("  257 inputs: `None` and `Some(0)` through `Some(255)`.");
+            print("  `Option<bool>` has three inputs: `None`, `Some(false)` and `Some(true)`.");
             print("  For records, multiply the field counts. For enums, add the payload");
             print("  counts and count each case without a payload once.");
             print("  `gilt test FILE` also runs examples.");
@@ -750,8 +751,9 @@ program {
             print("  For records and enums, keep the reviewed field order, case order and");
             print("  payload types. Use `--modular` to prove callers against their helpers'");
             print("  contracts. Both modes replay counterexamples and report the failing");
-            print("  expression and input. Use a separate reviewed");
-            print("  source as the baseline to pin tests too.");
+            print("  expression and input. For records and enums, `--modular --json` preserves");
+            print("  nested fields and payloads. A contract that admits no inputs fails with");
+            print("  `vacuous-contract`. Use a separate reviewed source to pin tests too.");
             print("  Put z3 on PATH or set GILT_Z3. Inline JSON and witness hashes need");
             print("  sha256sum. A timeout, unknown answer or inconclusive check leaves");
             print("  verification incomplete. Report the failing expression and input.");

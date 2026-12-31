@@ -163,6 +163,25 @@ def optional_byte_cases():
         yield check(source, functions, diagnostics)
 
 
+def optional_bool_cases():
+    line = "fn opt(x:Option<bool>)->Option<bool> {x}\n"
+    yield check(line, [("opt", "verified", 3, 3)], [])
+    prefix = "fn opt(x:Option<bool>)->Option<bool> ensures "
+    identity = ("match x {None=>match result {None=>true,Some(v)=>false},"
+                "Some(n)=>match result {None=>false,Some(v)=>n==v}}")
+    contract = prefix + identity + "; "
+    yield check(contract + "{x}\n", [("opt", "verified", 3, 3)], [])
+    for body, admitted, case, payload in (
+        ("Some(false)", 1, "None", None),
+        ("None", 2, "Some", False),
+        ("match x {None=>None,Some(n)=>Some(false)}", 3, "Some", True),
+    ):
+        yield check(contract + "{" + body + "}\n", [("opt", "failed", admitted, 3)], [
+            {"start": len(prefix), "end": len(prefix)+len(identity), "code": "postcondition",
+             "message": "postcondition of `opt` does not hold",
+             "counterexample": {"x": {"case": case, "payload": payload}}}])
+
+
 def exhaustive_cases():
 
     witnesses = []
@@ -200,14 +219,15 @@ def exhaustive_cases():
         source += line
     source += "fn opt(x:Option<u8>)->Option<u8> {x}\n"
     functions.append(("opt", "verified", 257, 257))
-    yield "check FILE --json (domains)", ("production", [check(source, functions, diagnostics), *optional_byte_cases()])
-    line = "fn opt(x:Option<bool>)->Option<bool> {x}\n"
+    yield "check FILE --json (domains)", ("production", [
+        check(source, functions, diagnostics), *optional_byte_cases(), *optional_bool_cases()])
+    line = "fn opt(x:Result<bool,bool>)->Result<bool,bool> {x}\n"
     start = line.index("{")+1
     yield "unsupported exhaustive domain", ("rejections", [check(
-        line, [("opt", "inconclusive", 0, 3)], [
+        line, [("opt", "inconclusive", 0, 4)], [
             {"start": start, "end": start+1, "code": "unsupported-domain",
-             "message": "`opt` has an unsupported input; exhaustive check supports bool, u8, i8, u16, i16 and Option<u8> inputs"}],
-        reference=(0, exhaustive_report([("opt", "verified", 3, 3)], []), ""))])
+             "message": "`opt` has an unsupported input; exhaustive check supports bool, u8, i8, u16, i16, Option<bool> and Option<u8> inputs"}],
+        reference=(0, exhaustive_report([("opt", "verified", 4, 4)], []), ""))])
 
 
 def project_cases():
