@@ -101,6 +101,14 @@ The [native runtime library](#return-records-to-c) and
 stage, run `stage/gilt-driver samples inventory.gilt` to check both
 examples and `stage/gilt-driver fmt inventory.gilt` to format the file.
 
+With Z3 installed, run `stage/gilt-driver baseline inventory.gilt --out
+review.json`. Review the signatures and nested layouts. Keep that file
+unchanged and run `stage/gilt-driver prove inventory.gilt --baseline
+review.json` after editing a function body. Swapping `Underflow` and
+`Overflow` in the declaration fails the layout check. The JSON snapshot
+excludes tests. Use a separate reviewed source file as the baseline to
+protect their expected results.
+
 To try a generic lookup, save this as `lookup.gilt`:
 
 ```gilt
@@ -749,6 +757,12 @@ Opening or editing a file checks syntax and types. Only
 an explicit `gilt/verify` request starts a proof. If your client only
 supports standard LSP requests, save the file and run `gilt verify` in
 the project or `gilt prove FILE` for a standalone source.
+
+With the standalone server, place the cursor on `n` in
+`program { let n = 1; print(n); }` and run `:lua vim.lsp.buf.rename("count")`.
+The edit changes both occurrences in the current revision. In a `gilt.json`
+project, the server refuses edits to contracts and trusted examples listed
+in the saved manifest or an unsaved revision. Review those files separately.
 
 With Neovim 0.11, put `gilt` and `z3` on your `PATH`. Save this as
 `repair.lua` beside the directory you will create. It adds `:GiltVerify`
@@ -1927,7 +1941,7 @@ To see an inline counterexample, run:
 second/gilt-driver prove examples/broken.gilt --json
 ```
 
-The command exits with status 2. The diagnostic identifies `increment`
+The command exits with status 1. The diagnostic identifies `increment`
 and the expression `(x + 1)`. With `x` equal to `255`, the sum exceeds
 the `u8` limit. Standalone `prove` and `build` use decimal strings for
 counterexample values so JSON readers can preserve every `u64` digit.
@@ -1935,6 +1949,17 @@ counterexample values so JSON readers can preserve every `u64` digit.
 excluded. On success, `prove --json` reports the solver check count and
 `build --json` prints the published build report. Check the exit status
 even when a missing tool or invalid option leaves stdout empty.
+
+For records and enums, use an inline proof:
+
+```sh
+second/gilt-driver prove examples/inventory-adjust.gilt --baseline examples/inventory-adjust.contracts.json --json
+```
+
+The six queries check admission and safety for three functions. On a
+counterexample, the interpreter runs the input before the driver sets
+`counterexample_replayed` to `true`. Read `expression` and `counterexample`
+in the diagnostic. Nested inputs include field and case names.
 
 ```sh
 second/gilt-driver build examples/recovery.gilt --baseline examples/recovery.contracts.json \
@@ -2765,10 +2790,9 @@ The first command checks the reviewed contracts and reports 15 solver
 checks. The second exits with status 1 after replaying `x=255` and
 identifies `(x + 1)` as the failing expression. The driver checks the Z3
 version in both output modes and replays each reported counterexample.
-A solver error, timeout or `unknown` answer also fails the proof with
-exit status 1. An `inconclusive` function has no confirmed counterexample.
-A malformed reply or failed replay leaves the proof `incomplete` with
-exit status 2. The kernel must allow `pidfd_open` so the driver can
+A timeout, `unknown` answer, malformed reply or failed replay leaves
+the proof `incomplete` with exit status 2. An `inconclusive` function
+has no confirmed counterexample. The kernel must allow `pidfd_open` so the driver can
 enforce timeouts for Z3 and hashing.
 
 JSON reports use the system `sha256sum` to hash the source, the optional
