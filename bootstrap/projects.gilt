@@ -1164,7 +1164,6 @@ program {
                 if ok { print("assign function 19 11"); } else { problem = 8; }
             }
             let admission = 0;
-            let named_failure = 0;
             let target = 0;
             let row = 0;
             let lo = 0;
@@ -1175,7 +1174,7 @@ program {
                 arg_is(1,"modelText") || arg_is(1,"values") || arg_is(1,"replayed") ||
                 arg_is(1,"witness")) && ok == 0;
             if model_error || arg_is(1,"location") || arg_is(1,"params") || arg_is(1,"modelLines") ||
-                arg_is(1,"replay") || arg_is(1,"classified") {
+                arg_is(1,"values") || arg_is(1,"replay") || arg_is(1,"classified") {
                 if ok == 0 { inconclusive = 1; }
                 if ok || arg_is(1,"location") == 0 {
                     let first = 1;
@@ -1197,12 +1196,12 @@ program {
                         while byte(i) != 32 { hi = hi*10+(byte(i)-48); i = i+1; }
                         i = i+1;
                         admission = byte(i) == 97 && inconclusive == 0;
-                        named_failure = byte(i) == 115 && byte(i+6) == 45 && inconclusive == 0;
+                        named = byte(i) == 115 && byte(i+6) == 45;
                         if byte(i) == 105 && inconclusive == 0 { inconclusive = 3; }
                         while byte(i) != 32 { i = i+1; }
                         i = i+1;
                         while i < length && byte(i) != 32 { fn[width] = byte(i); width = width+1; i = i+1; }
-                        if arg_is(1,"location") && admission == 0 && inconclusive == 0 && named_failure == 0 {
+                        if arg_is(1,"location") && admission == 0 && inconclusive == 0 {
                             print("store params 20");
                             i = i+1;
                             while i < length { emit(byte(i)); i = i+1; }
@@ -1219,8 +1218,15 @@ program {
                         }
                         if inconclusive == 0 { write("run values 24 0 response arguments $20 $23 "); print(row); }
                     }
+                    if ok && arg_is(1,"values") {
+                        write("run replay 22 0 ");
+                        if named { write("named $2 $1 replay $24 "); } else { write("pure $2 $1 exhaustive 0 "); }
+                        write(budgets[0]); write(" "); print(target);
+                    }
                     if ok && arg_is(1,"replay") {
-                        write("run replayed 30 10 samples $0 $22 replay "); write(target); write(" $24 "); print(budgets[1]);
+                        write("run replayed 30 10 samples $0 $22 ");
+                        if named { write("named "); } else { write("replay "); }
+                        write(target); write(" $24 "); print(budgets[1]);
                     }
                 }
             }
@@ -1231,7 +1237,6 @@ program {
             if arg_is(1,"model") { print("external modelResult 21 23 10 GILT_Z3 z3 -in"); }
             if arg_is(1,"modelResult") && ok { print("run modelText 22 0 project results $23"); }
             if arg_is(1,"modelText") && ok { print("compare modelLines 22 23"); }
-            if arg_is(1,"values") && ok { write("run replay 22 0 pure $2 $1 exhaustive 0 "); print(budgets[0]); }
             if arg_is(1,"replayed") && ok { print("run witness 31 0 response replay $20 $30 0"); }
             let inputs[];
             let used = 0;
@@ -1259,14 +1264,13 @@ program {
                     while i < length && byte(i) != 32 { hi = hi*10+(byte(i)-48); i = i+1; }
                 }
             }
-            if problem == 0 && (changed || bad_example || inconclusive || admission || named_failure || arg_is(1,"classified")) {
+            if problem == 0 && (changed || bad_example || inconclusive || admission || arg_is(1,"classified")) {
                 print("store issueData 13");
                 write(lo); write(" "); write(hi); write(" ");
                 if changed { write("contract-changed"); }
                 if bad_example { write("type"); }
                 if inconclusive { write("proof-inconclusive"); }
                 if admission { write("vacuous-contract"); }
-                if named_failure { write("safety"); }
                 if arg_is(1,"classified") && ok {
                     lines(28) {
                         if byte(0) == 49 { write("postcondition"); } else { write("safety"); }
@@ -1324,12 +1328,10 @@ program {
                                 print(" $21 $22");
                             }
                             if arg_is(1,"described") {
-                                if kind == 99 || kind == 116 || (kind == 112 && byte(i+1) == 114) {
-                                    print("store excerpt 24");
-                                    let j = 0;
-                                    while j < i-1 { emit(byte(j)); j = j+1; }
-                                    emit(10); emit(10); emit(10); emit(10); emit(10); emit(10);
-                                } else { print("extend issued 6 23"); }
+                                print("store excerpt 24");
+                                let j = 0;
+                                while j < i-1 { emit(byte(j)); j = j+1; }
+                                emit(10); emit(10); emit(10); emit(10); emit(10); emit(10);
                             }
                             if arg_is(1,"issued") {
                                 if kind == 99 { print("append unproved"); }

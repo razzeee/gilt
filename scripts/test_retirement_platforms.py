@@ -1,3 +1,8 @@
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
 import unittest
 
 from scripts.retirement_platforms import validate_linux
@@ -7,7 +12,8 @@ REVISION = "a" * 40
 X86 = "linux-x86_64"
 ARM = "linux-arm64"
 CHECKS = {
-    X86: ("exe-c", "exe-direct", "runtime", "runtime-verified", "object", "staticlib",
+    X86: ("exe-c", "exe-llvm", "exe-direct", "runtime", "runtime-verified",
+          "runtime-direct", "runtime-direct-verified", "object", "staticlib",
           "sharedlib", "sharedlib-llvm", "sharedlib-c", "runtime-sharedlib"),
     ARM: ("exe-direct", "object", "sharedlib"),
 }
@@ -31,6 +37,23 @@ class LinuxEvidence(unittest.TestCase):
         self.assertEqual(validate_linux(self.records, REVISION, self.artifacts), [])
         errors = validate_linux(self.records[:1], REVISION, self.artifacts)
         self.assertIn(ARM, " ".join(errors))
+
+    def test_linux_command_rejects_duplicate_fields_and_stale_records(self):
+        with tempfile.TemporaryDirectory() as work:
+            records = Path(work) / "records.json"
+            pins = Path(work) / "pins.json"
+            pins.write_text(json.dumps(self.artifacts))
+            command = [sys.executable, "scripts/retirement_platforms.py", REVISION, pins, records]
+            raw = json.dumps(self.records)
+            for content, status, reason in (
+                (raw, 0, ""),
+                (raw.replace(REVISION, "b" * 40), 1, "revision"),
+                (raw.replace('"host":', '"host": "other", "host":'), 1, "Duplicate"),
+            ):
+                records.write_text(content)
+                run = subprocess.run(command, capture_output=True, text=True)
+                self.assertEqual(run.returncode, status, run.stderr)
+                self.assertIn(reason, run.stderr)
 
     def test_only_native_rust_free_runs_count(self):
         for field, value in (("builder", X86), ("host", X86), ("execution", "cross-build"),

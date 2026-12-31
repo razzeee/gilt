@@ -113,6 +113,14 @@
       "tool": "editor",
       "need": "Allow versioned source renames in gilt.json projects while protecting saved and unsaved trusted inputs. Resolve runtime locals and scoped slices and reject edits that change their bindings. Check exact stdio edits and refusals against hand-written ranges.",
       "test": "scripts/test_self_host.py:test_installed_editor"
+    },
+    {
+      "before": "788fd71d948622bf2cfe1d01b2ff586f137c6178bd679e97d1ad5794a2cb539e",
+      "after": "bb17268b38665432fc37f3761d7aa33292d61f4f0d075520407d94935e15eafe",
+      "kind": "feature",
+      "tool": "verification",
+      "need": "Replace Rust counterexample replay for record and enum parameters in file and project proofs. Check the exact input and failing clause with the interpreter, identify modular failures and reject unsupported proof modes. Test proof outcomes against the full byte domain and a reviewed contract that excludes no inputs.",
+      "test": "scripts/test_self_host.py:test_named_counterexample"
     }
   ]
 }
