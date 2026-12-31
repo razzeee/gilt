@@ -1074,6 +1074,13 @@ The second compiler checks the union example with Z3. It can build
 single-file programs without Cargo. See the [standalone guide](https://github.com/razzeee/gilt/blob/main/docs/profiling.md#standalone-compiler)
 for supported targets and limits.
 
+Run `second/gilt-driver --cli-version 2 prove examples/broken.gilt`
+to see a failing proof. The type check passes, but `x + 1` overflows at
+255. The command exits 1 and reports that input. It skips examples and
+baseline checks. Omit the path inside a project to prove all selected
+sources. Standalone `--cli-version 2 verify --trusted-ref HEAD` requires
+exact contracts and rejects contract dependencies and induction.
+
 Set your editor's language server command to `second/gilt-driver lsp` with
 an absolute path to the executable. Open a buffer with
 `fn answer() -> u8 {` and finish it with ` 42 }`. The standalone server

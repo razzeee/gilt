@@ -8446,6 +8446,15 @@ fn empty(x:i8)->Option<u8> {None}
         missing_example = run(self.tool, *args, "--trusted-ref", "HEAD", "--json", cwd=self.work)
         self.assertEqual(missing_example.returncode, 1, missing_example)
         self.assertIn("missing-source-examples", missing_example.stdout)
+        blocked = run(self.tool, *args, "--trusted-ref", "HEAD", "--out", "products",
+                      "--require-replay", "proof.json", "--jsonl", cwd=self.work)
+        self.assertEqual(blocked.returncode, 1, blocked)
+        *events, summary = map(json.loads, blocked.stdout.splitlines())
+        self.assertEqual(summary["exit"], 1)
+        phases = {e["result"]["phase"]: e["result"]["status"] for e in events}
+        self.assertEqual(phases["certificate-replay"], "blocked")
+        self.assertEqual(phases["executable-validation"], "skipped")
+        self.assertFalse((self.work / "products").exists())
         (self.work / "expected.gilt").write_text("test changed {true}")
         result = run(self.tool, *args, "--trusted-ref", "HEAD", "--jsonl", cwd=self.work)
         self.assertEqual(result.returncode, 2, result)
@@ -8483,6 +8492,14 @@ fn empty(x:i8)->Option<u8> {None}
         args = (self.tool, "--cli-version", "2", "prove", self.source, "--json")
         rows = json.loads(run(*args, check=True).stdout)["results"]
         self.assertEqual(rows[-2]["contract"], "fn same(x: Flag) -> Flag ensures result == x;")
+        original = self.source.read_text()
+        self.source.write_text(original.replace("{ x }", "{ Off }"))
+        failed = run(*args)
+        self.assertEqual(failed.returncode, 1, failed)
+        phases = {row["phase"]: row for row in json.loads(failed.stdout)["results"]}
+        self.assertTrue(phases["function"]["counterexample_replayed"])
+        self.assertEqual(phases["diagnostic"]["diagnostic"]["counterexample"], {"x": "On"})
+        self.source.write_text(original)
         solver = self.work / "solver"
         solver.write_text('#!/bin/sh\nif [ "$1" = -version ]; then echo "Z3 version fixture"; exit; fi\n'
                           'cat >/dev/null\nprintf "sat\\nunknown\\n"\n')
