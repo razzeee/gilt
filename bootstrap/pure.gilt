@@ -10,15 +10,18 @@ program {
     let pe = arg_is(3,"pe");
     let dll = arg_is(3,"dll");
     let object = library || pe || dll || arg_is(3,"object");
-    let application = arg_is(3,"application-c");
-    let c_target = arg_is(3,"c") || application;
+    let shared = arg_is(3,"shared");
+    let application = arg_is(3,"application-c") || shared;
+    let llvm = arg_is(3,"llvm");
+    let c_target = arg_is(3,"c") || application || llvm;
     let native = 0;
     let emit_expected = 0;
     let locations = 0;
     let locate = arg_is(3,"locate");
     let baseline = arg_is(3,"baseline");
     let bodies = arg_is(3,"bodies");
-    let headers = arg_is(3,"headers");
+    let abi = arg_is(3,"abi");
+    let headers = arg_is(3,"headers") || abi;
     let review = arg_is(3,"review") || headers;
     let declarations = arg_is(3,"declarations");
     let contracts = declarations || arg_is(3,"contracts");
@@ -591,8 +594,8 @@ program {
                     p = p+2;
                 }
             }
-            if (js || wasm || direct || object || diagnose_target) && word[scan] >= 16 && word[scan] <= f64 &&
-               ((web || wasm || arg_is(3,"diagnose-wasm")) == 0 || word[scan] >= f32) {
+            if (js || wasm || direct || object || llvm || diagnose_target) && word[scan] >= 16 && word[scan] <= f64 &&
+               ((web || wasm || llvm || arg_is(3,"diagnose-wasm")) == 0 || word[scan] >= f32) {
                 write(first[scan]); write(" "); write(last[scan]);
                 if word[scan] >= f32 { print(" use the native C backend for f32 or f64"); }
                 else { print(" use the native C backend for signed integers and u32"); }
@@ -634,7 +637,7 @@ program {
             seq = seq + 1;
             let begin = param_count;
             let wasm_slots = 0;
-            let result_type = boolean;
+            let ret_ty = boolean;
             let j = 0;
             if test {
                 assert(tests[name] == 0);
@@ -677,16 +680,16 @@ program {
                     if word[pos] != 41 { assert(word[pos] == 44); pos = pos + 1; }
                 }
                 assert(word[pos+1] == 11582);
-                result_type = declared[pos+2];
+                ret_ty = declared[pos+2];
                 if diagnose { write(first[pos+2]); write(" "); write(last[pos+2]); print(" invalid return type"); }
-                assert(result_type == string_type || result_type == boolean || result_type == small ||
-                       result_type == short || result_type == wide || (result_type > 0 && result_type <= f64));
+                assert(ret_ty == string_type || ret_ty == boolean || ret_ty == small ||
+                       ret_ty == short || ret_ty == wide || (ret_ty > 0 && ret_ty <= f64));
                 pos = pos + 2 + width[pos+2];
             }
             let count = param_count - begin;
             arity[id] = count;
             offset[id] = begin;
-            ret[id] = result_type;
+            ret[id] = ret_ty;
             let pre = pos;
             let post = pos;
             let before = 0;
@@ -725,7 +728,7 @@ program {
             if tail {
                 assert(expanded == 0);
                 if diagnose { write(first[pos]); write(" "); write(last[pos+1]); print(" invalid decreases"); }
-                assert(test == 0 && word[pos+2] == 59 && result_type >= 16);
+                assert(test == 0 && word[pos+2] == 59 && ret_ty >= 16);
                 j = 0;
                 while j < count { assert(params[begin+j] >= 16); j = j+1; }
                 while measure < count && param_name[begin+measure] != word[pos+1] { measure = measure+1; }
@@ -808,18 +811,35 @@ program {
             let test = is_test[id];
             let begin = offset[id];
             let count = arity[id];
-            let result_type = ret[id];
+            let ret_ty = ret[id];
+            let max_result = maximum;
+            if ret_ty == small { max_result = 255; }
+            if ret_ty == short { max_result = 65535; }
+            if ret_ty == boolean { max_result = 1; }
+            if ret_ty >= 16 && ret_ty <= f64 { max_result = cap[ret_ty]; }
             let pre = pre_at[id];
             let post = post_at[id];
             let before = requires_count[id];
             let after = ensures_count[id];
             let tail = recursive[id];
+            if llvm {
+                assert(before == 0 && tail == 0 && labels == 0 && ret_ty >= 16);
+                let k = 0;
+                while k < count { assert(params[begin+k] >= 16); k = k+1; }
+            }
             assert(labels == 0 || tail == 0);
             let measure = measures[id];
             let j = 0;
             pos = body_at[id];
             let derived = word[pos] == 59;
-            if headers && test == 0 {
+            if abi && test == 0 {
+                assert(labels == 0 && readings == 0);
+                print(id); print(ret_ty); print(before); print(tail); print(count);
+                while j < count { print(params[begin+j]); print(limits[begin+j]); j = j+1; }
+                j = text[label];
+                while j < text[label+1] { emit(byte(j)); j = j+1; }
+                emit(10);
+            } else { if headers && test == 0 {
                 j = text[label];
                 while j < text[label+1] { emit(byte(j)); j = j+1; }
                 emit(32); write(first[header]); emit(32); write(last[pos-1]);
@@ -830,7 +850,7 @@ program {
                     j = j+1;
                 }
                 emit(32); print(dependency);
-            }
+            } }
             if review && headers == 0 {
                 write(next); write(" ");
                 j = text[label];
@@ -980,7 +1000,7 @@ program {
                 }
                 if exhaustive && test == 0 {
                     write("11 "); write(first[label]); write(" "); write(last[label]); write(" ");
-                    write(count); write(" "); print(result_type == boolean);
+                    write(count); write(" "); print(ret_ty == boolean);
                 }
                 j = begin;
                 while j < begin+count {
@@ -1030,19 +1050,19 @@ program {
             if js || native {
                 if js { write("function f"); }
                 if native {
-                    if test || labels { write("static "); }
+                    if test || labels || shared { write("static "); }
                     if wasm && test == 0 {
                         write("__attribute__((export_name("); emit(34);
                         j = text[label];
                         while j < text[label+1] { emit(byte(j)); j = j + 1; }
                         emit(34); write("))) ");
                     }
-                    if result_type < 16 {
-                        if result_type/4 == 3 || result_type%4 == 3 { write("WidePair "); } else { write("Pair "); }
+                    if ret_ty < 16 {
+                        if ret_ty/4 == 3 || ret_ty%4 == 3 { write("WidePair "); } else { write("Pair "); }
                     } else {
-                        if result_type < 20 { if wasm && result_type < 19 { write("int "); } else { write("long long "); } }
-                        else { if result_type == string_type { write("gilt_utf8 "); }
-                        else { if result_type == wide || result_type == f64 { write("U "); } else { write("unsigned "); } } }
+                        if ret_ty < 20 { if wasm && ret_ty < 19 { write("int "); } else { write("long long "); } }
+                        else { if ret_ty == string_type { write("gilt_utf8 "); }
+                        else { if ret_ty == wide || ret_ty == f64 { write("U "); } else { write("unsigned "); } } }
                     }
                     write("f");
                 }
@@ -1190,7 +1210,7 @@ program {
                 left[0] = lo;
                 right[0] = hi;
                 context[0] = 0;
-                if body { context[0] = result_type; }
+                if body { context[0] = ret_ty; }
                 j = lo;
                 while j < hi { enclosing[j] = 0; j = j+1; }
                 let n = 0;
@@ -1432,7 +1452,7 @@ program {
                         if atom == true_kw || atom == false_kw { ty[n] = boolean; }
                         if atom == result_kw {
                             assert(spec && condition == 0);
-                            ty[n] = result_type;
+                            ty[n] = ret_ty;
                         }
                         if b == a+1 && atom != number && ty[n] == 0 {
                             let slot = enclosing[a];
@@ -1581,7 +1601,7 @@ program {
                     if descend { n = n+1; } else { n = up; }
                 }
                 want[0] = boolean;
-                if body { want[0] = result_type; }
+                if body { want[0] = ret_ty; }
                 n = mismatch;
                 while n < nodes {
                     let t = ty[n];
@@ -1702,7 +1722,7 @@ program {
                     }
                     n = n+1;
                 }
-                if samples {
+                if samples || (abi && arg(4) && body && test == 0) {
                     write("7 "); write(nodes); write(" "); write(first[lo]); write(" "); write(last[hi-1]); print(" 0");
                     n = 0;
                     while n < nodes {
@@ -1751,7 +1771,7 @@ program {
                 }
                 if object && body && test == 0 {
                     let input = params[begin];
-                    assert((library || total == 1) && count == 1 && input == result_type && tail == 0 && nodes == 1);
+                    assert((library || total == 1) && count == 1 && input == ret_ty && tail == 0 && nodes == 1);
                     assert(input == small || (pe && input == wide) || (pe == 0 && (input == boolean || input < 16)));
                     let value = 256;
                     if operator[0] != 1 {
@@ -1772,7 +1792,7 @@ program {
                     if library == 0 || ordinal[id]+1 == total { print("."); }
                 }
                 if direct && clause == 0 && test == 0 {
-                    if tail || count != 1 || before || result_type < 16 || params[begin] < 16 { framed = 1; }
+                    if tail || count != 1 || before || ret_ty < 16 || params[begin] < 16 { framed = 1; }
                     if framed {
                         if ordinal[id] >= 256 { write(first[label]); write(" "); write(last[label]); print(" direct: at most 256 entries"); assert(0); }
                         ir[pc] = 51; ir[pc+1] = ordinal[id]; pc = pc+2;
@@ -1790,8 +1810,8 @@ program {
                             ir[pc] = 101; ir[pc+1] = 0; pc = pc+2;
                             ir[pc] = 33; ir[pc+1] = alternate; pc = pc+2;
                         }
-                        if input == wide || result_type == wide || input == short || result_type == short { bits = 64; }
-                        slot = input != result_type || input == boolean || input == short;
+                        if input == wide || ret_ty == wide || input == short || ret_ty == short { bits = 64; }
+                        slot = input != ret_ty || input == boolean || input == short;
                         if framed || slot {
                             ir[pc] = 30;
                             if framed { ir[pc] = 52; }
@@ -1930,7 +1950,7 @@ program {
                     if condition { ir[pc] = 12; ir[pc+1] = 1; ir[pc+2] = 58; ir[pc+3] = 0; pc = pc+4; }
                     if framed && body {
                         ir[pc] = 57;
-                        if result_type < 16 { ir[pc] = 105; }
+                        if ret_ty < 16 { ir[pc] = 105; }
                         ir[pc+1] = slots; pc = pc+2;
                     }
                 }
@@ -2257,14 +2277,10 @@ program {
                             write(")) (");
                             if abstract {
                                 write("assume ");
-                                if result_type < 16 {
-                                    write(bound[result_type/4]); write(" "); write(bound[result_type%4]);
+                                if ret_ty < 16 {
+                                    write(bound[ret_ty/4]); write(" "); write(bound[ret_ty%4]);
                                 } else {
-                                    if result_type == wide { write(maximum); }
-                                    if result_type == small { write(255); }
-                                    if result_type == short { write(65535); }
-                                    if result_type >= 16 && result_type <= f64 { write(cap[result_type]); }
-                                    if result_type == boolean { write(1); }
+                                    write(max_result);
                                     write(" 0");
                                 }
                             } else {
@@ -2312,11 +2328,7 @@ program {
                     j = 0;
                     while j < count { write("(a"); write(j); write(" R)"); j = j+1; }
                     write(") R (smaller old a"); write(measure); write(" ");
-                    if result_type == wide { write(maximum); }
-                    if result_type == small { write(255); }
-                    if result_type == short { write(65535); }
-                    if result_type == boolean { write(1); }
-                    if result_type == f32 || result_type == f64 { write(cap[result_type]); }
+                    if ret_ty > 20 { write(max_result); }
                     write(" (contract"); write(id); write(" dummy");
                     j = 0;
                     while j < count { write(" a"); write(j); j = j+1; }
@@ -2382,14 +2394,10 @@ program {
                             j = j+1;
                         }
                         write("],");
-                        if result_type < 16 {
-                            write(bound[result_type/4]); write("n,"); write(bound[result_type%4]); write("n");
+                        if ret_ty < 16 {
+                            write(bound[ret_ty/4]); write("n,"); write(bound[ret_ty%4]); write("n");
                         } else {
-                            if result_type == small { write(255); }
-                            if result_type == short { write(65535); }
-                            if result_type == wide { write(maximum); }
-                            if result_type == boolean { write(1); }
-                            if result_type >= 16 && result_type <= 20 { write(cap[result_type]); }
+                            write(max_result);
                             write("n,0n");
                         }
                         print(");");
@@ -2403,7 +2411,7 @@ program {
             }
             if native {
                 print("}");
-                if test == 0 && labels && result_type == string_type {
+                if test == 0 && labels && ret_ty == string_type {
                     write("int32_t gilt_c_v1_");
                     j = text[label];
                     while j < text[label+1] { emit(byte(j)); j = j+1; }
@@ -2432,7 +2440,7 @@ program {
                     }
                     print("));clear_text();return 0;}");
                 }
-                if test == 0 && wasm == 0 && labels == 0 {
+                if test == 0 && wasm == 0 && labels == 0 && shared == 0 {
                     write("#define gilt_");
                     j = text[label];
                     while j < text[label+1] { emit(byte(j)); j = j+1; }

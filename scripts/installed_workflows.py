@@ -508,7 +508,10 @@ native sharedlib direct missing ld
 native exe llvm missing clang, missing ld.bfd
 native sharedlib llvm missing clang, missing ld.bfd
 native sharedlib c missing missing-cc
+windows-x86_64 sharedlib llvm missing clang, missing lld-link
 wasm exe unsupported
+windows-x86_64 exe direct available x86_64-windows
+windows-arm64 exe direct available aarch64-windows
 """
     production = """verification missing missing-z3
 native exe c missing gcc

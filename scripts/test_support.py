@@ -306,6 +306,9 @@ native sharedlib direct available ld
 native sharedlib c available gcc
 native exe llvm available clang, available ld.bfd
 native sharedlib llvm available clang, available ld.bfd
+windows-x86_64 exe direct available x86_64-windows
+windows-arm64 exe direct available aarch64-windows
+windows-x86_64 sharedlib llvm available clang, missing lld-link
 native module unsupported
 web module javascript available node
 web exe unsupported

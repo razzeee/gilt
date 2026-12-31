@@ -16,7 +16,8 @@ from installed_workflows import BUILD_USAGE, unsupported
 TARGETS = (*PINNED_TARGETS, "native sharedlib llvm")
 INSTALLED = {"native exe c", "native exe direct", "native object direct", "native staticlib direct",
              "web module javascript", "wasm module c", "native sharedlib direct",
-             "native exe llvm", "native sharedlib llvm", "native sharedlib c"}
+             "native exe llvm", "native sharedlib llvm", "native sharedlib c",
+             "windows-x86_64 exe direct", "windows-arm64 exe direct", "windows-x86_64 sharedlib llvm"}
 LINKED_CLIENTS = {"native sharedlib llvm", "native object direct", "native staticlib direct",
                   "native sharedlib direct"}
 UNSUPPORTED = {"native module", "web exe", "wasm exe"}

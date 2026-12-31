@@ -75,7 +75,7 @@ class Production(unittest.TestCase):
     def test_upstream_cases_are_additive_and_require_the_default_target(self):
         report = scope.inventory()
         cases = report["additional_checks"]
-        self.assertEqual(sum(map(len, cases.values())), 48)
+        self.assertEqual(sum(map(len, cases.values())), 51)
         self.assertEqual(cases["scripts/test_self_host.py"]["test_windows_refusals"], "required")
         self.assertEqual(cases["scripts/test_self_host.py"]["test_exhaustive_optional_bool_identity"], "required")
         for name in ("result_bool_identity", "composite_domains", "result_order", "result_limit",
