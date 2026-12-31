@@ -58,6 +58,10 @@ class WindowsChecks(unittest.TestCase):
                     "program.exe", status, (output + "\r\n").encode() if output else b"", b""
                 ))
 
+    def test_each_architecture_requires_the_fixed_console_program(self):
+        for target in ("windows-arm64", "windows-x86_64"):
+            self.assertIn("fixed", windows.REQUIREMENTS[target])
+
     def test_x64_process_on_arm_is_not_native_for_either_target(self):
         for target in ("windows-arm64", "windows-x86_64"):
             with self.assertRaisesRegex(ValueError, "emulation"):

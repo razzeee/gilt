@@ -15,7 +15,7 @@ from scripts.retirement_platforms import validate_platforms
 ROOT = Path(__file__).resolve().parents[1]
 MACHINES = {"windows-x86_64": 0x8664, "windows-arm64": 0xAA64}
 REQUIREMENTS = {
-    "windows-x86_64": ("driver", "echo", "dll", "import-library", "header", "client"),
+    "windows-x86_64": ("driver", "echo", "fixed", "dll", "import-library", "header", "client"),
     "windows-arm64": ("driver", "echo", "fixed"),
 }
 SOURCES = {
@@ -186,8 +186,10 @@ def run(target, driver, expected):
         raise ValueError("expected the pinned standalone gilt-driver.exe")
     hashes = {"driver": expected}
     with tempfile.TemporaryDirectory() as tmp:
-        for name in ("echo", "fixed" if target == "windows-arm64" else "flag"):
+        for name in ("echo", "fixed"):
             hashes.update(exercise(driver, target, name, Path(tmp)))
+        if target == "windows-x86_64":
+            hashes.update(exercise(driver, target, "flag", Path(tmp)))
     if revision() != commit or digest(driver.read_bytes()) != expected:
         raise ValueError("checkout or driver changed during checks")
     if set(REQUIREMENTS[target]) != hashes.keys():

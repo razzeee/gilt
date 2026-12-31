@@ -7,6 +7,7 @@ import select
 from pathlib import Path
 import shutil
 import signal
+import struct
 import subprocess
 import sys
 import tempfile
@@ -272,7 +273,8 @@ fn quotient(a:u64,b:u64)->u64 {if b==0 {0} else {a/b}}
                                    ("arm64", "ARM64", "aarch64-windows")):
             target = "windows-" + arch
             for ty, value in (("u8", "x"), ("u64", str(MAX)), ("u64", "x"), ("u8", "213")):
-                with self.subTest(target=target, ty=ty):
+                with self.subTest(target=target, ty=ty, value=value):
+                    self.out = self.work / f"{target}-{ty}-{value}"
                     contract = f"fn f(x:{ty})->{ty} ensures result=={value};"
                     result = self.windows_build(target, contract + f" {{{value}}}", "--backend", "direct",
                                                 reviewed=contract + f" {{{value}+0}}")
@@ -282,7 +284,18 @@ fn quotient(a:u64,b:u64)->u64 {if b==0 {0} else {a/b}}
                     for field in ("execution", "translation_validation", "startup"):
                         self.assertEqual(artifact[field], "not-run")
                     exe = self.out / "program.exe"
-                    self.assertEqual(artifact["sha256"], hashlib.sha256(exe.read_bytes()).hexdigest())
+                    image = exe.read_bytes()
+                    self.assertEqual(artifact["sha256"], hashlib.sha256(image).hexdigest())
+                    pe, = struct.unpack_from("<I", image, 60)
+                    optional, = struct.unpack_from("<H", image, pe + 20)
+                    data = pe + 24 + optional + 40
+                    self.assertEqual(image[data:data+6], b".idata")
+                    rva, size, offset = struct.unpack_from("<III", image, data + 12)
+                    self.assertEqual(rva, 0x2000)
+                    self.assertGreaterEqual(size, 0xe0)
+                    self.assertEqual(struct.unpack_from("<QQQ", image, offset + 0xc8),
+                                     (255 if ty == "u8" else MAX, int(value != "x"),
+                                      256 if value == "x" else int(value)))
                     headers = run("llvm-readobj", "--file-headers", "--coff-imports", exe, check=True).stdout
                     for name in ("IMAGE_FILE_MACHINE_" + machine, "IMAGE_SUBSYSTEM_WINDOWS_CUI",
                                  "msvcrt.dll", "getchar", "printf", "exit"):
@@ -438,7 +451,7 @@ touch "{self.work}/truncated"
     @unittest.skipUnless(all(map(shutil.which, MAC_TOOLS)), "requires macOS cross tools")
     def test_macos_llvm_dylib(self):
         source = "fn flag(x:bool)->bool requires x; ensures result; {x}"
-        self.trusted.write_text(source)
+        self.trusted.write_bytes((ROOT / "tests/flag-reviewed.gilt").read_bytes())
         self.source.write_text(source)
         args = (self.tool, "build", self.source, "--baseline", self.trusted, "--target",
                 "macos-arm64", "--backend", "llvm", "--emit", "sharedlib", "--out", self.out, "--json")
@@ -447,6 +460,9 @@ touch "{self.work}/truncated"
         self.assertEqual([a["path"] for a in report["artifacts"]], ["libprogram.dylib", "program.h"])
         for artifact in report["artifacts"]:
             self.check_macos_artifact(artifact, "macos-arm64", "llvm", "aarch64-apple-darwin-gilt-v1")
+        run("clang", "-Wno-override-module", "-I", self.out, ROOT / "tests/windows_dll/client.c",
+            self.out / "program.ll", "-o", "host-client", cwd=self.work, check=True)
+        run(self.work / "host-client", check=True)
         run("clang", "--target=arm64-apple-macos11", "-Werror=override-module", "-c",
             "program.ll", "-o", "rebuilt.o", cwd=self.out, check=True)
         for path, kind in (("rebuilt.o", 1), ("libprogram.dylib", 6)):
