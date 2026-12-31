@@ -61,6 +61,33 @@ class LinuxManifest(unittest.TestCase):
                             with self.assertRaisesRegex(SystemExit, "gilt: machine path"):
                                 inventory(root, writing)
 
+    def test_apple_install_name_requires_driver_print_argument(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work) / "package"
+            (root / "bootstrap").mkdir(parents=True)
+            for name in PACKAGE_FILES:
+                (root / name).touch()
+            driver = "bootstrap/driver.gilt"
+            statement = 'print("install-name: /usr/lib/libSystem.B.dylib");'
+            for writing in (True, False):
+                for name, text in (
+                    (driver, 'print("/usr/lib/libSystem.B.dylib");'),
+                    (driver, 'print("install-name: /opt/local/libSystem.B.dylib");'),
+                    (driver, 'print("install-name: /usr/lib/libSystem.B.dylib/secret");'),
+                    (driver, 'write("install-name: /usr/lib/libSystem.B.dylib");'),
+                    (driver, "// " + statement),
+                    ("bootstrap/driver.c", statement),
+                    ("unions.gilt", statement),
+                ):
+                    with self.subTest(name=name, text=text, writing=writing):
+                        (root / name).write_text(text + "\n")
+                        with self.assertRaisesRegex(SystemExit, f"{name}: machine path"):
+                            inventory(root, writing)
+                        (root / name).write_bytes(b"")
+                (root / driver).write_text(statement + "\n")
+                inventory(root, writing)
+                (root / driver).write_bytes(b"")
+
     def test_recomputed_manifest_cannot_replace_license(self):
         with tempfile.TemporaryDirectory() as work:
             root = Path(work) / "package"

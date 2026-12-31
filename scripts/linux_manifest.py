@@ -194,6 +194,11 @@ def inventory(root, writing):
                 if (name == "bootstrap/driver.gilt" and data.endswith(b'"-x ir - -o ', 0, start)
                         and data.startswith(b'/proc/self/fd/1"', start)):
                     continue
+                if name == "bootstrap/driver.gilt":
+                    line = data.rfind(b"\n", 0, start) + 1
+                    if (data[line:start].lstrip(b" \t") == b'print("install-name: '
+                            and data.startswith(b'/usr/lib/libSystem.B.dylib");', start)):
+                        continue
                 reject_path(name, data, "absolute", start)
             entry.update(type="file", size=len(data), sha256=hashlib.sha256(data).hexdigest())
         else:
